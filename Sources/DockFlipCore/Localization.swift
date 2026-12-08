@@ -1,0 +1,341 @@
+import Foundation
+
+/// 多语言资源加载与系统语言解析器（标准 Apple `.lproj/Localizable.strings` 架构）
+///
+/// 新增语言只需在 `Sources/DockFlipCore/Resources/` 下添加 `<lang>.lproj/Localizable.strings`，
+/// 运行时会自动发现并匹配系统首选语言（同时自动出现在设置页的“界面语言”选择器中），
+/// 未收录语言自动回退至英文（`en.lproj`），无需修改任何业务 Swift 代码。
+public enum L10n {
+    public static let defaultLanguageCode = "en"
+    public static let systemLanguageOption = "system"
+
+    public struct LanguageOption: Identifiable, Equatable, Sendable {
+        public let code: String
+        public let displayName: String
+
+        public var id: String { code }
+
+        public init(code: String, displayName: String) {
+            self.code = code
+            self.displayName = displayName
+        }
+    }
+
+    private static let lock = NSLock()
+    private static var _overrideLanguageCodeForTesting: String?
+    private static var _preferredLanguageOverride: String?
+    private static var cachedBundles: [String: Bundle] = [:]
+
+    /// 供单元测试或离线截图临时覆盖语言代码（如 `"en"` / `"zh-Hans"`），优先级高于用户手动设置
+    public static var overrideLanguageCodeForTesting: String? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _overrideLanguageCodeForTesting
+        }
+        set {
+            lock.lock()
+            _overrideLanguageCodeForTesting = newValue
+            lock.unlock()
+        }
+    }
+
+    /// 用户在应用设置中手动选择的语言代码；`nil` 或 `"system"` 表示跟随系统语言
+    public static var preferredLanguageOverride: String? {
+        get {
+            lock.lock()
+            defer { lock.unlock() }
+            return _preferredLanguageOverride
+        }
+        set {
+            let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalized: String?
+            if let value = trimmed, !value.isEmpty, value.caseInsensitiveCompare(systemLanguageOption) != .orderedSame {
+                normalized = canonicalCode(value)
+            } else {
+                normalized = nil
+            }
+            lock.lock()
+            _preferredLanguageOverride = normalized
+            lock.unlock()
+        }
+    }
+
+    /// 自动发现当前资源 Bundle 中所有可用的 `.lproj` 语言代码（排除 Base，统一规范为标准 BCP-47 大小写）
+    public static var availableLocalizations: [String] {
+        var result: [String] = []
+        var seenLower: Set<String> = []
+
+        func appendIfNew(_ raw: String) {
+            let canonical = canonicalCode(raw)
+            let lower = canonical.lowercased()
+            guard !canonical.isEmpty, lower != "base", !seenLower.contains(lower) else { return }
+            seenLower.insert(lower)
+            result.append(canonical)
+        }
+
+        for url in discoveredLprojURLs() {
+            appendIfNew(url.deletingPathExtension().lastPathComponent)
+        }
+        for code in Bundle.module.localizations {
+            appendIfNew(code)
+        }
+        return result.sorted { lhs, rhs in
+            if lhs.caseInsensitiveCompare(defaultLanguageCode) == .orderedSame { return true }
+            if rhs.caseInsensitiveCompare(defaultLanguageCode) == .orderedSame { return false }
+            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
+        }
+    }
+
+    /// 规范化 BCP-47 语言代码大小写（例如 `zh-hans` -> `zh-Hans`，`pt-br` -> `pt-BR`，`en` -> `en`）
+    public static func canonicalCode(_ raw: String) -> String {
+        let trimmed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-")
+        guard !trimmed.isEmpty else { return "" }
+
+        let parts = trimmed.split(separator: "-").map(String.init)
+        return parts.enumerated().map { index, part in
+            if index == 0 {
+                return part.lowercased()
+            }
+            if part.count == 4 {
+                return part.prefix(1).uppercased() + part.dropFirst().lowercased()
+            }
+            if part.count == 2 {
+                return part.uppercased()
+            }
+            return part
+        }.joined(separator: "-")
+    }
+
+    /// 返回某语种的原生自称（Autonym，例如 `English`、`简体中文`）
+    public static func nativeDisplayName(forLocalization code: String) -> String {
+        let canonical = canonicalCode(code)
+        if let dict = stringsDictionary(forLocalization: canonical),
+           let custom = dict["language.native_name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !custom.isEmpty {
+            return custom
+        }
+        let locale = Locale(identifier: canonical)
+        if let localized = locale.localizedString(forIdentifier: canonical), !localized.isEmpty {
+            return localized.prefix(1).uppercased() + localized.dropFirst()
+        }
+        return canonical
+    }
+
+    /// 供设置页语言选择器展示的所有具体语种选项（不含「跟随系统」）
+    public static var bundledLanguageOptions: [LanguageOption] {
+        availableLocalizations.map { code in
+            LanguageOption(code: code, displayName: nativeDisplayName(forLocalization: code))
+        }
+    }
+
+    /// 系统自动解析出的语言代码（忽略用户手动覆盖）
+    public static var systemResolvedLanguageCode: String {
+        resolveLocalizationCode(
+            preferredLanguages: Locale.preferredLanguages,
+            availableLocalizations: availableLocalizations
+        )
+    }
+
+    /// 规范化存储的语言选项（无效或未安装的语言代码自动回退为 `"system"`）
+    public static func normalizedAppLanguageSetting(_ raw: String?, availableLocalizations: [String] = L10n.availableLocalizations) -> String {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty,
+              trimmed.caseInsensitiveCompare(systemLanguageOption) != .orderedSame else {
+            return systemLanguageOption
+        }
+        let canonical = canonicalCode(trimmed)
+        if let installed = availableLocalizations.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
+            return installed
+        }
+        return systemLanguageOption
+    }
+
+    /// 当前生效的目标语言代码
+    public static var currentLanguageCode: String {
+        if let forced = overrideLanguageCodeForTesting {
+            return forced
+        }
+        let available = availableLocalizations
+        if let manual = preferredLanguageOverride,
+           let matched = available.first(where: { $0.caseInsensitiveCompare(manual) == .orderedSame }) {
+            return matched
+        }
+        return resolveLocalizationCode(
+            preferredLanguages: Locale.preferredLanguages,
+            availableLocalizations: available
+        )
+    }
+
+    /// 根据系统首选语言列表与已安装的 `.lproj` 列表解析目标语言
+    public static func resolveLocalizationCode(
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        availableLocalizations: [String]
+    ) -> String {
+        let normalizedMap: [(lower: String, original: String)] = availableLocalizations.map {
+            ($0.lowercased().replacingOccurrences(of: "_", with: "-"), $0)
+        }
+
+        guard let rawPrimary = preferredLanguages.first?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "_", with: "-"),
+            !rawPrimary.isEmpty else {
+            return fallbackEnglishCode(in: normalizedMap)
+        }
+
+        let primary = rawPrimary.lowercased()
+
+        if let exact = normalizedMap.first(where: { $0.lower == primary }) {
+            return exact.original
+        }
+
+        let components = primary.split(separator: "-").map(String.init)
+        if components.count >= 2 {
+            let langScript = "\(components[0])-\(components[1])"
+            if let match = normalizedMap.first(where: { $0.lower == langScript }) {
+                return match.original
+            }
+        }
+        if let baseLang = components.first {
+            if baseLang == "zh" {
+                let prefersTraditional = components.contains("hant")
+                    || components.contains("tw")
+                    || components.contains("hk")
+                    || components.contains("mo")
+                if prefersTraditional, let trad = normalizedMap.first(where: { $0.lower == "zh-hant" }) {
+                    return trad.original
+                }
+                if let hans = normalizedMap.first(where: { $0.lower == "zh-hans" || $0.lower == "zh" }) {
+                    return hans.original
+                }
+            }
+            if let baseMatch = normalizedMap.first(where: { $0.lower == baseLang }) {
+                return baseMatch.original
+            }
+        }
+
+        return fallbackEnglishCode(in: normalizedMap)
+    }
+
+    /// 读取指定 Key 的本地化字符串（若目标语言缺失该 Key，自动回退英文 `en.lproj`）
+    public static func string(_ key: String) -> String {
+        let missingSentinel = "__DOCKFLIP_L10N_MISSING__"
+        let lang = currentLanguageCode
+
+        if let langBundle = bundle(forLocalization: lang) {
+            let value = langBundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
+            if value != missingSentinel {
+                return value
+            }
+        }
+
+        if lang != defaultLanguageCode, let enBundle = bundle(forLocalization: defaultLanguageCode) {
+            let fallback = enBundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
+            if fallback != missingSentinel {
+                return fallback
+            }
+        }
+
+        return Bundle.module.localizedString(forKey: key, value: key, table: "Localizable")
+    }
+
+    /// 读取带格式化占位符的本地化字符串
+    public static func format(_ key: String, _ args: CVarArg...) -> String {
+        let template = string(key)
+        return String(format: template, locale: Locale(identifier: currentLanguageCode), arguments: args)
+    }
+
+    /// 读取指定语言 `Localizable.strings` 的完整字典
+    public static func stringsDictionary(forLocalization code: String) -> [String: String]? {
+        if let lprojURL = lprojURL(forLocalization: code) {
+            let stringsURL = lprojURL.appendingPathComponent("Localizable.strings")
+            if let dict = NSDictionary(contentsOf: stringsURL) as? [String: String] {
+                return dict
+            }
+        }
+        guard let url = Bundle.module.url(
+            forResource: "Localizable",
+            withExtension: "strings",
+            subdirectory: nil,
+            localization: code
+        ) else {
+            return nil
+        }
+        return NSDictionary(contentsOf: url) as? [String: String]
+    }
+
+    private static func fallbackEnglishCode(in normalizedMap: [(lower: String, original: String)]) -> String {
+        normalizedMap.first(where: { $0.lower == defaultLanguageCode })?.original ?? defaultLanguageCode
+    }
+
+    private static func discoveredLprojURLs() -> [URL] {
+        let fm = FileManager.default
+        var candidateRoots: [URL] = []
+        if let resourceURL = Bundle.module.resourceURL {
+            candidateRoots.append(resourceURL)
+        }
+        let bundleURL = Bundle.module.bundleURL
+        if !candidateRoots.contains(bundleURL) {
+            candidateRoots.append(bundleURL)
+        }
+
+        var urls: [URL] = []
+        var seenPaths: Set<String> = []
+        for root in candidateRoots {
+            guard let items = try? fm.contentsOfDirectory(
+                at: root,
+                includingPropertiesForKeys: nil,
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for item in items where item.pathExtension.lowercased() == "lproj" {
+                let path = item.standardizedFileURL.path
+                if seenPaths.insert(path).inserted {
+                    urls.append(item)
+                }
+            }
+        }
+        return urls
+    }
+
+    private static func lprojURL(forLocalization code: String) -> URL? {
+        let normalizedTarget = code
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .replacingOccurrences(of: "_", with: "-")
+
+        if let match = discoveredLprojURLs().first(where: {
+            $0.deletingPathExtension()
+                .lastPathComponent
+                .lowercased()
+                .replacingOccurrences(of: "_", with: "-") == normalizedTarget
+        }) {
+            return match
+        }
+        if let url = Bundle.module.url(forResource: code, withExtension: "lproj") {
+            return url
+        }
+        return nil
+    }
+
+    private static func bundle(forLocalization code: String) -> Bundle? {
+        let cacheKey = code.lowercased()
+        lock.lock()
+        if let cached = cachedBundles[cacheKey] {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        guard let url = lprojURL(forLocalization: code),
+              let lprojBundle = Bundle(url: url) else {
+            return nil
+        }
+
+        lock.lock()
+        cachedBundles[cacheKey] = lprojBundle
+        lock.unlock()
+        return lprojBundle
+    }
+}

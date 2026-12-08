@@ -1,0 +1,142 @@
+/* Language Metadata */
+"language.native_name" = "English";
+
+/* App & Common */
+"app.name" = "DockFlip";
+"window.settings.title" = "DockFlip Settings";
+"status_item.tooltip" = "DockFlip — Click active Dock icons to hide or minimize";
+
+/* Menus & Actions */
+"menu.settings" = "Settings…";
+"menu.open_settings" = "Open Settings…";
+"menu.window" = "Window";
+"menu.close_window" = "Close Window";
+"menu.minimize" = "Minimize";
+"menu.pause" = "Pause DockFlip";
+"menu.resume" = "Resume DockFlip";
+"menu.grant_accessibility" = "Grant Accessibility Permission…";
+"menu.action_mode" = "Click Action";
+"action.quit_app" = "Quit DockFlip";
+"action.quit" = "Quit";
+"action.authorize" = "Authorize";
+"action.grant_permission" = "Grant Permission";
+"action.reset_all_defaults" = "Reset Defaults";
+"action.reset_shortcut" = "Reset Shortcut";
+
+/* Status */
+"status.permission_needed" = "Permission Needed";
+"status.paused" = "Paused";
+"status.active" = "Active";
+"status.stopped" = "Stopped";
+"status.enabled_short" = "Enabled";
+"status.paused_short" = "Paused";
+
+/* Flip Actions & Scopes */
+"flip_action.hide.title" = "Hide Application";
+"flip_action.hide.short" = "Hide";
+"flip_action.hide.subtitle" = "Hides the entire app cleanly (like ⌘H) without adding minimized icons to the Dock";
+"flip_action.minimize.title" = "Minimize Windows";
+"flip_action.minimize.short" = "Minimize";
+"flip_action.minimize.subtitle" = "Minimizes windows into the Dock (like ⌘M); click the icon again to restore";
+
+"minimize_scope.all.title" = "All Visible Windows";
+"minimize_scope.all.subtitle" = "Minimize every visible window of the active application on the current Space";
+"minimize_scope.front.title" = "Front Window Only";
+"minimize_scope.front.subtitle" = "Minimize only the frontmost window while keeping other windows visible";
+
+/* Popover */
+"popover.toggle.pause_help" = "Pause DockFlip";
+"popover.toggle.resume_help" = "Resume DockFlip";
+"popover.mode.label" = "Click Active Icon";
+
+/* Settings Tabs */
+"tab.behavior" = "Behavior";
+"tab.general" = "General";
+
+/* Behavior Page */
+"behavior.section.action" = "Dock Click Action";
+"behavior.section.action.footer" = "When clicking an already active application in the Dock, DockFlip toggles it away. Click again to bring it right back. Modifier clicks (⌘, ⌥, ⌃, ⇧) and right-clicks remain untouched.";
+"behavior.enable.title" = "Enable Click-to-Hide / Minimize";
+"behavior.enable.subtitle" = "Click an already active Dock icon to hide or minimize the app";
+"behavior.preview.click_active" = "Click Active Icon";
+"behavior.preview.click_again" = "Click Again";
+"behavior.preview.restore" = "Restore";
+
+"behavior.section.minimize" = "Minimize Options";
+"behavior.minimize_scope.title" = "Window Scope";
+"behavior.fallback_hide.title" = "Fallback to Hide When Unminimizable";
+"behavior.fallback_hide.subtitle" = "Hide the application instead if a window (such as full-screen or a panel) cannot be minimized";
+
+/* General Page */
+"general.section" = "General & Menu Bar";
+"general.language.title" = "Interface Language";
+"general.language.system" = "Follow System";
+"general.language.subtitle.system" = "Automatically follows macOS language (currently %@)";
+"general.language.subtitle.manual" = "Manually selected; takes effect immediately";
+"general.launch_at_login.title" = "Launch at Login";
+"general.launch_at_login.subtitle" = "Start DockFlip automatically when you sign in to macOS";
+"general.launch_at_login.error" = "Failed to update Launch at Login: %@";
+"general.hide_menubar.title" = "Hide Menu Bar Icon";
+"general.hide_menubar.subtitle.hotkey" = "Run quietly in the background; press %@ or relaunch DockFlip to open Settings";
+"general.hide_menubar.subtitle.no_hotkey" = "Run quietly in the background; relaunch DockFlip from Applications or Spotlight to open Settings";
+"general.show_dock.title" = "Show Icon in Dock";
+"general.show_dock.subtitle" = "Display DockFlip in the Dock and ⌘+Tab App Switcher";
+"general.quit.title" = "Quit DockFlip";
+"general.quit.subtitle" = "Stop listening to Dock clicks and exit completely";
+
+/* Global Shortcut */
+"general.section.shortcut" = "Global Shortcut";
+"shortcuts.global_settings.title" = "Open Settings Window";
+"shortcuts.global_settings.subtitle" = "Open DockFlip Settings from anywhere, even when the menu bar icon is hidden";
+"shortcuts.placeholder.not_set" = "Not Set";
+"shortcuts.recording.combo" = "Press shortcut…";
+"shortcuts.clear.global_hotkey" = "Clear shortcut";
+"shortcuts.modifier.none_compact" = "None";
+"shortcuts.modifier.none_display" = "No Modifier";
+
+/* Shortcut Conflicts */
+"conflict.global_modifier_only" = "Include a regular key alongside modifiers (e.g. ⌃⌥⌘.)";
+"conflict.global_need_modifier" = "Global shortcut must include ⌘, ⌥, ⌃, or a Function key";
+"conflict.global_reserved" = "Reserved by macOS for %@";
+"conflict.global_system" = "Conflicts with macOS shortcut: %@";
+"conflict.global_occupied" = "%@ is already in use by another app or system shortcut";
+"conflict.saved_ok" = "Shortcut saved";
+
+/* System Keys */
+"syskey.app_switcher" = "App Switcher";
+"syskey.app_switcher_rev" = "Reverse App Switcher";
+"syskey.spotlight" = "Spotlight Search";
+"syskey.quit" = "Quit Application";
+"syskey.close" = "Close Window";
+"syskey.hide" = "Hide Application";
+"syskey.minimize" = "Minimize Window";
+"syskey.settings" = "App Settings";
+"syskey.copy" = "Copy";
+"syskey.paste" = "Paste";
+"syskey.cut" = "Cut";
+"syskey.undo" = "Undo";
+"syskey.select_all" = "Select All";
+"syskey.save" = "Save";
+"syskey.force_quit" = "Force Quit";
+"syskey.lock_screen" = "Lock Screen";
+"syskey.screenshot_full" = "Full Screenshot";
+"syskey.screenshot_area" = "Area Screenshot";
+"syskey.screenshot_ui" = "Screenshot Toolbar";
+"syskey.sym.prev_input" = "Previous Input Source";
+"syskey.sym.next_input" = "Next Input Source";
+"syskey.sym.spotlight" = "Spotlight";
+"syskey.sym.finder_search" = "Finder Search";
+"syskey.sym.space_left" = "Move Left a Space";
+"syskey.sym.space_right" = "Move Right a Space";
+"syskey.sym.screen_file" = "Save Screen as File";
+"syskey.sym.area_file" = "Save Selection as File";
+"syskey.sym.screen_clip" = "Copy Screen to Clipboard";
+"syskey.sym.area_clip" = "Copy Selection to Clipboard";
+"syskey.sym.screenshot_options" = "Screenshot Options";
+
+/* Permission Onboarding */
+"onboarding.system_settings_a11y" = "System Settings";
+"onboarding.authorized" = "Accessibility Enabled";
+"onboarding.drag_help" = "Drag DockFlip into Accessibility settings";
+"onboarding.title" = "Enable Accessibility for DockFlip";
+"onboarding.open_settings" = "Open System Settings";
