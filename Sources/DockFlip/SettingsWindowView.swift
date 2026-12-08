@@ -78,7 +78,7 @@ struct SettingsWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .id(settings.appLanguage)
-        .frame(width: 650, height: 520)
+        .frame(width: 650, height: 560)
         .onDisappear {
             recorder.stopRecording()
         }
@@ -207,8 +207,10 @@ struct SettingsWindowView: View {
                 behaviorActionSection
                 minimizeOptionsSection
             case .general:
-                generalSection
+                generalStartupSection
+                appearanceSection
                 globalShortcutSection
+                applicationQuitSection
             }
         }
         .formStyle(.grouped)
@@ -221,23 +223,12 @@ struct SettingsWindowView: View {
 
     private var behaviorActionSection: some View {
         Section {
-            settingsToggleRow(
-                symbol: "dock.rectangle",
-                tint: .blue,
-                title: L10n.string("behavior.enable.title"),
-                subtitle: L10n.string("behavior.enable.subtitle"),
-                isOn: $settings.isEnabled
-            )
-
             FlipActionPreviewCard(action: settings.flipAction)
                 .padding(.vertical, 2)
-                .opacity(settings.isEnabled ? 1.0 : 0.55)
 
             ForEach(FlipAction.allCases) { action in
                 flipActionOptionRow(action)
             }
-            .disabled(!settings.isEnabled)
-            .opacity(settings.isEnabled ? 1.0 : 0.55)
         } header: {
             Text(L10n.string("behavior.section.action"))
         } footer: {
@@ -245,6 +236,8 @@ struct SettingsWindowView: View {
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
         }
+        .disabled(!settings.isEnabled)
+        .opacity(settings.isEnabled ? 1.0 : 0.55)
     }
 
     private func flipActionOptionRow(_ action: FlipAction) -> some View {
@@ -314,12 +307,10 @@ struct SettingsWindowView: View {
         .opacity(isMinimizeActive ? 1.0 : 0.50)
     }
 
-    // MARK: - Page 2: 通用与状态栏
+    // MARK: - Page 2: 通用与状态栏（按常见软件逻辑分组：通用 → 状态栏与程序坞 → 快捷键 → 退出）
 
-    private var generalSection: some View {
+    private var generalStartupSection: some View {
         Section(L10n.string("general.section")) {
-            languageSelectorRow
-
             settingsToggleRow(
                 symbol: "power",
                 tint: .green,
@@ -329,6 +320,12 @@ struct SettingsWindowView: View {
                 isOn: launchAtLoginBinding
             )
 
+            languageSelectorRow
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section(L10n.string("general.section.appearance")) {
             settingsToggleRow(
                 symbol: "eye.slash.fill",
                 tint: .gray,
@@ -346,7 +343,11 @@ struct SettingsWindowView: View {
                 subtitle: L10n.string("general.show_dock.subtitle"),
                 isOn: $settings.showInDock
             )
+        }
+    }
 
+    private var applicationQuitSection: some View {
+        Section(L10n.string("general.section.app")) {
             HStack(spacing: 10) {
                 SettingsCategoryBadge(symbol: "rectangle.portrait.and.arrow.right", tint: .red)
                 VStack(alignment: .leading, spacing: 1) {

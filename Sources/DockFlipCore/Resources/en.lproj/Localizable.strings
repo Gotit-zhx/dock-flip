@@ -68,7 +68,9 @@
 "behavior.fallback_hide.subtitle" = "Hide the application instead if a window (such as full-screen or a panel) cannot be minimized";
 
 /* General Page */
-"general.section" = "General & Menu Bar";
+"general.section" = "General";
+"general.section.appearance" = "Menu Bar & Dock";
+"general.section.app" = "Application";
 "general.language.title" = "Interface Language";
 "general.language.system" = "Follow System";
 "general.language.subtitle.system" = "Automatically follows macOS language (currently %@)";

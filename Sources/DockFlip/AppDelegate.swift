@@ -591,7 +591,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 )
             )
             let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 650, height: 520),
+                contentRect: NSRect(x: 0, y: 0, width: 650, height: 560),
                 styleMask: [.titled, .closable, .miniaturizable],
                 backing: .buffered,
                 defer: false
@@ -827,10 +827,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         guard let item = statusItem, let button = item.button else { return }
         let menu = NSMenu()
 
-        let settingsItem = NSMenuItem(title: L10n.string("menu.open_settings"), action: #selector(menuOpenSettingsWindow), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
+        // 1. 若尚未授权，置顶显示授权入口
+        if !isAccessibilityTrusted {
+            let permItem = NSMenuItem(title: L10n.string("menu.grant_accessibility"), action: #selector(menuOpenAccessibility), keyEquivalent: "")
+            permItem.target = self
+            menu.addItem(permItem)
+            menu.addItem(.separator())
+        }
 
+        // 2. 运行启停控制
         let toggleTitle = settings.isEnabled
             ? L10n.string("menu.pause")
             : L10n.string("menu.resume")
@@ -840,6 +845,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         menu.addItem(.separator())
 
+        // 3. 点击动作模式切换（隐藏 / 最小化）
         let hideModeItem = NSMenuItem(title: FlipAction.hide.title, action: #selector(menuSelectHideMode), keyEquivalent: "")
         hideModeItem.target = self
         hideModeItem.state = (settings.flipAction == .hide) ? .on : .off
@@ -852,12 +858,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         menu.addItem(.separator())
 
-        if !isAccessibilityTrusted {
-            let permItem = NSMenuItem(title: L10n.string("menu.grant_accessibility"), action: #selector(menuOpenAccessibility), keyEquivalent: "")
-            permItem.target = self
-            menu.addItem(permItem)
-            menu.addItem(.separator())
-        }
+        // 4. 设置与退出（遵循 macOS HIG：设置靠下、退出始终置底）
+        let settingsItem = NSMenuItem(title: L10n.string("menu.open_settings"), action: #selector(menuOpenSettingsWindow), keyEquivalent: ",")
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
 
         let quitItem = NSMenuItem(title: L10n.string("action.quit_app"), action: #selector(menuQuit), keyEquivalent: "q")
         quitItem.target = self

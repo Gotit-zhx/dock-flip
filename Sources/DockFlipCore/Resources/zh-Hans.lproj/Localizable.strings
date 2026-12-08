@@ -68,7 +68,9 @@
 "behavior.fallback_hide.subtitle" = "当窗口处于原生全屏或不支持最小化时，自动改为隐藏该应用";
 
 /* 通用设置页 */
-"general.section" = "通用与状态栏";
+"general.section" = "通用";
+"general.section.appearance" = "状态栏与程序坞";
+"general.section.app" = "应用";
 "general.language.title" = "界面语言";
 "general.language.system" = "跟随系统";
 "general.language.subtitle.system" = "自动跟随 macOS 系统语言（当前：%@）";
