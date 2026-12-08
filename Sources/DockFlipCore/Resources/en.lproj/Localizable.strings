@@ -34,15 +34,15 @@
 /* Flip Actions & Scopes */
 "flip_action.hide.title" = "Hide Application";
 "flip_action.hide.short" = "Hide";
-"flip_action.hide.subtitle" = "Hides the entire app cleanly (like ⌘H) without adding minimized icons to the Dock";
+"flip_action.hide.subtitle" = "Like ⌘H, keeps Dock clean";
 "flip_action.minimize.title" = "Minimize Windows";
 "flip_action.minimize.short" = "Minimize";
-"flip_action.minimize.subtitle" = "Minimizes windows into the Dock (like ⌘M); click the icon again to restore";
+"flip_action.minimize.subtitle" = "Like ⌘M, minimizes to Dock";
 
 "minimize_scope.all.title" = "All Visible Windows";
-"minimize_scope.all.subtitle" = "Minimize every visible window of the active application on the current Space";
+"minimize_scope.all.subtitle" = "Minimize all visible windows";
 "minimize_scope.front.title" = "Front Window Only";
-"minimize_scope.front.subtitle" = "Minimize only the frontmost window while keeping other windows visible";
+"minimize_scope.front.subtitle" = "Minimize frontmost window only";
 
 /* Popover */
 "popover.toggle.pause_help" = "Pause DockFlip";
@@ -66,7 +66,7 @@
 "behavior.section.minimize" = "Minimize Options";
 "behavior.minimize_scope.title" = "Window Scope";
 "behavior.fallback_hide.title" = "Fallback to Hide When Unminimizable";
-"behavior.fallback_hide.subtitle" = "Hide the application instead if a window (such as full-screen or a panel) cannot be minimized";
+"behavior.fallback_hide.subtitle" = "Applies to full-screen windows";
 
 /* General Page */
 "general.section" = "General";
@@ -74,23 +74,23 @@
 "general.section.app" = "Application";
 "general.language.title" = "Interface Language";
 "general.language.system" = "Follow System";
-"general.language.subtitle.system" = "Automatically follows macOS language (currently %@)";
-"general.language.subtitle.manual" = "Manually selected; takes effect immediately";
+"general.language.subtitle.system" = "System default (%@)";
+"general.language.subtitle.manual" = "Custom language";
 "general.launch_at_login.title" = "Launch at Login";
-"general.launch_at_login.subtitle" = "Start DockFlip automatically when you sign in to macOS";
+"general.launch_at_login.subtitle" = "Start when signing in";
 "general.launch_at_login.error" = "Failed to update Launch at Login: %@";
 "general.hide_menubar.title" = "Hide Menu Bar Icon";
-"general.hide_menubar.subtitle.hotkey" = "Run quietly in the background; press %@ or relaunch DockFlip to open Settings";
-"general.hide_menubar.subtitle.no_hotkey" = "Run quietly in the background; relaunch DockFlip from Applications or Spotlight to open Settings";
+"general.hide_menubar.subtitle.hotkey" = "Press %@ to open Settings";
+"general.hide_menubar.subtitle.no_hotkey" = "Relaunch app to open Settings";
 "general.show_dock.title" = "Show Icon in Dock";
-"general.show_dock.subtitle" = "Display DockFlip in the Dock and ⌘+Tab App Switcher";
+"general.show_dock.subtitle" = "Also appears in ⌘+Tab";
 "general.quit.title" = "Quit DockFlip";
-"general.quit.subtitle" = "Stop listening to Dock clicks and exit completely";
+"general.quit.subtitle" = "Stop running and quit";
 
 /* Global Shortcut */
 "general.section.shortcut" = "Global Shortcut";
 "shortcuts.global_settings.title" = "Open Settings Window";
-"shortcuts.global_settings.subtitle" = "Open DockFlip Settings from anywhere, even when the menu bar icon is hidden";
+"shortcuts.global_settings.subtitle" = "Open Settings from anywhere";
 "shortcuts.placeholder.not_set" = "Not Set";
 "shortcuts.recording.combo" = "Press shortcut…";
 "shortcuts.clear.global_hotkey" = "Clear shortcut";

@@ -34,15 +34,15 @@
 /* 行为模式与范围 */
 "flip_action.hide.title" = "隐藏应用";
 "flip_action.hide.short" = "隐藏";
-"flip_action.hide.subtitle" = "与 ⌘H 效果一致，整体隐藏应用且不在程序坞堆积最小化缩略图";
+"flip_action.hide.subtitle" = "类似 ⌘H，不占用程序坞";
 "flip_action.minimize.title" = "最小化窗口";
 "flip_action.minimize.short" = "最小化";
-"flip_action.minimize.subtitle" = "与 ⌘M 效果一致，将窗口最小化收入程序坞，再次点击立即还原";
+"flip_action.minimize.subtitle" = "类似 ⌘M，收入程序坞";
 
 "minimize_scope.all.title" = "所有可见窗口";
-"minimize_scope.all.subtitle" = "最小化当前桌面中该应用的全部可见窗口";
+"minimize_scope.all.subtitle" = "收起该应用全部可见窗口";
 "minimize_scope.front.title" = "仅当前最前窗口";
-"minimize_scope.front.subtitle" = "仅最小化该应用最前面的单个窗口，保留其余窗口";
+"minimize_scope.front.subtitle" = "仅收起最前面的窗口";
 
 /* 菜单栏弹窗 */
 "popover.toggle.pause_help" = "暂停 DockFlip";
@@ -66,7 +66,7 @@
 "behavior.section.minimize" = "最小化选项";
 "behavior.minimize_scope.title" = "最小化范围";
 "behavior.fallback_hide.title" = "无法最小化时自动改为隐藏";
-"behavior.fallback_hide.subtitle" = "当窗口处于原生全屏或不支持最小化时，自动改为隐藏该应用";
+"behavior.fallback_hide.subtitle" = "适配全屏或不可最小化窗口";
 
 /* 通用设置页 */
 "general.section" = "通用";
@@ -74,23 +74,23 @@
 "general.section.app" = "应用";
 "general.language.title" = "界面语言";
 "general.language.system" = "跟随系统";
-"general.language.subtitle.system" = "自动跟随 macOS 系统语言（当前：%@）";
-"general.language.subtitle.manual" = "已手动指定界面语言，立即生效";
+"general.language.subtitle.system" = "当前跟随系统：%@";
+"general.language.subtitle.manual" = "手动指定语言";
 "general.launch_at_login.title" = "开机自动启动";
-"general.launch_at_login.subtitle" = "登录 macOS 时在后台静默启动 DockFlip";
+"general.launch_at_login.subtitle" = "登录系统时自动运行";
 "general.launch_at_login.error" = "更新开机自启失败：%@";
 "general.hide_menubar.title" = "隐藏顶部状态栏图标";
-"general.hide_menubar.subtitle.hotkey" = "静默在后台运行，可按 %@ 或再次打开 DockFlip 进入设置";
-"general.hide_menubar.subtitle.no_hotkey" = "静默在后台运行，可在「应用程序」或聚焦搜索中再次打开 DockFlip 进入设置";
+"general.hide_menubar.subtitle.hotkey" = "隐藏后可按 %@ 打开设置";
+"general.hide_menubar.subtitle.no_hotkey" = "隐藏后再次打开应用进入设置";
 "general.show_dock.title" = "在程序坞（Dock）显示图标";
-"general.show_dock.subtitle" = "在程序坞及 ⌘+Tab 切换栏中显示 DockFlip 图标";
+"general.show_dock.subtitle" = "同时显示在 ⌘+Tab 切换栏";
 "general.quit.title" = "退出 DockFlip";
-"general.quit.subtitle" = "停止监听程序坞点击事件并完全退出进程";
+"general.quit.subtitle" = "停止运行并退出应用";
 
 /* 全局快捷键 */
 "general.section.shortcut" = "全局快捷键";
 "shortcuts.global_settings.title" = "打开设置窗口";
-"shortcuts.global_settings.subtitle" = "随时随地呼出 DockFlip 设置（隐藏状态栏图标后同样有效）";
+"shortcuts.global_settings.subtitle" = "任意界面快速呼出设置";
 "shortcuts.placeholder.not_set" = "未设置";
 "shortcuts.recording.combo" = "请按下快捷键…";
 "shortcuts.clear.global_hotkey" = "清空快捷键";

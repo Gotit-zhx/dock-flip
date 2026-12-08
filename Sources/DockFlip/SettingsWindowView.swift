@@ -85,7 +85,7 @@ struct SettingsWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .id(settings.appLanguage)
-        .frame(width: 620, height: 440)
+        .frame(width: 620, height: 490)
         .onDisappear {
             recorder.stopRecording()
         }
@@ -248,9 +248,15 @@ struct SettingsWindowView: View {
         } label: {
             HStack(spacing: 10) {
                 SettingsCategoryBadge(symbol: action.symbol, tint: badgeTint)
-                Text(action.title)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(.primary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(action.title)
+                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                        .foregroundStyle(.primary)
+                    Text(action.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 10)
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16, weight: .medium))
@@ -268,8 +274,14 @@ struct SettingsWindowView: View {
         return Section(L10n.string("behavior.section.minimize")) {
             HStack(spacing: 10) {
                 SettingsCategoryBadge(symbol: "macwindow.on.rectangle", tint: .teal)
-                Text(L10n.string("behavior.minimize_scope.title"))
-                    .font(.system(size: 13))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L10n.string("behavior.minimize_scope.title"))
+                        .font(.system(size: 13))
+                    Text(settings.minimizeScope.subtitle)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 10)
                 Picker("", selection: $settings.minimizeScope) {
                     ForEach(MinimizeScope.allCases) { scope in
@@ -286,6 +298,7 @@ struct SettingsWindowView: View {
                 symbol: "arrow.triangle.branch",
                 tint: .purple,
                 title: L10n.string("behavior.fallback_hide.title"),
+                subtitle: L10n.string("behavior.fallback_hide.subtitle"),
                 isOn: $settings.fallbackToHideOnNonMinimizable
             )
         }
@@ -300,8 +313,14 @@ struct SettingsWindowView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     SettingsCategoryBadge(symbol: "keyboard.fill", tint: .indigo)
-                    Text(L10n.string("shortcuts.global_settings.title"))
-                        .font(.system(size: 13))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(L10n.string("shortcuts.global_settings.title"))
+                            .font(.system(size: 13))
+                        Text(L10n.string("shortcuts.global_settings.subtitle"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     Spacer(minLength: 8)
                     ShortcutRecorderButton(
                         keys: settings.settingsHotKey?.keycapSymbols ?? [],
@@ -366,7 +385,8 @@ struct SettingsWindowView: View {
                 symbol: "power",
                 tint: .green,
                 title: L10n.string("general.launch_at_login.title"),
-                errorMessage: launchAtLogin.lastErrorMessage,
+                subtitle: launchAtLogin.lastErrorMessage ?? L10n.string("general.launch_at_login.subtitle"),
+                subtitleIsError: launchAtLogin.lastErrorMessage != nil,
                 isOn: launchAtLoginBinding
             )
 
@@ -380,6 +400,9 @@ struct SettingsWindowView: View {
                 symbol: "eye.slash.fill",
                 tint: .gray,
                 title: L10n.string("general.hide_menubar.title"),
+                subtitle: (settings.enableSettingsHotKey ? settings.settingsHotKey : nil).map {
+                    L10n.format("general.hide_menubar.subtitle.hotkey", $0.displayString)
+                } ?? L10n.string("general.hide_menubar.subtitle.no_hotkey"),
                 isOn: $settings.hideStatusBarIcon
             )
 
@@ -387,6 +410,7 @@ struct SettingsWindowView: View {
                 symbol: "dock.rectangle",
                 tint: .blue,
                 title: L10n.string("general.show_dock.title"),
+                subtitle: L10n.string("general.show_dock.subtitle"),
                 isOn: $settings.showInDock
             )
         }
@@ -396,8 +420,14 @@ struct SettingsWindowView: View {
         Section(L10n.string("general.section.app")) {
             HStack(spacing: 10) {
                 SettingsCategoryBadge(symbol: "rectangle.portrait.and.arrow.right", tint: .red)
-                Text(L10n.string("general.quit.title"))
-                    .font(.system(size: 13))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(L10n.string("general.quit.title"))
+                        .font(.system(size: 13))
+                    Text(L10n.string("general.quit.subtitle"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 8)
                 Button(L10n.string("action.quit")) {
                     appState.quitApp()
@@ -410,10 +440,22 @@ struct SettingsWindowView: View {
     }
 
     private var languageSelectorRow: some View {
-        HStack(spacing: 10) {
+        let isSystem = settings.appLanguage == L10n.systemLanguageOption
+        let currentSystemName = L10n.nativeDisplayName(forLocalization: L10n.systemResolvedLanguageCode)
+        let subtitle = isSystem
+            ? L10n.format("general.language.subtitle.system", currentSystemName)
+            : L10n.string("general.language.subtitle.manual")
+
+        return HStack(spacing: 10) {
             SettingsCategoryBadge(symbol: "globe", tint: .purple)
-            Text(L10n.string("general.language.title"))
-                .font(.system(size: 13))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L10n.string("general.language.title"))
+                    .font(.system(size: 13))
+                Text(subtitle)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
             Spacer(minLength: 10)
             Picker("", selection: $settings.appLanguage) {
                 Text(L10n.string("general.language.system"))
@@ -478,7 +520,8 @@ struct SettingsWindowView: View {
         symbol: String,
         tint: Color,
         title: String,
-        errorMessage: String? = nil,
+        subtitle: String?,
+        subtitleIsError: Bool = false,
         isOn: Binding<Bool>
     ) -> some View {
         HStack(spacing: 10) {
@@ -486,11 +529,11 @@ struct SettingsWindowView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 13))
-                if let errorMessage = errorMessage, !errorMessage.isEmpty {
-                    Text(errorMessage)
+                if let subtitle = subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
                         .font(.system(size: 11))
-                        .foregroundStyle(Color.red)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(subtitleIsError ? Color.red : Color.secondary)
+                        .lineLimit(subtitleIsError ? 2 : 1)
                 }
             }
             Spacer(minLength: 10)
