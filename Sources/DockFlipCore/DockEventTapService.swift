@@ -64,9 +64,12 @@ public final class DockEventTapService {
     private var pendingClick: PendingDockClick?
     /// 每次新的 leftMouseDown 递增，用于在新点击到来时立刻取消尚未执行的延迟收起或回弹校验
     private var flipGeneration: UInt64 = 0
+    /// 正在执行中的单 PID 互斥集合，防止连点时对同一应用叠加重复 AX 收起操作
+    private var inFlightFlipPIDs: Set<pid_t> = []
     /// 抑制对本应用自身触发收起后紧随而来的 Dock reopen 回弹
     private var suppressSelfReopenUntil: TimeInterval = 0
     private var selfFlipCompleted: Bool = false
+    private var pendingSelfFlipGeneration: UInt64?
 
     // 独立高优先级 EventTap 专用线程及其 CFRunLoop
     private var tapThread: Thread?
@@ -135,6 +138,15 @@ public final class DockEventTapService {
         stateLock.unlock()
     }
 
+    /// 记录目标应用刚被激活到前台（供 AppDelegate 监听 NSWorkspace.didActivateApplicationNotification 调用）
+    public func recordApplicationActivated(pid: pid_t) {
+        guard pid > 0 else { return }
+        let now = monotonicUptimeSeconds()
+        stateLock.lock()
+        decisionEngine.recordApplicationActivated(pid: pid, at: now)
+        stateLock.unlock()
+    }
+
     /// 供 AppDelegate.applicationShouldHandleReopen 调用：当刚刚触发本应用自身收起时抑制紧随其后的 Dock reopen 回弹
     public func shouldSuppressSelfReopen() -> Bool {
         let now = monotonicUptimeSeconds()
@@ -198,8 +210,10 @@ public final class DockEventTapService {
             stateLock.lock()
             flipGeneration &+= 1
             pendingClick = nil
+            inFlightFlipPIDs.removeAll()
             suppressSelfReopenUntil = 0
             selfFlipCompleted = false
+            pendingSelfFlipGeneration = nil
             decisionEngine.reset()
             stateLock.unlock()
         } else {
@@ -250,8 +264,10 @@ public final class DockEventTapService {
         stateLock.lock()
         flipGeneration &+= 1
         pendingClick = nil
+        inFlightFlipPIDs.removeAll()
         suppressSelfReopenUntil = 0
         selfFlipCompleted = false
+        pendingSelfFlipGeneration = nil
         decisionEngine.reset()
         stateLock.unlock()
     }
@@ -574,9 +590,11 @@ public final class DockEventTapService {
         // 单次加锁同时推进代际号（取消未执行的延迟操作/回弹校验）、清理残留态、完成 O(1) Dock 边缘预过滤
         stateLock.lock()
         flipGeneration &+= 1
-        if selfFlipCompleted {
+        // 若上一击对本应用自身的收起已完成，或尚未执行便已被本次连点取消，立刻解除 reopen 抑制避免吞掉本击还原
+        if selfFlipCompleted || pendingSelfFlipGeneration != nil {
             suppressSelfReopenUntil = 0
             selfFlipCompleted = false
+            pendingSelfFlipGeneration = nil
         }
         let hadPending = (pendingClick != nil)
         if hadPending {
@@ -589,14 +607,11 @@ public final class DockEventTapService {
             CGEvent.tapEnable(tap: dragTap, enable: false)
         }
 
-        // 第 1 层（纯寄存器，零锁零分配）：修饰键点击或双击直接放行
+        // 第 1 层（纯寄存器，零锁零分配）：修饰键点击直接放行（不再因 clickCount > 1 封杀连续翻转切换）
         if !event.flags.intersection(Self.relevantModifiersMask).isEmpty {
             return Unmanaged.passUnretained(event)
         }
         let clickCount = event.getIntegerValueField(.mouseEventClickState)
-        if clickCount > 1 {
-            return Unmanaged.passUnretained(event)
-        }
 
         // 第 2 层：99%+ 非 Dock 区域点击直接放行
         if !inDockZone {
@@ -623,12 +638,17 @@ public final class DockEventTapService {
             )
 
             stateLock.lock()
-            let pending = decisionEngine.evaluatePress(
-                event: clickSnapshot,
-                downLocation: location,
-                clickedApp: clickedApp,
-                config: config
-            )
+            let pending: PendingDockClick?
+            if inFlightFlipPIDs.contains(clickedApp.pid) {
+                pending = nil
+            } else {
+                pending = decisionEngine.evaluatePress(
+                    event: clickSnapshot,
+                    downLocation: location,
+                    clickedApp: clickedApp,
+                    config: config
+                )
+            }
             pendingClick = pending
             stateLock.unlock()
 
@@ -669,6 +689,7 @@ public final class DockEventTapService {
         if case let .flip(pid, _, _, _) = decision, pid == selfPID {
             suppressSelfReopenUntil = now + Self.selfReopenSuppressionWindow
             selfFlipCompleted = false
+            pendingSelfFlipGeneration = generation
         }
         stateLock.unlock()
 
@@ -677,25 +698,45 @@ public final class DockEventTapService {
             actionQueue.asyncAfter(deadline: .now() + Self.postMouseUpActionDelay) { [weak self] in
                 autoreleasepool {
                     guard let self = self else { return }
-                    guard self.currentFlipGeneration() == generation else {
-                        if pid == selfPID {
-                            self.stateLock.lock()
+                    let clearSelfSuppressionIfMatching: () -> Void = {
+                        guard pid == selfPID else { return }
+                        self.stateLock.lock()
+                        if self.pendingSelfFlipGeneration == generation {
                             self.suppressSelfReopenUntil = 0
                             self.selfFlipCompleted = false
-                            self.stateLock.unlock()
+                            self.pendingSelfFlipGeneration = nil
                         }
+                        self.stateLock.unlock()
+                    }
+
+                    guard self.currentFlipGeneration() == generation else {
+                        clearSelfSuppressionIfMatching()
                         return
                     }
                     guard let frontmost = NSWorkspace.shared.frontmostApplication,
                           frontmost.processIdentifier == pid,
                           !frontmost.isHidden else {
-                        if pid == selfPID {
-                            self.stateLock.lock()
-                            self.suppressSelfReopenUntil = 0
-                            self.selfFlipCompleted = false
-                            self.stateLock.unlock()
-                        }
+                        clearSelfSuppressionIfMatching()
                         return
+                    }
+
+                    // 单 PID 在途互斥守卫：避免同一应用连点叠加执行
+                    self.stateLock.lock()
+                    let inserted = self.inFlightFlipPIDs.insert(pid).inserted
+                    self.stateLock.unlock()
+                    guard inserted else {
+                        clearSelfSuppressionIfMatching()
+                        return
+                    }
+                    defer {
+                        self.stateLock.lock()
+                        self.inFlightFlipPIDs.remove(pid)
+                        self.stateLock.unlock()
+                    }
+
+                    let shouldContinue: () -> Bool = { [weak self] in
+                        guard let self = self else { return false }
+                        return self.currentFlipGeneration() == generation
                     }
 
                     let performed: Bool
@@ -705,12 +746,13 @@ public final class DockEventTapService {
                             pid: pid,
                             action: action,
                             minimizeScope: minimizeScope,
-                            fallbackToHide: fallbackToHide
+                            fallbackToHide: fallbackToHide,
+                            shouldContinue: shouldContinue
                         )
                         performed = (receipt != nil)
                     } else {
                         receipt = nil
-                        performed = self.flipper.flip(
+                        performed = shouldContinue() && self.flipper.flip(
                             pid: pid,
                             action: action,
                             minimizeScope: minimizeScope,
@@ -720,11 +762,14 @@ public final class DockEventTapService {
 
                     if pid == selfPID {
                         self.stateLock.lock()
-                        if performed {
-                            self.selfFlipCompleted = true
-                        } else {
-                            self.suppressSelfReopenUntil = 0
-                            self.selfFlipCompleted = false
+                        if self.pendingSelfFlipGeneration == generation {
+                            self.pendingSelfFlipGeneration = nil
+                            if performed {
+                                self.selfFlipCompleted = true
+                            } else {
+                                self.suppressSelfReopenUntil = 0
+                                self.selfFlipCompleted = false
+                            }
                         }
                         self.stateLock.unlock()
                     }
@@ -747,7 +792,10 @@ public final class DockEventTapService {
                                 guard self.currentFlipGeneration() == generation else {
                                     return
                                 }
-                                _ = recoverable.recoverIfBounced(receipt: receipt)
+                                _ = recoverable.recoverIfBounced(
+                                    receipt: receipt,
+                                    shouldContinue: shouldContinue
+                                )
                             }
                         }
                     }

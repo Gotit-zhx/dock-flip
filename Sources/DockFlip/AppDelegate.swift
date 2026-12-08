@@ -150,6 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         for observer in workspaceObservers {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         workspaceObservers.removeAll()
         for observer in distributedObservers {
             DistributedNotificationCenter.default().removeObserver(observer)
@@ -662,6 +663,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         let wsCenter = NSWorkspace.shared.notificationCenter
 
+        // 监听应用激活事件：通过 @objc selector 直接同步写入刚激活保护时间窗（零闭包/Task 分配、零额外派发）
+        wsCenter.addObserver(
+            self,
+            selector: #selector(handleWorkspaceAppDidActivate(_:)),
+            name: NSWorkspace.didActivateApplicationNotification,
+            object: nil
+        )
+
         workspaceObservers.append(
             wsCenter.addObserver(
                 forName: NSWorkspace.activeSpaceDidChangeNotification,
@@ -729,6 +738,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 }
             )
         }
+    }
+
+    @objc private func handleWorkspaceAppDidActivate(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else {
+            return
+        }
+        eventTapService.recordApplicationActivated(pid: app.processIdentifier)
     }
 
     private func cancelWakeRecoveryWorkItems() {

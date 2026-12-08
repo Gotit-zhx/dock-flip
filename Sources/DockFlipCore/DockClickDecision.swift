@@ -71,33 +71,52 @@ public struct PendingDockClick: Equatable, Sendable {
     }
 }
 
-/// 纯逻辑 Dock 点击决策引擎（支持按下记录 + 抬起触发 + 拖动/长按取消 + 单 PID 防抖）
+/// 纯逻辑 Dock 点击决策引擎（支持 Windows 式连续翻转 + 刚激活防误触保护 + 拖动/长按取消 + 单 PID 动画冷却）
 public final class DockClickDecisionEngine {
     /// 超过该移动距离即判定为拖动 Dock 图标，立即取消本次收起（14pt 可吸收正常点击微滑，同时可靠识别图标拖拽）
     public static let defaultMaxDragDistancePt: CGFloat = 14.0
     /// 超过该按住时长即判定为长按打开 Dock 菜单，取消本次收起
     public static let defaultMaxClickDurationSeconds: TimeInterval = 0.45
 
+    /// 默认单 PID 收起冷却时间（300ms，适配 macOS 最小化动画阶段，防止连点时误触发二次收起或降级隐藏；不影响再次点击还原）
+    public static let defaultDebounceIntervalSeconds: TimeInterval = 0.30
+    /// 刚激活/还原保护窗（250ms）：精准防止习惯性双击打开后台或最小化应用时第 2 击立刻把刚打开的应用收回去，
+    /// 同时不再一刀切封杀 macOS 累加的 clickCount 2/3/4/5，让来回快速切换像 Windows 任务栏一样顺畅
+    public static let defaultActivationGraceIntervalSeconds: TimeInterval = 0.25
+
     private let debounceInterval: TimeInterval
+    private let activationGraceInterval: TimeInterval
     private let maxDragDistancePt: CGFloat
     private let maxClickDurationSeconds: TimeInterval
     private var lastFlipTimestamps: [pid_t: TimeInterval] = [:]
+    private var lastActivationOrRestoreTimestamps: [pid_t: TimeInterval] = [:]
 
     public init(
-        debounceInterval: TimeInterval = 0.18,
+        debounceInterval: TimeInterval = DockClickDecisionEngine.defaultDebounceIntervalSeconds,
+        activationGraceInterval: TimeInterval = DockClickDecisionEngine.defaultActivationGraceIntervalSeconds,
         maxDragDistancePt: CGFloat = DockClickDecisionEngine.defaultMaxDragDistancePt,
         maxClickDurationSeconds: TimeInterval = DockClickDecisionEngine.defaultMaxClickDurationSeconds
     ) {
         self.debounceInterval = debounceInterval
+        self.activationGraceInterval = activationGraceInterval
         self.maxDragDistancePt = maxDragDistancePt
         self.maxClickDurationSeconds = maxClickDurationSeconds
     }
 
-    /// 在发起任何 AX 检查之前进行零成本事件前置筛选
+    /// 记录应用刚刚被激活或还原的时间戳，用于防止习惯性双击打开后台/最小化应用时第 2 击误收起
+    public func recordApplicationActivated(pid: pid_t, at timestamp: TimeInterval) {
+        guard pid > 0 else { return }
+        lastActivationOrRestoreTimestamps[pid] = timestamp
+        if lastActivationOrRestoreTimestamps.count > 32 {
+            let cutoff = timestamp - max(activationGraceInterval * 4.0, 2.0)
+            lastActivationOrRestoreTimestamps = lastActivationOrRestoreTimestamps.filter { $0.value >= cutoff }
+        }
+    }
+
+    /// 在发起任何 AX 检查之前进行零成本事件前置筛选（保留修饰键原生行为，不因 clickCount 累加封杀连续切换）
     public static func shouldInspectClick(event: DockClickEventSnapshot, config: DockFlipConfig) -> Bool {
         guard config.isEnabled else { return false }
         guard event.modifiers.isEmpty else { return false }
-        guard event.clickCount <= 1 else { return false }
         return true
     }
 
@@ -112,17 +131,29 @@ public final class DockClickDecisionEngine {
             return nil
         }
 
-        guard let app = clickedApp,
-              app.isRunning,
-              app.isFrontmost,
+        guard let app = clickedApp, app.isRunning else {
+            return nil
+        }
+
+        // 若目标应用当前未在前台、已隐藏或无可见窗口（如窗口已最小化），放行给 Dock 激活/还原并记录保护时间窗
+        guard app.isFrontmost,
               !app.isHidden,
               app.hasVisibleWindowOnCurrentSpace else {
+            if app.pid > 0 {
+                recordApplicationActivated(pid: app.pid, at: event.timestamp)
+            }
             return nil
         }
 
         if let lastTime = lastFlipTimestamps[app.pid],
            (event.timestamp - lastTime) >= 0,
            (event.timestamp - lastTime) < debounceInterval {
+            return nil
+        }
+
+        if let lastActivated = lastActivationOrRestoreTimestamps[app.pid],
+           (event.timestamp - lastActivated) >= 0,
+           (event.timestamp - lastActivated) < activationGraceInterval {
             return nil
         }
 
@@ -197,5 +228,6 @@ public final class DockClickDecisionEngine {
 
     public func reset() {
         lastFlipTimestamps.removeAll()
+        lastActivationOrRestoreTimestamps.removeAll()
     }
 }

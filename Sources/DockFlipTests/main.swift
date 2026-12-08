@@ -117,10 +117,10 @@ runTest("DockClickDecisionEngine - PassThrough Edge Cases") {
         )
     }
 
-    // Double click preserved
+    // Cumulative clickCount (e.g. 2/3 during rapid toggle) is NOT blindly blocked — accidental double-click is guarded by activation grace instead
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(modifiers: [], clickCount: 2, timestamp: 3.0), clickedApp: activeVisibleApp, config: config) == .passThrough,
-        "Double click must pass through"
+        engine.evaluate(event: DockClickEventSnapshot(modifiers: [], clickCount: 3, timestamp: 3.0), clickedApp: activeVisibleApp, config: config) == .flip(pid: 1001, action: .hide, minimizeScope: .allWindows, fallbackToHide: true),
+        "Intentional toggle with cumulative clickCount > 1 outside cooldown/grace should flip"
     )
 
     // Background (non-frontmost) app must pass through to activate
@@ -200,11 +200,80 @@ runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection
     }
 }
 
-runTest("SystemAppFlipper - Self-Process Safety & Bounce Recovery Protocol") {
+runTest("SystemAppFlipper - Self-Process Safety, Bounce Recovery & Menu Minimize Shortcut") {
     let flipper = SystemAppFlipper()
     expect((flipper as Any) is BounceRecoverableAppFlipping, "SystemAppFlipper must conform to BounceRecoverableAppFlipping")
     let receipt = FlipReceipt(pid: ProcessInfo.processInfo.processIdentifier, appliedAction: .minimize)
     expect(flipper.recoverIfBounced(receipt: receipt) == false, "Self-process bounce recovery must be a safe no-op")
+    expect(
+        flipper.flipWithReceipt(
+            pid: ProcessInfo.processInfo.processIdentifier,
+            action: .minimize,
+            minimizeScope: .allWindows,
+            fallbackToHide: true,
+            shouldContinue: { false }
+        ) == nil,
+        "Cancelled flip (shouldContinue == false) must abort immediately without side effects"
+    )
+    expect(
+        flipper.recoverIfBounced(receipt: FlipReceipt(pid: 99999, appliedAction: .hide), shouldContinue: { false }) == false,
+        "Cancelled bounce recovery must abort immediately"
+    )
+
+    // AXMenuItemCmdChar / AXMenuItemCmdModifiers matching for ⌘M and ⌥⌘M
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "M", cmdModifiers: 0) == .single, "⌘M should classify as .single")
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "m", cmdModifiers: nil) == .single, "Lowercase m with default modifiers should classify as .single")
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "M", cmdModifiers: 2) == .all, "⌥⌘M should classify as .all")
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "M", cmdModifiers: 1) == nil, "⇧⌘M must not match minimize")
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "M", cmdModifiers: 4) == nil, "⌃⌘M must not match minimize")
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "M", cmdModifiers: 8) == nil, "Plain M without Command must not match minimize")
+    expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "W", cmdModifiers: 0) == nil, "⌘W must not match minimize")
+}
+
+runTest("DockClickDecisionEngine - Windows-Style Rapid Toggle & Post-Activation Grace") {
+    let engine = DockClickDecisionEngine()
+    expect(DockClickDecisionEngine.defaultDebounceIntervalSeconds == 0.30, "Default rapid-click cooldown should be 300ms")
+    expect(DockClickDecisionEngine.defaultActivationGraceIntervalSeconds == 0.25, "Default activation grace should be 250ms")
+    let config = DockFlipConfig(isEnabled: true, flipAction: .minimize)
+    let appAVisible = DockClickedAppSnapshot(pid: 7001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
+    let appAMinimized = DockClickedAppSnapshot(pid: 7001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false)
+    let appBVisible = DockClickedAppSnapshot(pid: 7002, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
+
+    // 1. Click 1 (t=100.00): minimizes App A
+    let d1 = engine.evaluate(event: DockClickEventSnapshot(clickCount: 1, timestamp: 100.00), clickedApp: appAVisible, config: config)
+    expect(d1 == .flip(pid: 7001, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "First click on App A should flip")
+
+    // 2. Rapid click within 300ms animation cooldown on same PID must pass through
+    let d2 = engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 100.20), clickedApp: appAVisible, config: config)
+    expect(d2 == .passThrough, "Click within 300ms animation cooldown on same PID must pass through")
+
+    // 3. Clicking a different app B immediately is NOT blocked by App A's cooldown
+    let dB = engine.evaluate(event: DockClickEventSnapshot(clickCount: 1, timestamp: 100.21), clickedApp: appBVisible, config: config)
+    expect(dB == .flip(pid: 7002, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "Per-PID cooldown must not block other apps")
+
+    // 4. Click at t=100.38 (clickCount=2) restores minimized App A -> passes through and starts 250ms grace window
+    let dRestore = engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 100.38), clickedApp: appAMinimized, config: config)
+    expect(dRestore == .passThrough, "Click on minimized App A must pass through to restore")
+
+    // 5. Accidental rapid double-click 120ms after restore (t=100.50) must NOT immediately re-minimize App A
+    let dAccidental = engine.evaluate(event: DockClickEventSnapshot(clickCount: 3, timestamp: 100.50), clickedApp: appAVisible, config: config)
+    expect(dAccidental == .passThrough, "Accidental rapid click within 250ms of restore must pass through")
+
+    // 6. Windows-style brisk toggle: Click at t=100.70 (320ms after restore, macOS clickCount=3!) MUST flip cleanly
+    let dToggleAgain = engine.evaluate(event: DockClickEventSnapshot(clickCount: 3, timestamp: 100.70), clickedApp: appAVisible, config: config)
+    expect(dToggleAgain == .flip(pid: 7001, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "Click 3 after 250ms grace window must flip cleanly like Windows Taskbar")
+
+    // 7. Accidental double-click on a freshly activated background app (via NSWorkspace.didActivate) must pass through within 250ms
+    engine.recordApplicationActivated(pid: 7003, at: 200.00)
+    let appCVisible = DockClickedAppSnapshot(pid: 7003, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 200.12), clickedApp: appCVisible, config: config) == .passThrough,
+        "Second click within 250ms of background app activation must not immediately re-minimize it"
+    )
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(clickCount: 3, timestamp: 200.30), clickedApp: appCVisible, config: config) == .flip(pid: 7003, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true),
+        "Click after 250ms post-activation grace must flip normally"
+    )
 }
 
 // MARK: - 3. Settings Persistence & Defaults Tests
