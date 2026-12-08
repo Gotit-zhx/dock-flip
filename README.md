@@ -51,6 +51,8 @@
 
 ### 方式一：Homebrew（推荐）
 
+支持 Apple Silicon 和 Intel Mac，官方发布包使用固定持久化证书签名，后续升级会自动保留已授予的辅助功能权限，无需重新授权：
+
 ```bash
 brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
 brew trust gotit-zhx/dock-flip

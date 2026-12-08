@@ -14,8 +14,17 @@ SWIFT_MODULE_CACHE="$ROOT_DIR/.build/swift-module-cache"
 CLANG_MODULE_CACHE="$ROOT_DIR/.build/clang-cache"
 UNIVERSAL="${DOCKFLIP_UNIVERSAL:-0}"
 VERSION_OVERRIDE="${DOCKFLIP_VERSION:-}"
+
+# 若未通过环境变量显式指定签名配置，则自动加载本机持久化签名证书（跨更新保留辅助功能权限）
+LOCAL_SIGN_ENV="${DOCKFLIP_LOCAL_SIGN_ENV:-$HOME/.config/dockflip/signing.env}"
+if [[ -z "${DOCKFLIP_SIGN_IDENTITY:-}" && -f "$LOCAL_SIGN_ENV" ]]; then
+    # shellcheck disable=SC1090
+    source "$LOCAL_SIGN_ENV"
+fi
+
 SIGN_IDENTITY="${DOCKFLIP_SIGN_IDENTITY:--}"
 SIGN_KEYCHAIN="${DOCKFLIP_SIGN_KEYCHAIN:-}"
+SIGN_KEYCHAIN_PASSWORD="${DOCKFLIP_SIGN_KEYCHAIN_PASSWORD:-}"
 SIGN_REQUIREMENTS="${DOCKFLIP_SIGN_REQUIREMENTS:-}"
 
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
@@ -91,6 +100,9 @@ fi
 printf "APPL????" > "$CONTENTS_DIR/PkgInfo"
 
 echo "==> [4/4] 执行代码签名与校验..."
+if [[ -n "$SIGN_KEYCHAIN" && -n "$SIGN_KEYCHAIN_PASSWORD" && -f "$SIGN_KEYCHAIN" ]]; then
+    /usr/bin/security unlock-keychain -p "$SIGN_KEYCHAIN_PASSWORD" "$SIGN_KEYCHAIN" >/dev/null
+fi
 CODESIGN_ARGS=(--force --deep --sign "$SIGN_IDENTITY" --identifier "$BUNDLE_ID")
 if [[ -n "$SIGN_KEYCHAIN" ]]; then
     CODESIGN_ARGS+=(--keychain "$SIGN_KEYCHAIN")
