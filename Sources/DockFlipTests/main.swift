@@ -152,6 +152,53 @@ runTest("DockClickDecisionEngine - PassThrough Edge Cases") {
     )
 }
 
+runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection") {
+    let engine = DockClickDecisionEngine(debounceInterval: 0.18, maxDragDistancePt: 6.0, maxClickDurationSeconds: 0.45)
+    let config = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true)
+    let app = DockClickedAppSnapshot(pid: 5555, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
+
+    // 1. Dragging > 6pt cancels flip and does NOT consume debounce
+    let pDrag = engine.evaluatePress(
+        event: DockClickEventSnapshot(timestamp: 20.0),
+        downLocation: CGPoint(x: 500, y: 1080),
+        clickedApp: app,
+        config: config
+    )
+    expect(pDrag != nil, "Valid press should create PendingDockClick")
+    expect(engine.isDragExceeded(from: CGPoint(x: 500, y: 1080), to: CGPoint(x: 512, y: 1080)), "12pt move should be detected as drag")
+    expect(!engine.isDragExceeded(from: CGPoint(x: 500, y: 1080), to: CGPoint(x: 503, y: 1082)), "3.6pt jitter should NOT be treated as drag")
+    if let pDrag = pDrag {
+        let dragResult = engine.evaluateRelease(pending: pDrag, upLocation: CGPoint(x: 520, y: 1080), upTime: 20.12)
+        expect(dragResult == .passThrough, "Release after drag must passThrough")
+    }
+
+    // 2. Long press > 0.45s cancels flip (preserves Dock hold context menu)
+    let pHold = engine.evaluatePress(
+        event: DockClickEventSnapshot(timestamp: 21.0),
+        downLocation: CGPoint(x: 500, y: 1080),
+        clickedApp: app,
+        config: config
+    )
+    expect(pHold != nil, "Press after cancelled drag must still be accepted")
+    if let pHold = pHold {
+        let holdResult = engine.evaluateRelease(pending: pHold, upLocation: CGPoint(x: 501, y: 1080), upTime: 21.60)
+        expect(holdResult == .passThrough, "Release after long press (>0.45s) must passThrough")
+    }
+
+    // 3. Clean click and release (small jitter <= 6pt, duration <= 0.45s) triggers flip
+    let pClick = engine.evaluatePress(
+        event: DockClickEventSnapshot(timestamp: 22.0),
+        downLocation: CGPoint(x: 500, y: 1080),
+        clickedApp: app,
+        config: config
+    )
+    expect(pClick != nil, "Clean click press should be accepted")
+    if let pClick = pClick {
+        let clickResult = engine.evaluateRelease(pending: pClick, upLocation: CGPoint(x: 502, y: 1081), upTime: 22.09)
+        expect(clickResult == .flip(pid: 5555, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "Clean release must trigger .minimize")
+    }
+}
+
 // MARK: - 3. Settings Persistence & Defaults Tests
 
 runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
