@@ -73,8 +73,8 @@ public struct PendingDockClick: Equatable, Sendable {
 
 /// 纯逻辑 Dock 点击决策引擎（支持按下记录 + 抬起触发 + 拖动/长按取消 + 单 PID 防抖）
 public final class DockClickDecisionEngine {
-    /// 超过该移动距离即判定为拖动 Dock 图标，立即取消本次收起
-    public static let defaultMaxDragDistancePt: CGFloat = 6.0
+    /// 超过该移动距离即判定为拖动 Dock 图标，立即取消本次收起（14pt 可吸收正常点击微滑，同时可靠识别图标拖拽）
+    public static let defaultMaxDragDistancePt: CGFloat = 14.0
     /// 超过该按住时长即判定为长按打开 Dock 菜单，取消本次收起
     public static let defaultMaxClickDurationSeconds: TimeInterval = 0.45
 

@@ -112,6 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if eventTapService.shouldSuppressSelfReopen() {
+            return false
+        }
         handleReopenRequest()
         return true
     }

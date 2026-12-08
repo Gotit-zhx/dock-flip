@@ -28,11 +28,13 @@ private func monotonicUptimeSeconds() -> TimeInterval {
 
 /// 全局鼠标左键 CGEventTap 服务（独立高优先级 HID 线程 + 抬起触发 + 拖拽/长按保护 + 极低唤醒）
 ///
-/// 交互与极致性能设计：
+/// 交互与稳定性设计：
 /// - **完整保留图标拖拽与长按**：按下 `leftMouseDown` 时不吞并事件，让 macOS Dock 正常响应图标拖动排序或长按菜单；
-///   仅在鼠标原地抬起（移动 ≤ 6pt 且按住 ≤ 0.45s）后才执行隐藏或最小化
-/// - **全系统零冗余唤醒**：常驻主 Tap 仅订阅 `leftMouseDown`；用于追踪抬起与拖动的辅助 Tap 默认完全禁用（0 唤醒），
-///   仅在手指按在当前前台应用的 Dock 图标上的短暂瞬间开启，抬起或开始拖动后立即关闭
+///   仅在鼠标原地抬起（移动 ≤ 14pt 且按住 ≤ 0.45s）后才执行隐藏或最小化
+/// - **零竞态事件成对捕获**：常驻主 Tap 同时订阅 `leftMouseDown` 与 `leftMouseUp`，彻底消除动态启用第二个 Tap
+///   在触控板轻点/快速点击时丢失 `leftMouseUp` 的竞态；无待确认状态时 `leftMouseUp` 仅需纳秒级直接放行
+/// - **按需零冗余拖动追踪**：`leftMouseDragged` 辅助 Tap 平时完全禁用（0 唤醒），仅在手指按在当前前台应用 Dock 图标上的短暂瞬间启用
+/// - **Dock reopen 回弹防护**：放行 `leftMouseUp` 后 55ms 执行收起，并在 120ms 后对无新增点击的延迟回弹执行一次精确补救
 /// - **零分配纳秒级预过滤**：99%+ 非 Dock 边缘区域点击在纯内存 O(1) 坐标检查阶段直接放行
 public final class DockEventTapService {
     private static let relevantModifiersMask: CGEventFlags = [
@@ -42,8 +44,12 @@ public final class DockEventTapService {
         .maskShift
     ]
 
-    /// 抬起事件放行给 Dock 后等待 35ms 再执行收起，确保 Dock 先干净完成原生按压态释放与无操作 reopen，避免竞态还原
-    private static let postMouseUpActionDelay: TimeInterval = 0.035
+    /// 抬起事件放行给 Dock 后等待 55ms 再执行收起，确保 Dock 先完成原生按压态释放与常规 reopen
+    private static let postMouseUpActionDelay: TimeInterval = 0.055
+    /// 收起后 120ms 的轻量回弹校验：若慢速应用（如 Electron/浏览器）延迟处理 Dock reopen 导致刚收起的窗口弹回，则补救一次
+    private static let reopenBounceCheckDelay: TimeInterval = 0.12
+    /// 操作本应用自身 Dock 图标时，抑制紧随其后的 applicationShouldHandleReopen 回弹的时间窗
+    private static let selfReopenSuppressionWindow: TimeInterval = 0.45
 
     private let settings: DockFlipSettings
     private let inspector: DockItemInspecting
@@ -56,6 +62,11 @@ public final class DockEventTapService {
 
     /// 按下时捕获的待抬起确认点击（一旦发生拖动或抬起即清空）
     private var pendingClick: PendingDockClick?
+    /// 每次新的 leftMouseDown 递增，用于在新点击到来时立刻取消尚未执行的延迟收起或回弹校验
+    private var flipGeneration: UInt64 = 0
+    /// 抑制对本应用自身触发收起后紧随而来的 Dock reopen 回弹
+    private var suppressSelfReopenUntil: TimeInterval = 0
+    private var selfFlipCompleted: Bool = false
 
     // 独立高优先级 EventTap 专用线程及其 CFRunLoop
     private var tapThread: Thread?
@@ -64,19 +75,19 @@ public final class DockEventTapService {
     private var isPausedState: Bool = false
 
     // 以下句柄仅在 tapRunLoop 线程内读写：
-    // - eventTap：常驻主 Tap，仅监听 leftMouseDown
-    // - releaseTrackTap：按需启用的 leftMouseUp + leftMouseDragged 追踪 Tap，平时完全关闭（0 唤醒）
+    // - eventTap：常驻主 Tap，同时监听 leftMouseDown + leftMouseUp（保证按下/抬起严格保序、零竞态）
+    // - dragTrackTap：按需启用的 leftMouseDragged 追踪 Tap，平时完全关闭（0 唤醒）
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
-    private var releaseTrackTap: CFMachPort?
-    private var releaseTrackRunLoopSource: CFRunLoopSource?
+    private var dragTrackTap: CFMachPort?
+    private var dragTrackRunLoopSource: CFRunLoopSource?
 
-    // 低频合并健康检查（5 分钟周期 + 60 秒弹性）
+    // 低频合并健康检查（2 分钟周期 + 30 秒弹性，含 Tap 失活自动拉起）
     private let healthQueue = DispatchQueue(label: "com.dockflip.tap-health", qos: .background)
     private var healthTimer: DispatchSourceTimer?
     private var lastHealthCheckTimestamp: TimeInterval = -.infinity
     private let minHealthCheckInterval: TimeInterval = 15.0
-    private let healthTimerIntervalSeconds: TimeInterval = 300.0
+    private let healthTimerIntervalSeconds: TimeInterval = 120.0
 
     // 异步执行隐藏/最小化动作的专用队列
     private let actionQueue = DispatchQueue(label: "com.dockflip.action", qos: .userInteractive)
@@ -122,6 +133,15 @@ public final class DockEventTapService {
         stateLock.lock()
         dockZones = zones
         stateLock.unlock()
+    }
+
+    /// 供 AppDelegate.applicationShouldHandleReopen 调用：当刚刚触发本应用自身收起时抑制紧随其后的 Dock reopen 回弹
+    public func shouldSuppressSelfReopen() -> Bool {
+        let now = monotonicUptimeSeconds()
+        stateLock.lock()
+        let shouldSuppress = now < suppressSelfReopenUntil
+        stateLock.unlock()
+        return shouldSuppress
     }
 
     @discardableResult
@@ -171,12 +191,15 @@ public final class DockEventTapService {
                 CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
                     guard let self = self else { return }
                     if let tap = self.eventTap { CGEvent.tapEnable(tap: tap, enable: false) }
-                    if let trackTap = self.releaseTrackTap { CGEvent.tapEnable(tap: trackTap, enable: false) }
+                    if let dragTap = self.dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
                 }
                 CFRunLoopWakeUp(rl)
             }
             stateLock.lock()
+            flipGeneration &+= 1
             pendingClick = nil
+            suppressSelfReopenUntil = 0
+            selfFlipCompleted = false
             decisionEngine.reset()
             stateLock.unlock()
         } else {
@@ -184,7 +207,7 @@ public final class DockEventTapService {
                 CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
                     guard let self = self else { return }
                     if let tap = self.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                    if let trackTap = self.releaseTrackTap { CGEvent.tapEnable(tap: trackTap, enable: false) }
+                    if let dragTap = self.dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
                 }
                 CFRunLoopWakeUp(rl)
                 startHealthTimer()
@@ -225,7 +248,10 @@ public final class DockEventTapService {
         }
 
         stateLock.lock()
+        flipGeneration &+= 1
         pendingClick = nil
+        suppressSelfReopenUntil = 0
+        selfFlipCompleted = false
         decisionEngine.reset()
         stateLock.unlock()
     }
@@ -319,20 +345,23 @@ public final class DockEventTapService {
     }
 
     private func installTaps(on runLoop: CFRunLoop) -> Bool {
-        if eventTap != nil || releaseTrackTap != nil {
+        if eventTap != nil || dragTrackTap != nil {
             teardownTaps(on: runLoop)
         }
 
-        // 1. 常驻主 Tap：仅订阅 leftMouseDown（其余所有事件 0 唤醒）
-        let downOnlyMask = CGEventMask(1 << UInt64(CGEventType.leftMouseDown.rawValue))
+        // 1. 常驻主 Tap：同时订阅 leftMouseDown 与 leftMouseUp，保证抬起事件严格保序且永不因动态启用而丢失
+        let primaryMaskBits: UInt64 =
+            (1 << UInt64(CGEventType.leftMouseDown.rawValue))
+            | (1 << UInt64(CGEventType.leftMouseUp.rawValue))
+        let primaryMask = CGEventMask(primaryMaskBits)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
-        let downCallback: CGEventTapCallBack = { _, type, event, userInfo in
+        let primaryCallback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo = userInfo else {
                 return Unmanaged.passUnretained(event)
             }
             let service = Unmanaged<DockEventTapService>.fromOpaque(userInfo).takeUnretainedValue()
-            return service.handleLeftMouseDownEvent(type: type, event: event)
+            return service.handlePrimaryMouseEvent(type: type, event: event)
         }
 
         var tapLocation: CGEventTapLocation = .cghidEventTap
@@ -341,8 +370,8 @@ public final class DockEventTapService {
             tap: .cghidEventTap,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: downOnlyMask,
-            callback: downCallback,
+            eventsOfInterest: primaryMask,
+            callback: primaryCallback,
             userInfo: refcon
         ) {
             createdTap = hidTap
@@ -352,8 +381,8 @@ public final class DockEventTapService {
                 tap: .cgSessionEventTap,
                 place: .headInsertEventTap,
                 options: .defaultTap,
-                eventsOfInterest: downOnlyMask,
-                callback: downCallback,
+                eventsOfInterest: primaryMask,
+                callback: primaryCallback,
                 userInfo: refcon
             )
         }
@@ -376,31 +405,28 @@ public final class DockEventTapService {
         CFRunLoopAddSource(runLoop, source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: shouldEnableNow)
 
-        // 2. 按需抬起/拖动追踪 Tap：平时完全禁用（0 唤醒），仅在按下当前前台应用 Dock 图标期间短暂启用
-        let trackMaskBits: UInt64 =
-            (1 << UInt64(CGEventType.leftMouseUp.rawValue))
-            | (1 << UInt64(CGEventType.leftMouseDragged.rawValue))
-        let trackMask = CGEventMask(trackMaskBits)
-        let trackCallback: CGEventTapCallBack = { _, type, event, userInfo in
+        // 2. 按需拖动追踪 Tap：仅监听 leftMouseDragged，平时完全禁用（0 唤醒），仅在按下当前前台应用 Dock 图标期间短暂启用
+        let dragMask = CGEventMask(1 << UInt64(CGEventType.leftMouseDragged.rawValue))
+        let dragCallback: CGEventTapCallBack = { _, type, event, userInfo in
             guard let userInfo = userInfo else {
                 return Unmanaged.passUnretained(event)
             }
             let service = Unmanaged<DockEventTapService>.fromOpaque(userInfo).takeUnretainedValue()
-            return service.handleReleaseTrackEvent(type: type, event: event)
+            return service.handleDragTrackEvent(type: type, event: event)
         }
-        if let trackTap = CGEvent.tapCreate(
+        if let dragTap = CGEvent.tapCreate(
             tap: tapLocation,
             place: .headInsertEventTap,
             options: .defaultTap,
-            eventsOfInterest: trackMask,
-            callback: trackCallback,
+            eventsOfInterest: dragMask,
+            callback: dragCallback,
             userInfo: refcon
         ),
-        let trackSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, trackTap, 0) {
-            self.releaseTrackTap = trackTap
-            self.releaseTrackRunLoopSource = trackSource
-            CFRunLoopAddSource(runLoop, trackSource, .commonModes)
-            CGEvent.tapEnable(tap: trackTap, enable: false)
+        let dragSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, dragTap, 0) {
+            self.dragTrackTap = dragTap
+            self.dragTrackRunLoopSource = dragSource
+            CFRunLoopAddSource(runLoop, dragSource, .commonModes)
+            CGEvent.tapEnable(tap: dragTap, enable: false)
         }
 
         setTapActive(true)
@@ -408,15 +434,15 @@ public final class DockEventTapService {
     }
 
     private func teardownTaps(on runLoop: CFRunLoop) {
-        if let trackTap = releaseTrackTap {
-            CGEvent.tapEnable(tap: trackTap, enable: false)
-            CFMachPortInvalidate(trackTap)
+        if let dragTap = dragTrackTap {
+            CGEvent.tapEnable(tap: dragTap, enable: false)
+            CFMachPortInvalidate(dragTap)
         }
-        if let trackSource = releaseTrackRunLoopSource {
-            CFRunLoopRemoveSource(runLoop, trackSource, .commonModes)
+        if let dragSource = dragTrackRunLoopSource {
+            CFRunLoopRemoveSource(runLoop, dragSource, .commonModes)
         }
-        releaseTrackTap = nil
-        releaseTrackRunLoopSource = nil
+        dragTrackTap = nil
+        dragTrackRunLoopSource = nil
 
         if let tap = eventTap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -430,7 +456,7 @@ public final class DockEventTapService {
         setTapActive(false)
     }
 
-    // MARK: - 极低频合并健康检查
+    // MARK: - 极低频合并健康检查与自愈
 
     private func startHealthTimer() {
         healthQueue.async { [weak self] in
@@ -440,7 +466,7 @@ public final class DockEventTapService {
             timer.schedule(
                 deadline: .now() + self.healthTimerIntervalSeconds,
                 repeating: self.healthTimerIntervalSeconds,
-                leeway: .seconds(60)
+                leeway: .seconds(30)
             )
             timer.setEventHandler { [weak self] in
                 autoreleasepool {
@@ -487,22 +513,43 @@ public final class DockEventTapService {
             return
         }
 
-        guard forceReinstall, let runLoop = currentTapRunLoop(), isRunning else {
+        guard let runLoop = currentTapRunLoop(), isRunning else {
             return
         }
 
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
             guard let self = self else { return }
-            self.teardownTaps(on: runLoop)
-            guard Self.isAccessibilityTrusted() else { return }
-            _ = self.installTaps(on: runLoop)
+            if forceReinstall || self.eventTap == nil {
+                self.teardownTaps(on: runLoop)
+                guard Self.isAccessibilityTrusted() else { return }
+                _ = self.installTaps(on: runLoop)
+                return
+            }
+
+            if let tap = self.eventTap, !CGEvent.tapIsEnabled(tap: tap) {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+
+            self.stateLock.lock()
+            let hasPending = (self.pendingClick != nil)
+            self.stateLock.unlock()
+            if !hasPending, let dragTap = self.dragTrackTap, CGEvent.tapIsEnabled(tap: dragTap) {
+                CGEvent.tapEnable(tap: dragTap, enable: false)
+            }
         }
         CFRunLoopWakeUp(runLoop)
     }
 
-    // MARK: - 按下记录 + 抬起触发（完整支持拖动与长按）
+    private func currentFlipGeneration() -> UInt64 {
+        stateLock.lock()
+        let gen = flipGeneration
+        stateLock.unlock()
+        return gen
+    }
 
-    private func handleLeftMouseDownEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    // MARK: - 按下记录 + 抬起触发（保序零竞态 + 完整支持拖动与长按）
+
+    private func handlePrimaryMouseEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap, settings.configSnapshot().isEnabled && !isPaused() {
                 CGEvent.tapEnable(tap: tap, enable: true)
@@ -510,19 +557,36 @@ public final class DockEventTapService {
             return Unmanaged.passUnretained(event)
         }
 
-        guard type == .leftMouseDown else {
-            return Unmanaged.passUnretained(event)
+        if type == .leftMouseUp {
+            return handleLeftMouseUpEvent(event)
         }
 
-        // 若上次存在未释放的残留待确认状态，先清理并关闭追踪 Tap
+        if type == .leftMouseDown {
+            return handleLeftMouseDownEvent(event)
+        }
+
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func handleLeftMouseDownEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        let location = event.location
+
+        // 单次加锁同时推进代际号（取消未执行的延迟操作/回弹校验）、清理残留态、完成 O(1) Dock 边缘预过滤
         stateLock.lock()
+        flipGeneration &+= 1
+        if selfFlipCompleted {
+            suppressSelfReopenUntil = 0
+            selfFlipCompleted = false
+        }
         let hadPending = (pendingClick != nil)
         if hadPending {
             pendingClick = nil
         }
+        let inDockZone = dockZones.isEmpty || DockHitZoneTester.contains(point: location, in: dockZones)
         stateLock.unlock()
-        if hadPending, let trackTap = releaseTrackTap {
-            CGEvent.tapEnable(tap: trackTap, enable: false)
+
+        if hadPending, let dragTap = dragTrackTap {
+            CGEvent.tapEnable(tap: dragTap, enable: false)
         }
 
         // 第 1 层（纯寄存器，零锁零分配）：修饰键点击或双击直接放行
@@ -534,11 +598,7 @@ public final class DockEventTapService {
             return Unmanaged.passUnretained(event)
         }
 
-        // 第 2 层（纯内存 O(1) 坐标预过滤）：99%+ 非 Dock 区域点击纳秒级放行
-        let location = event.location
-        stateLock.lock()
-        let inDockZone = dockZones.isEmpty || DockHitZoneTester.contains(point: location, in: dockZones)
-        stateLock.unlock()
+        // 第 2 层：99%+ 非 Dock 区域点击直接放行
         if !inDockZone {
             return Unmanaged.passUnretained(event)
         }
@@ -572,8 +632,8 @@ public final class DockEventTapService {
             pendingClick = pending
             stateLock.unlock()
 
-            if pending != nil, let trackTap = releaseTrackTap {
-                CGEvent.tapEnable(tap: trackTap, enable: true)
+            if pending != nil, let dragTap = dragTrackTap {
+                CGEvent.tapEnable(tap: dragTap, enable: true)
             }
         }
 
@@ -581,80 +641,113 @@ public final class DockEventTapService {
         return Unmanaged.passUnretained(event)
     }
 
-    private func handleReleaseTrackEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
-        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-            stateLock.lock()
-            let active = (pendingClick != nil)
+    private func handleLeftMouseUpEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        // 极速快路径：99.9% 非待确认点击直接放行，零坐标读取与零分配
+        stateLock.lock()
+        guard let pending = pendingClick else {
             stateLock.unlock()
-            if active, let trackTap = releaseTrackTap {
-                CGEvent.tapEnable(tap: trackTap, enable: true)
-            }
             return Unmanaged.passUnretained(event)
         }
+        pendingClick = nil
+        stateLock.unlock()
 
-        // 拖动监测：一旦拖动超过 6pt，立即取消本次待收起操作并关闭追踪 Tap（恢复 0 唤醒，完全不干扰 Dock 图标拖拽）
-        if type == .leftMouseDragged {
-            let loc = event.location
-            stateLock.lock()
-            guard let pending = pendingClick else {
-                stateLock.unlock()
-                if let trackTap = releaseTrackTap { CGEvent.tapEnable(tap: trackTap, enable: false) }
-                return Unmanaged.passUnretained(event)
-            }
-            let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: loc)
-            if dragged {
-                pendingClick = nil
-            }
-            stateLock.unlock()
-
-            if dragged, let trackTap = releaseTrackTap {
-                CGEvent.tapEnable(tap: trackTap, enable: false)
-            }
-            return Unmanaged.passUnretained(event)
+        if let dragTap = dragTrackTap {
+            CGEvent.tapEnable(tap: dragTap, enable: false)
         }
 
-        // 抬起确认：立即关闭追踪 Tap，并在确认未拖动且未长按后触发隐藏或最小化
-        if type == .leftMouseUp {
-            if let trackTap = releaseTrackTap {
-                CGEvent.tapEnable(tap: trackTap, enable: false)
-            }
+        let upLocation = event.location
+        let now = monotonicUptimeSeconds()
+        let selfPID = ProcessInfo.processInfo.processIdentifier
 
-            let upLocation = event.location
-            let now = monotonicUptimeSeconds()
+        stateLock.lock()
+        let decision = decisionEngine.evaluateRelease(
+            pending: pending,
+            upLocation: upLocation,
+            upTime: now
+        )
+        let generation = flipGeneration
+        if case let .flip(pid, _, _, _) = decision, pid == selfPID {
+            suppressSelfReopenUntil = now + Self.selfReopenSuppressionWindow
+            selfFlipCompleted = false
+        }
+        stateLock.unlock()
 
-            stateLock.lock()
-            guard let pending = pendingClick else {
-                stateLock.unlock()
-                return Unmanaged.passUnretained(event)
-            }
-            pendingClick = nil
-            let decision = decisionEngine.evaluateRelease(
-                pending: pending,
-                upLocation: upLocation,
-                upTime: now
-            )
-            stateLock.unlock()
-
-            if case let .flip(pid, action, minimizeScope, fallbackToHide) = decision {
-                // 放行 leftMouseUp 让 Dock 干净结束按压高亮态，35ms 后再收起应用（避免与 Dock 竞态）
-                actionQueue.asyncAfter(deadline: .now() + Self.postMouseUpActionDelay) { [weak self] in
-                    autoreleasepool {
-                        guard let self = self else { return }
-                        // 再次确认目标应用仍处于前台且未隐藏，防止极端竞态误操作
-                        guard let frontmost = NSWorkspace.shared.frontmostApplication,
-                              frontmost.processIdentifier == pid,
-                              !frontmost.isHidden else {
-                            return
+        if case let .flip(pid, action, minimizeScope, fallbackToHide) = decision {
+            // 放行 leftMouseUp 让 Dock 干净结束按压高亮态，55ms 后执行收起并附带回弹补救
+            actionQueue.asyncAfter(deadline: .now() + Self.postMouseUpActionDelay) { [weak self] in
+                autoreleasepool {
+                    guard let self = self else { return }
+                    guard self.currentFlipGeneration() == generation else {
+                        if pid == selfPID {
+                            self.stateLock.lock()
+                            self.suppressSelfReopenUntil = 0
+                            self.selfFlipCompleted = false
+                            self.stateLock.unlock()
                         }
-                        let performed = self.flipper.flip(
+                        return
+                    }
+                    guard let frontmost = NSWorkspace.shared.frontmostApplication,
+                          frontmost.processIdentifier == pid,
+                          !frontmost.isHidden else {
+                        if pid == selfPID {
+                            self.stateLock.lock()
+                            self.suppressSelfReopenUntil = 0
+                            self.selfFlipCompleted = false
+                            self.stateLock.unlock()
+                        }
+                        return
+                    }
+
+                    let performed: Bool
+                    let receipt: FlipReceipt?
+                    if let recoverable = self.flipper as? BounceRecoverableAppFlipping {
+                        receipt = recoverable.flipWithReceipt(
                             pid: pid,
                             action: action,
                             minimizeScope: minimizeScope,
                             fallbackToHide: fallbackToHide
                         )
-                        if performed, let callback = self.onAppFlipped {
-                            DispatchQueue.main.async {
-                                callback(pid, action)
+                        performed = (receipt != nil)
+                    } else {
+                        receipt = nil
+                        performed = self.flipper.flip(
+                            pid: pid,
+                            action: action,
+                            minimizeScope: minimizeScope,
+                            fallbackToHide: fallbackToHide
+                        )
+                    }
+
+                    if pid == selfPID {
+                        self.stateLock.lock()
+                        if performed {
+                            self.selfFlipCompleted = true
+                        } else {
+                            self.suppressSelfReopenUntil = 0
+                            self.selfFlipCompleted = false
+                        }
+                        self.stateLock.unlock()
+                    }
+
+                    guard performed else { return }
+
+                    if let callback = self.onAppFlipped {
+                        DispatchQueue.main.async {
+                            callback(pid, action)
+                        }
+                    }
+
+                    // 针对第三方应用：若 Dock 延迟送达的 reopen 在收起后又把窗口/应用弹回（且期间无新鼠标点击），精确补救一次
+                    if pid != selfPID,
+                       let receipt = receipt,
+                       let recoverable = self.flipper as? BounceRecoverableAppFlipping {
+                        self.actionQueue.asyncAfter(deadline: .now() + Self.reopenBounceCheckDelay) { [weak self] in
+                            autoreleasepool {
+                                guard let self = self else { return }
+                                guard self.currentFlipGeneration() == generation else {
+                                    return
+                                }
+                                _ = recoverable.recoverIfBounced(receipt: receipt)
                             }
                         }
                     }
@@ -662,7 +755,42 @@ public final class DockEventTapService {
             }
         }
 
-        // 始终放行 leftMouseUp 与 leftMouseDragged，保证 Dock 状态机严格成对闭合
+        // 始终放行 leftMouseUp，保证 Dock 按压状态机严格成对闭合
+        return Unmanaged.passUnretained(event)
+    }
+
+    private func handleDragTrackEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            stateLock.lock()
+            let active = (pendingClick != nil)
+            stateLock.unlock()
+            if active, let dragTap = dragTrackTap {
+                CGEvent.tapEnable(tap: dragTap, enable: true)
+            }
+            return Unmanaged.passUnretained(event)
+        }
+
+        guard type == .leftMouseDragged else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        // 拖动监测：一旦拖动超过 14pt，立即取消本次待收起操作并关闭拖动 Tap（恢复 0 唤醒，完全不干扰 Dock 图标拖拽）
+        let loc = event.location
+        stateLock.lock()
+        guard let pending = pendingClick else {
+            stateLock.unlock()
+            if let dragTap = dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
+            return Unmanaged.passUnretained(event)
+        }
+        let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: loc)
+        if dragged {
+            pendingClick = nil
+        }
+        stateLock.unlock()
+
+        if dragged, let dragTap = dragTrackTap {
+            CGEvent.tapEnable(tap: dragTap, enable: false)
+        }
         return Unmanaged.passUnretained(event)
     }
 }

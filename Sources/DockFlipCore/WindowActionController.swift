@@ -16,6 +16,39 @@ public protocol AppFlipping: AnyObject {
     func flip(pid: pid_t, action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool) -> Bool
 }
 
+/// 一次收起操作的回执，用于在放行 mouseUp 后精确检测并修正 Dock 延迟 reopen 引发的回弹
+public struct FlipReceipt {
+    public let pid: pid_t
+    public let appliedAction: FlipAction
+    internal let minimizedAXWindows: [AXUIElement]
+
+    public init(pid: pid_t, appliedAction: FlipAction) {
+        self.pid = pid
+        self.appliedAction = appliedAction
+        self.minimizedAXWindows = []
+    }
+
+    internal init(pid: pid_t, appliedAction: FlipAction, minimizedAXWindows: [AXUIElement]) {
+        self.pid = pid
+        self.appliedAction = appliedAction
+        self.minimizedAXWindows = minimizedAXWindows
+    }
+}
+
+/// 支持延迟 reopen 回弹检测与精确补救的执行器协议
+public protocol BounceRecoverableAppFlipping: AppFlipping {
+    func flipWithReceipt(
+        pid: pid_t,
+        action: FlipAction,
+        minimizeScope: MinimizeScope,
+        fallbackToHide: Bool
+    ) -> FlipReceipt?
+
+    /// 若在无新增鼠标点击的情况下目标窗口/应用因 Dock 延迟 reopen 被弹回，则补救收起一次
+    @discardableResult
+    func recoverIfBounced(receipt: FlipReceipt) -> Bool
+}
+
 /// 基于 macOS Accessibility API 与 WindowServer 的极致性能 Dock 图标探测器
 ///
 /// 关键性能优化：
@@ -28,6 +61,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
     private static let dockBundleIdentifier = "com.apple.dock"
     private static let dockWindowLayer = 20
     private static let minimumVisibleWindowDimension: CGFloat = 40.0
+    /// Dock AX 单次查询超时（150ms：兼顾 Dock 弹出/放大动画期间的短时抖动与 EventTap 安全上限）
+    private static let dockMessagingTimeout: Float = 0.15
 
     // 预分配静态 CFArray，热路径零内存分配
     private static let dockItemAttributeNames: CFArray = [
@@ -53,17 +88,31 @@ public final class SystemDockItemInspector: DockItemInspecting {
             return nil
         }
 
-        guard let dockElement = resolvedDockAXElement() else {
+        guard let resolved = resolvedDockAXElement() else {
             return nil
         }
 
         var hitElement: AXUIElement?
-        let copyErr = AXUIElementCopyElementAtPosition(
-            dockElement,
+        var copyErr = AXUIElementCopyElementAtPosition(
+            resolved.element,
             Float(point.x),
             Float(point.y),
             &hitElement
         )
+
+        // 若缓存的 Dock 句柄因 Dock 重启或休眠唤醒失效，立刻刷新缓存并重试一次，避免首击失效
+        if (copyErr == .invalidUIElement || copyErr == .cannotComplete) && resolved.fromCache {
+            invalidateDockCache()
+            if let fresh = resolvedDockAXElement() {
+                hitElement = nil
+                copyErr = AXUIElementCopyElementAtPosition(
+                    fresh.element,
+                    Float(point.x),
+                    Float(point.y),
+                    &hitElement
+                )
+            }
+        }
 
         if copyErr == .invalidUIElement || copyErr == .cannotComplete {
             invalidateDockCache()
@@ -77,27 +126,18 @@ public final class SystemDockItemInspector: DockItemInspecting {
             return nil
         }
 
-        // 单次 Mach IPC 批量获取 Subrole / Running / URL / Title 四个属性
-        var valuesRef: CFArray?
-        let batchErr = AXUIElementCopyMultipleAttributeValues(
-            dockItem,
-            Self.dockItemAttributeNames,
-            [],
-            &valuesRef
-        )
-        guard batchErr == .success,
-              let values = valuesRef as? [Any],
-              values.count == 4 else {
-            return nil
-        }
+        AXUIElementSetMessagingTimeout(dockItem, Self.dockMessagingTimeout)
+
+        // 优先单次 Mach IPC 批量获取 4 个属性；若批量接口异常则自动回退到逐项查询
+        let itemAttrs = fetchDockItemAttributes(dockItem)
 
         // 1. 仅处理应用程序图标（排除文件夹、废纸篓、最小化窗口、分隔线、文件等）
-        guard let subrole = values[0] as? String, subrole == "AXApplicationDockItem" else {
+        guard let subrole = itemAttrs.subrole, subrole == "AXApplicationDockItem" else {
             return nil
         }
 
         // 2. 未运行的应用直接放行给 Dock 启动
-        if let runningNum = values[1] as? NSNumber, !runningNum.boolValue {
+        if let isRunning = itemAttrs.isRunning, !isRunning {
             return DockClickedAppSnapshot(
                 pid: 0,
                 isRunning: false,
@@ -107,8 +147,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
             )
         }
 
-        let itemURL = extractURL(from: values[2])
-        let itemTitle = values[3] as? String
+        let itemURL = itemAttrs.url
+        let itemTitle = itemAttrs.title
 
         // 3. 仅与唯一的 frontmostApplication 比对（零全量进程遍历、零无谓磁盘 stat）
         guard matchesApplication(frontmost, dockURL: itemURL, dockTitle: itemTitle) else {
@@ -138,14 +178,14 @@ public final class SystemDockItemInspector: DockItemInspecting {
 
     // MARK: - Dock Process Resolution
 
-    private func resolvedDockAXElement() -> AXUIElement? {
+    private func resolvedDockAXElement() -> (element: AXUIElement, fromCache: Bool)? {
         os_unfair_lock_lock(&lock)
         let pid = cachedDockPID
         let element = cachedDockElement
         os_unfair_lock_unlock(&lock)
 
         if pid > 0, let element = element, kill(pid, 0) == 0 {
-            return element
+            return (element, true)
         }
 
         guard let dockApp = NSRunningApplication.runningApplications(withBundleIdentifier: Self.dockBundleIdentifier)
@@ -156,14 +196,14 @@ public final class SystemDockItemInspector: DockItemInspecting {
 
         let newPID = dockApp.processIdentifier
         let newElement = AXUIElementCreateApplication(newPID)
-        AXUIElementSetMessagingTimeout(newElement, 0.08)
+        AXUIElementSetMessagingTimeout(newElement, Self.dockMessagingTimeout)
 
         os_unfair_lock_lock(&lock)
         cachedDockPID = newPID
         cachedDockElement = newElement
         os_unfair_lock_unlock(&lock)
 
-        return newElement
+        return (newElement, false)
     }
 
     private func invalidateDockCache() {
@@ -176,6 +216,7 @@ public final class SystemDockItemInspector: DockItemInspecting {
     private func resolveDockItemElement(from element: AXUIElement) -> AXUIElement? {
         var current: AXUIElement = element
         for _ in 0..<3 {
+            AXUIElementSetMessagingTimeout(current, Self.dockMessagingTimeout)
             var roleRef: CFTypeRef?
             if AXUIElementCopyAttributeValue(current, kAXRoleAttribute as CFString, &roleRef) == .success,
                let role = roleRef as? String,
@@ -191,6 +232,59 @@ public final class SystemDockItemInspector: DockItemInspecting {
             current = parent as! AXUIElement
         }
         return nil
+    }
+
+    private struct DockItemAttributes {
+        let subrole: String?
+        let isRunning: Bool?
+        let url: URL?
+        let title: String?
+    }
+
+    private func fetchDockItemAttributes(_ dockItem: AXUIElement) -> DockItemAttributes {
+        var valuesRef: CFArray?
+        let batchErr = AXUIElementCopyMultipleAttributeValues(
+            dockItem,
+            Self.dockItemAttributeNames,
+            [],
+            &valuesRef
+        )
+        if batchErr == .success,
+           let values = valuesRef as? [Any],
+           values.count == 4 {
+            return DockItemAttributes(
+                subrole: values[0] as? String,
+                isRunning: (values[1] as? NSNumber)?.boolValue,
+                url: extractURL(from: values[2]),
+                title: values[3] as? String
+            )
+        }
+
+        // 批量查询失败时安全回退为逐项查询
+        var subroleRef: CFTypeRef?
+        let subrole = (AXUIElementCopyAttributeValue(dockItem, kAXSubroleAttribute as CFString, &subroleRef) == .success)
+            ? (subroleRef as? String)
+            : nil
+        guard subrole == "AXApplicationDockItem" else {
+            return DockItemAttributes(subrole: subrole, isRunning: nil, url: nil, title: nil)
+        }
+
+        var runningRef: CFTypeRef?
+        let isRunning = (AXUIElementCopyAttributeValue(dockItem, "AXIsApplicationRunning" as CFString, &runningRef) == .success)
+            ? (runningRef as? NSNumber)?.boolValue
+            : nil
+
+        var urlRef: CFTypeRef?
+        let url = (AXUIElementCopyAttributeValue(dockItem, kAXURLAttribute as CFString, &urlRef) == .success)
+            ? urlRef.flatMap(extractURL(from:))
+            : nil
+
+        var titleRef: CFTypeRef?
+        let title = (AXUIElementCopyAttributeValue(dockItem, kAXTitleAttribute as CFString, &titleRef) == .success)
+            ? (titleRef as? String)
+            : nil
+
+        return DockItemAttributes(subrole: subrole, isRunning: isRunning, url: url, title: title)
     }
 
     // MARK: - Frontmost Direct Matching (O(1))
@@ -278,6 +372,9 @@ public final class SystemDockItemInspector: DockItemInspecting {
         // CGWindowListCopyWindowInfo 严格按从前到后 Z 序排列：
         // 先遍历所有 layer > 20 浮层，进入 layer == 0 后一旦命中目标应用可见窗口即可立刻提前结束循环
         for info in infoList {
+            let isOnscreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? true
+            guard isOnscreen else { continue }
+
             let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
             if layer > Self.dockWindowLayer {
                 let ownerPID = (info[kCGWindowOwnerPID as String] as? pid_t) ?? 0
@@ -315,8 +412,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
     }
 }
 
-/// 原生应用隐藏与最小化执行器（批量 AX 属性拉取，减少 66% 多窗口最小化 IPC 耗时）
-public final class SystemAppFlipper: AppFlipping {
+/// 原生应用隐藏与最小化执行器（批量 AX 属性拉取 + 安全回退 + 本进程主线程直调 + 回弹修正）
+public final class SystemAppFlipper: BounceRecoverableAppFlipping {
     private static let windowEligibilityAttributeNames: CFArray = [
         kAXMinimizedAttribute as CFString,
         kAXRoleAttribute as CFString,
@@ -332,22 +429,134 @@ public final class SystemAppFlipper: AppFlipping {
         minimizeScope: MinimizeScope,
         fallbackToHide: Bool
     ) -> Bool {
+        flipWithReceipt(
+            pid: pid,
+            action: action,
+            minimizeScope: minimizeScope,
+            fallbackToHide: fallbackToHide
+        ) != nil
+    }
+
+    public func flipWithReceipt(
+        pid: pid_t,
+        action: FlipAction,
+        minimizeScope: MinimizeScope,
+        fallbackToHide: Bool
+    ) -> FlipReceipt? {
+        // 操作本应用自身时禁止在后台线程调用进程内 AXUIElement（会触发 AppKit 主线程断言崩溃），
+        // 统一切换至主线程使用原生 NSApplication / NSWindow 接口安全执行
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return flipSelf(action: action, minimizeScope: minimizeScope, fallbackToHide: fallbackToHide)
+        }
+
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
-            return false
+            return nil
         }
 
         switch action {
         case .hide:
-            return hideApplication(app)
+            guard hideApplication(app) else { return nil }
+            return FlipReceipt(pid: pid, appliedAction: .hide)
         case .minimize:
-            let minimizedCount = minimizeWindows(pid: pid, scope: minimizeScope)
-            if minimizedCount > 0 {
-                return true
+            let minimizedWindows = minimizeWindows(pid: pid, scope: minimizeScope)
+            if !minimizedWindows.isEmpty {
+                return FlipReceipt(pid: pid, appliedAction: .minimize, minimizedAXWindows: minimizedWindows)
             }
-            if fallbackToHide {
-                return hideApplication(app)
+            if fallbackToHide, hideApplication(app) {
+                return FlipReceipt(pid: pid, appliedAction: .hide)
             }
+            return nil
+        }
+    }
+
+    @discardableResult
+    public func recoverIfBounced(receipt: FlipReceipt) -> Bool {
+        // 本应用自身已通过 AppDelegate 的 reopen 抑制精确防回弹，无需二次操作
+        if receipt.pid == ProcessInfo.processInfo.processIdentifier {
             return false
+        }
+
+        switch receipt.appliedAction {
+        case .hide:
+            guard let frontmost = NSWorkspace.shared.frontmostApplication,
+                  frontmost.processIdentifier == receipt.pid,
+                  !frontmost.isTerminated,
+                  !frontmost.isHidden else {
+                return false
+            }
+            return hideApplication(frontmost)
+
+        case .minimize:
+            guard !receipt.minimizedAXWindows.isEmpty,
+                  let frontmost = NSWorkspace.shared.frontmostApplication,
+                  frontmost.processIdentifier == receipt.pid,
+                  !frontmost.isTerminated,
+                  !frontmost.isHidden else {
+                return false
+            }
+            var recovered = false
+            for window in receipt.minimizedAXWindows {
+                AXUIElementSetMessagingTimeout(window, 0.25)
+                var minimizedRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimizedRef) == .success,
+                   let isMinimized = (minimizedRef as? NSNumber)?.boolValue,
+                   !isMinimized {
+                    if minimizeWindow(window) {
+                        recovered = true
+                    }
+                }
+            }
+            return recovered
+        }
+    }
+
+    private func flipSelf(
+        action: FlipAction,
+        minimizeScope: MinimizeScope,
+        fallbackToHide: Bool
+    ) -> FlipReceipt? {
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        let performOnMain: () -> FlipReceipt? = {
+            guard let nsApp = NSApp else { return nil }
+            switch action {
+            case .hide:
+                nsApp.hide(nil)
+                return FlipReceipt(pid: selfPID, appliedAction: .hide)
+            case .minimize:
+                let eligible = nsApp.orderedWindows.filter { window in
+                    window.isVisible
+                        && !window.isMiniaturized
+                        && !window.styleMask.contains(.fullScreen)
+                        && window.styleMask.contains(.miniaturizable)
+                        && window.level == .normal
+                        && window.frame.width >= 40.0
+                        && window.frame.height >= 40.0
+                }
+                let targets: [NSWindow]
+                switch minimizeScope {
+                case .frontWindowOnly:
+                    targets = eligible.first.map { [$0] } ?? []
+                case .allWindows:
+                    targets = eligible
+                }
+                if !targets.isEmpty {
+                    for window in targets {
+                        window.miniaturize(nil)
+                    }
+                    return FlipReceipt(pid: selfPID, appliedAction: .minimize)
+                }
+                if fallbackToHide {
+                    nsApp.hide(nil)
+                    return FlipReceipt(pid: selfPID, appliedAction: .hide)
+                }
+                return nil
+            }
+        }
+
+        if Thread.isMainThread {
+            return performOnMain()
+        } else {
+            return DispatchQueue.main.sync(execute: performOnMain)
         }
     }
 
@@ -361,7 +570,7 @@ public final class SystemAppFlipper: AppFlipping {
         return AXUIElementSetAttributeValue(axApp, kAXHiddenAttribute as CFString, kCFBooleanTrue) == .success
     }
 
-    private func minimizeWindows(pid: pid_t, scope: MinimizeScope) -> Int {
+    private func minimizeWindows(pid: pid_t, scope: MinimizeScope) -> [AXUIElement] {
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, 0.35)
 
@@ -377,13 +586,14 @@ public final class SystemAppFlipper: AppFlipping {
             targetWindows = allMinimizableWindows(for: axApp)
         }
 
-        var minimizedCount = 0
+        var minimizedWindows: [AXUIElement] = []
+        minimizedWindows.reserveCapacity(targetWindows.count)
         for window in targetWindows {
             if minimizeWindow(window) {
-                minimizedCount += 1
+                minimizedWindows.append(window)
             }
         }
-        return minimizedCount
+        return minimizedWindows
     }
 
     private func frontmostMinimizableWindow(for axApp: AXUIElement) -> AXUIElement? {
@@ -410,8 +620,10 @@ public final class SystemAppFlipper: AppFlipping {
         return windows.filter { isEligibleToMinimize($0) }
     }
 
-    /// 单次批量 AX IPC 同时获取 Minimized / Role / FullScreen 三个属性（较逐项查询提速 3 倍）
+    /// 优先单次批量 AX IPC 获取 Minimized / Role / FullScreen；批量接口不被第三方应用支持时回退逐项查询
     private func isEligibleToMinimize(_ window: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(window, 0.35)
+
         var valuesRef: CFArray?
         if AXUIElementCopyMultipleAttributeValues(
             window,
@@ -432,6 +644,29 @@ public final class SystemAppFlipper: AppFlipping {
             }
             return true
         }
+
+        // 回退路径：兼容不支持 AXUIElementCopyMultipleAttributeValues 的 Electron / Qt / Java 窗口
+        var minimizedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimizedRef) == .success,
+           let isMinimized = (minimizedRef as? NSNumber)?.boolValue,
+           isMinimized {
+            return false
+        }
+
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String,
+           role != (kAXWindowRole as String) {
+            return false
+        }
+
+        var fullScreenRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &fullScreenRef) == .success,
+           let isFullScreen = (fullScreenRef as? NSNumber)?.boolValue,
+           isFullScreen {
+            return false
+        }
+
         return true
     }
 

@@ -153,11 +153,11 @@ runTest("DockClickDecisionEngine - PassThrough Edge Cases") {
 }
 
 runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection") {
-    let engine = DockClickDecisionEngine(debounceInterval: 0.18, maxDragDistancePt: 6.0, maxClickDurationSeconds: 0.45)
+    let engine = DockClickDecisionEngine(debounceInterval: 0.18, maxDragDistancePt: DockClickDecisionEngine.defaultMaxDragDistancePt, maxClickDurationSeconds: 0.45)
     let config = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true)
     let app = DockClickedAppSnapshot(pid: 5555, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
 
-    // 1. Dragging > 6pt cancels flip and does NOT consume debounce
+    // 1. Dragging > 14pt cancels flip and does NOT consume debounce; minor <= 14pt click jitter is tolerated
     let pDrag = engine.evaluatePress(
         event: DockClickEventSnapshot(timestamp: 20.0),
         downLocation: CGPoint(x: 500, y: 1080),
@@ -165,10 +165,11 @@ runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection
         config: config
     )
     expect(pDrag != nil, "Valid press should create PendingDockClick")
-    expect(engine.isDragExceeded(from: CGPoint(x: 500, y: 1080), to: CGPoint(x: 512, y: 1080)), "12pt move should be detected as drag")
-    expect(!engine.isDragExceeded(from: CGPoint(x: 500, y: 1080), to: CGPoint(x: 503, y: 1082)), "3.6pt jitter should NOT be treated as drag")
+    expect(DockClickDecisionEngine.defaultMaxDragDistancePt == 14.0, "Default drag tolerance should be 14pt")
+    expect(engine.isDragExceeded(from: CGPoint(x: 500, y: 1080), to: CGPoint(x: 520, y: 1080)), "20pt move should be detected as drag")
+    expect(!engine.isDragExceeded(from: CGPoint(x: 500, y: 1080), to: CGPoint(x: 508, y: 1085)), "9.4pt click jitter should NOT be treated as drag")
     if let pDrag = pDrag {
-        let dragResult = engine.evaluateRelease(pending: pDrag, upLocation: CGPoint(x: 520, y: 1080), upTime: 20.12)
+        let dragResult = engine.evaluateRelease(pending: pDrag, upLocation: CGPoint(x: 525, y: 1080), upTime: 20.12)
         expect(dragResult == .passThrough, "Release after drag must passThrough")
     }
 
@@ -185,7 +186,7 @@ runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection
         expect(holdResult == .passThrough, "Release after long press (>0.45s) must passThrough")
     }
 
-    // 3. Clean click and release (small jitter <= 6pt, duration <= 0.45s) triggers flip
+    // 3. Clean click and release (small jitter <= 14pt, duration <= 0.45s) triggers flip
     let pClick = engine.evaluatePress(
         event: DockClickEventSnapshot(timestamp: 22.0),
         downLocation: CGPoint(x: 500, y: 1080),
@@ -194,9 +195,16 @@ runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection
     )
     expect(pClick != nil, "Clean click press should be accepted")
     if let pClick = pClick {
-        let clickResult = engine.evaluateRelease(pending: pClick, upLocation: CGPoint(x: 502, y: 1081), upTime: 22.09)
+        let clickResult = engine.evaluateRelease(pending: pClick, upLocation: CGPoint(x: 507, y: 1084), upTime: 22.09)
         expect(clickResult == .flip(pid: 5555, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "Clean release must trigger .minimize")
     }
+}
+
+runTest("SystemAppFlipper - Self-Process Safety & Bounce Recovery Protocol") {
+    let flipper = SystemAppFlipper()
+    expect((flipper as Any) is BounceRecoverableAppFlipping, "SystemAppFlipper must conform to BounceRecoverableAppFlipping")
+    let receipt = FlipReceipt(pid: ProcessInfo.processInfo.processIdentifier, appliedAction: .minimize)
+    expect(flipper.recoverIfBounced(receipt: receipt) == false, "Self-process bounce recovery must be a safe no-op")
 }
 
 // MARK: - 3. Settings Persistence & Defaults Tests
