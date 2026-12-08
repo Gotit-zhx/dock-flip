@@ -49,6 +49,8 @@ swift build -c release \
     --disable-sandbox \
     --scratch-path "$ROOT_DIR/.build" \
     -Xswiftc -module-cache-path -Xswiftc "$SWIFT_MODULE_CACHE" \
+    -Xswiftc -Osize \
+    -Xlinker -dead_strip \
     --product "$APP_NAME"
 
 BIN_DIR="$(

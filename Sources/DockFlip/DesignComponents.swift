@@ -1,20 +1,40 @@
 import AppKit
 import DockFlipCore
+import ImageIO
 import SwiftUI
 
-/// 原生 DockFlip 应用图标视图（优先加载打包后的多分辨率 AppIcon.icns，缺失时降级矢量绘制）
-struct AppBrandIconView: View {
-    let size: CGFloat
-
-    private var bundleIcon: NSImage? {
-        if Bundle.main.bundleURL.pathExtension == "app" {
-            return NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
+/// 超轻量图标缩略图加载器：通过 ImageIO 仅解码目标小尺寸（如 68px = 34pt@2x，约 18 KB），
+/// 彻底避免 `NSWorkspace.icon(forFile:)` 把整套 1024×1024 ICNS 解码进 4MB+ CoreUI 显存缓存。
+enum AppIconLoader {
+    static func loadSmallIcon(pointSize: CGFloat) -> NSImage? {
+        let maxPixels = Int(ceil(pointSize * 2.0))
+        if let icnsURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let source = CGImageSourceCreateWithURL(icnsURL as CFURL, nil) {
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: maxPixels,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: false
+            ]
+            if let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+                let image = NSImage(cgImage: cgThumb, size: NSSize(width: pointSize, height: pointSize))
+                return image
+            }
         }
         return nil
     }
+}
+
+/// 原生 DockFlip 应用图标视图（按需加载极小缩略图，零大图内存占用）
+struct AppBrandIconView: View {
+    let size: CGFloat
+
+    private var smallIcon: NSImage? {
+        AppIconLoader.loadSmallIcon(pointSize: size)
+    }
 
     var body: some View {
-        if let nsImage = bundleIcon {
+        if let nsImage = smallIcon {
             Image(nsImage: nsImage)
                 .resizable()
                 .interpolation(.high)

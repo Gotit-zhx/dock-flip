@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import DockFlipCore
 import Foundation
 import SwiftUI
@@ -42,6 +43,7 @@ final class AppState: ObservableObject {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private static let reopenExistingInstanceNotification = Notification.Name("com.dockflip.app.reopenExistingInstance")
     private static let dockPrefChangedNotification = Notification.Name("com.apple.dock.prefchanged")
+    private static let accessibilityChangedNotification = Notification.Name("com.apple.accessibility.api")
 
     private let settings = DockFlipSettings()
     private lazy var eventTapService = DockEventTapService(settings: settings)
@@ -63,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var permissionTimer: Timer?
     private var pendingOpenSettingsAfterAuth: Bool = false
     private var wakeRecoveryWorkItems: [DispatchWorkItem] = []
+    private var memoryReclaimWorkItem: DispatchWorkItem?
     private var cancellables = Set<AnyCancellable>()
     private var screenObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -126,6 +129,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             return
         }
         cancelWakeRecoveryWorkItems()
+        memoryReclaimWorkItem?.cancel()
+        memoryReclaimWorkItem = nil
         permissionTimer?.invalidate()
         permissionTimer = nil
         permissionOnboarding?.closeAll()
@@ -235,9 +240,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func releaseUIContextIfIdle() {
-        guard settingsWindow == nil, popover == nil else { return }
+        guard settingsWindow == nil, popover == nil, permissionOnboarding == nil else { return }
         appState = nil
         launchAtLogin = nil
+        scheduleIdleMemoryReclaim()
+    }
+
+    /// 窗口与弹窗全部关闭后，温和触发 libmalloc 释放空闲脏页归还系统，压低后台常驻物理内存占用
+    private func scheduleIdleMemoryReclaim() {
+        memoryReclaimWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self = self,
+                  self.settingsWindow == nil,
+                  self.popover == nil,
+                  self.permissionOnboarding == nil else {
+                return
+            }
+            malloc_zone_pressure_relief(nil, 0)
+        }
+        memoryReclaimWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
     }
 
     private func showPermissionOnboarding() {
@@ -252,6 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             }
             created.onDidClose = { [weak self] in
                 self?.permissionOnboarding = nil
+                self?.releaseUIContextIfIdle()
             }
             permissionOnboarding = created
             return created
@@ -497,17 +520,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func makePopover() -> NSPopover {
-        let (state, loginManager) = ensureUIContext()
         let pop = NSPopover()
         pop.behavior = .transient
         pop.animates = true
         pop.delegate = self
-        pop.contentViewController = NSHostingController(
-            rootView: SettingsPopoverView(
-                appState: state,
-                settings: settings,
-                launchAtLogin: loginManager
-            )
+        pop.contentViewController = StatusPopoverViewController(
+            settings: settings,
+            isTrusted: isAccessibilityTrusted,
+            isRunning: isEventTapRunning,
+            onOpenSettings: { [weak self] in
+                self?.showSettingsWindow()
+            },
+            onOpenOnboarding: { [weak self] in
+                guard let self = self else { return }
+                self.closeAndReleasePopover()
+                self.showPermissionOnboarding()
+            },
+            onQuit: {
+                NSApp.terminate(nil)
+            }
         )
         return pop
     }
@@ -668,6 +699,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             }
         )
 
+        // 事件驱动监听辅助功能权限变更，授权或吊销时无需等待轮询立即响应
+        distributedObservers.append(
+            dnc.addObserver(
+                forName: Self.accessibilityChangedNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor in
+                    self?.pollAccessibilityStatus()
+                }
+            }
+        )
+
         let wakeNotifications: [Notification.Name] = [
             NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidWakeNotification,
@@ -809,8 +853,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         refreshDockZones()
         pollAccessibilityStatus()
-        let (_, loginManager) = ensureUIContext()
-        loginManager.refreshStatus()
         let pop = makePopover()
         self.popover = pop
         pop.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)

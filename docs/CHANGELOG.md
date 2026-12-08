@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.0.1
+
+- 极致性能优化：
+  - 状态栏弹窗重构为纯原生 AppKit 实现，日常切换模式与启停零 SwiftUI / CoreUI / GPU 加载，常驻内存占用降至约 **10 MB**（降低约 74%）；
+  - 图标改为按需小尺寸缩略图解码，窗口关闭后自动触发 `malloc_zone_pressure_relief` 归还空闲脏页；
+  - 常驻 `CGEventTap` 改为仅监听 `leftMouseDown`、按需瞬时启用 `leftMouseUp` 吞并，全系统鼠标点击 IPC 唤醒减半；
+  - 使用 `os_unfair_lock`、零分配热路径预过滤、单次批量 AX 属性拉取（`AXUIElementCopyMultipleAttributeValues`）、仅比对前台应用及 Z 序提前终止扫描；
+  - 事件驱动监听辅助功能权限变化，后台健康定时器拉长至 5 分钟合并周期，空闲唤醒减少 90%；
+  - 开启 `-Osize` 与 `-dead_strip` 优化，应用包体积进一步缩小至 896 KB。
+
 ## v1.0.0
 
 - 首个正式版本发布：

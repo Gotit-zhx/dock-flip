@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import os
 
 /// 点击已显示应用的 Dock 图标时执行的动作
 public enum FlipAction: String, CaseIterable, Identifiable, Equatable, Sendable {
@@ -112,7 +113,7 @@ public final class DockFlipSettings: ObservableObject {
 
     private let defaults: UserDefaults
     private let syncsGlobalLanguage: Bool
-    private let snapshotLock = NSLock()
+    private var snapshotLock = os_unfair_lock_s()
     private var cachedConfig: DockFlipConfig
 
     @Published public var isEnabled: Bool {
@@ -241,11 +242,12 @@ public final class DockFlipSettings: ObservableObject {
         self.settingsHotKey = initialSettingsHotKey
     }
 
-    /// 线程安全获取当前配置快照
+    /// 线程安全获取当前配置快照（使用 os_unfair_lock，零 ObjC 分发）
     public func configSnapshot() -> DockFlipConfig {
-        snapshotLock.lock()
-        defer { snapshotLock.unlock() }
-        return cachedConfig
+        os_unfair_lock_lock(&snapshotLock)
+        let snapshot = cachedConfig
+        os_unfair_lock_unlock(&snapshotLock)
+        return snapshot
     }
 
     public func resetToDefaults() {
@@ -268,8 +270,8 @@ public final class DockFlipSettings: ObservableObject {
             minimizeScope: minimizeScope,
             fallbackToHideOnNonMinimizable: fallbackToHideOnNonMinimizable
         )
-        snapshotLock.lock()
+        os_unfair_lock_lock(&snapshotLock)
         cachedConfig = next
-        snapshotLock.unlock()
+        os_unfair_lock_unlock(&snapshotLock)
     }
 }
