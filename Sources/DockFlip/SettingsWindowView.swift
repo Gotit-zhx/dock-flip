@@ -4,6 +4,7 @@ import SwiftUI
 /// 设置窗口侧边栏分页
 enum SettingsTab: String, CaseIterable, Identifiable {
     case behavior
+    case shortcuts
     case general
 
     var id: String { rawValue }
@@ -12,6 +13,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .behavior:
             return L10n.string("tab.behavior")
+        case .shortcuts:
+            return L10n.string("tab.shortcuts")
         case .general:
             return L10n.string("tab.general")
         }
@@ -21,6 +24,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .behavior:
             return "dock.rectangle"
+        case .shortcuts:
+            return "keyboard.fill"
         case .general:
             return "gearshape.fill"
         }
@@ -30,6 +35,8 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .behavior:
             return .blue
+        case .shortcuts:
+            return .indigo
         case .general:
             return .gray
         }
@@ -42,7 +49,7 @@ final class SettingsNavigationState: ObservableObject {
     @Published var selectedTab: SettingsTab = .behavior
 }
 
-/// 独立设置窗口视图：原生 macOS 侧边栏分组表单布局（与 TopSwitch 同系列设计语言）
+/// 独立设置窗口视图：极简原生 macOS 侧边栏分组表单布局（无冗余小字提示）
 struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
     @ObservedObject var settings: DockFlipSettings
@@ -78,7 +85,7 @@ struct SettingsWindowView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .id(settings.appLanguage)
-        .frame(width: 650, height: 560)
+        .frame(width: 620, height: 440)
         .onDisappear {
             recorder.stopRecording()
         }
@@ -164,7 +171,7 @@ struct SettingsWindowView: View {
 
     private func sidebarRow(for tab: SettingsTab) -> some View {
         let isSelected = navigation.selectedTab == tab
-        let hasShortcutAlert = (tab == .general)
+        let hasShortcutAlert = (tab == .shortcuts)
             && settings.enableSettingsHotKey
             && settings.settingsHotKey != nil
             && (appState.hotKeyRegistrationError != nil)
@@ -206,10 +213,11 @@ struct SettingsWindowView: View {
             case .behavior:
                 behaviorActionSection
                 minimizeOptionsSection
+            case .shortcuts:
+                globalShortcutSection
             case .general:
                 generalStartupSection
                 appearanceSection
-                globalShortcutSection
                 applicationQuitSection
             }
         }
@@ -222,19 +230,10 @@ struct SettingsWindowView: View {
     // MARK: - Page 1: 点击行为
 
     private var behaviorActionSection: some View {
-        Section {
-            FlipActionPreviewCard(action: settings.flipAction)
-                .padding(.vertical, 2)
-
+        Section(L10n.string("behavior.section.action")) {
             ForEach(FlipAction.allCases) { action in
                 flipActionOptionRow(action)
             }
-        } header: {
-            Text(L10n.string("behavior.section.action"))
-        } footer: {
-            Text(L10n.string("behavior.section.action.footer"))
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
         }
         .disabled(!settings.isEnabled)
         .opacity(settings.isEnabled ? 1.0 : 0.55)
@@ -249,15 +248,9 @@ struct SettingsWindowView: View {
         } label: {
             HStack(spacing: 10) {
                 SettingsCategoryBadge(symbol: action.symbol, tint: badgeTint)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(action.title)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
-                        .foregroundStyle(.primary)
-                    Text(action.subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(action.title)
+                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(.primary)
                 Spacer(minLength: 10)
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16, weight: .medium))
@@ -275,14 +268,8 @@ struct SettingsWindowView: View {
         return Section(L10n.string("behavior.section.minimize")) {
             HStack(spacing: 10) {
                 SettingsCategoryBadge(symbol: "macwindow.on.rectangle", tint: .teal)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L10n.string("behavior.minimize_scope.title"))
-                        .font(.system(size: 13))
-                    Text(settings.minimizeScope.subtitle)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                Text(L10n.string("behavior.minimize_scope.title"))
+                    .font(.system(size: 13))
                 Spacer(minLength: 10)
                 Picker("", selection: $settings.minimizeScope) {
                     ForEach(MinimizeScope.allCases) { scope in
@@ -299,7 +286,6 @@ struct SettingsWindowView: View {
                 symbol: "arrow.triangle.branch",
                 tint: .purple,
                 title: L10n.string("behavior.fallback_hide.title"),
-                subtitle: L10n.string("behavior.fallback_hide.subtitle"),
                 isOn: $settings.fallbackToHideOnNonMinimizable
             )
         }
@@ -307,80 +293,15 @@ struct SettingsWindowView: View {
         .opacity(isMinimizeActive ? 1.0 : 0.50)
     }
 
-    // MARK: - Page 2: 通用与状态栏（按常见软件逻辑分组：通用 → 状态栏与程序坞 → 快捷键 → 退出）
-
-    private var generalStartupSection: some View {
-        Section(L10n.string("general.section")) {
-            settingsToggleRow(
-                symbol: "power",
-                tint: .green,
-                title: L10n.string("general.launch_at_login.title"),
-                subtitle: launchAtLogin.lastErrorMessage ?? L10n.string("general.launch_at_login.subtitle"),
-                subtitleIsError: launchAtLogin.lastErrorMessage != nil,
-                isOn: launchAtLoginBinding
-            )
-
-            languageSelectorRow
-        }
-    }
-
-    private var appearanceSection: some View {
-        Section(L10n.string("general.section.appearance")) {
-            settingsToggleRow(
-                symbol: "eye.slash.fill",
-                tint: .gray,
-                title: L10n.string("general.hide_menubar.title"),
-                subtitle: (settings.enableSettingsHotKey ? settings.settingsHotKey : nil).map {
-                    L10n.format("general.hide_menubar.subtitle.hotkey", $0.displayString)
-                } ?? L10n.string("general.hide_menubar.subtitle.no_hotkey"),
-                isOn: $settings.hideStatusBarIcon
-            )
-
-            settingsToggleRow(
-                symbol: "dock.rectangle",
-                tint: .blue,
-                title: L10n.string("general.show_dock.title"),
-                subtitle: L10n.string("general.show_dock.subtitle"),
-                isOn: $settings.showInDock
-            )
-        }
-    }
-
-    private var applicationQuitSection: some View {
-        Section(L10n.string("general.section.app")) {
-            HStack(spacing: 10) {
-                SettingsCategoryBadge(symbol: "rectangle.portrait.and.arrow.right", tint: .red)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L10n.string("general.quit.title"))
-                        .font(.system(size: 13))
-                    Text(L10n.string("general.quit.subtitle"))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Button(L10n.string("action.quit")) {
-                    appState.quitApp()
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.regular)
-            }
-            .padding(.vertical, 2)
-        }
-    }
+    // MARK: - Page 2: 快捷键
 
     private var globalShortcutSection: some View {
         Section {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     SettingsCategoryBadge(symbol: "keyboard.fill", tint: .indigo)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L10n.string("shortcuts.global_settings.title"))
-                            .font(.system(size: 13))
-                        Text(L10n.string("shortcuts.global_settings.subtitle"))
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(L10n.string("shortcuts.global_settings.title"))
+                        .font(.system(size: 13))
                     Spacer(minLength: 8)
                     ShortcutRecorderButton(
                         keys: settings.settingsHotKey?.keycapSymbols ?? [],
@@ -437,23 +358,62 @@ struct SettingsWindowView: View {
         }
     }
 
-    private var languageSelectorRow: some View {
-        let isSystem = settings.appLanguage == L10n.systemLanguageOption
-        let currentSystemName = L10n.nativeDisplayName(forLocalization: L10n.systemResolvedLanguageCode)
-        let subtitle = isSystem
-            ? L10n.format("general.language.subtitle.system", currentSystemName)
-            : L10n.string("general.language.subtitle.manual")
+    // MARK: - Page 3: 通用与状态栏
 
-        return HStack(spacing: 10) {
-            SettingsCategoryBadge(symbol: "globe", tint: .purple)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.string("general.language.title"))
+    private var generalStartupSection: some View {
+        Section(L10n.string("general.section")) {
+            settingsToggleRow(
+                symbol: "power",
+                tint: .green,
+                title: L10n.string("general.launch_at_login.title"),
+                errorMessage: launchAtLogin.lastErrorMessage,
+                isOn: launchAtLoginBinding
+            )
+
+            languageSelectorRow
+        }
+    }
+
+    private var appearanceSection: some View {
+        Section(L10n.string("general.section.appearance")) {
+            settingsToggleRow(
+                symbol: "eye.slash.fill",
+                tint: .gray,
+                title: L10n.string("general.hide_menubar.title"),
+                isOn: $settings.hideStatusBarIcon
+            )
+
+            settingsToggleRow(
+                symbol: "dock.rectangle",
+                tint: .blue,
+                title: L10n.string("general.show_dock.title"),
+                isOn: $settings.showInDock
+            )
+        }
+    }
+
+    private var applicationQuitSection: some View {
+        Section(L10n.string("general.section.app")) {
+            HStack(spacing: 10) {
+                SettingsCategoryBadge(symbol: "rectangle.portrait.and.arrow.right", tint: .red)
+                Text(L10n.string("general.quit.title"))
                     .font(.system(size: 13))
-                Text(subtitle)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                Button(L10n.string("action.quit")) {
+                    appState.quitApp()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
             }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private var languageSelectorRow: some View {
+        HStack(spacing: 10) {
+            SettingsCategoryBadge(symbol: "globe", tint: .purple)
+            Text(L10n.string("general.language.title"))
+                .font(.system(size: 13))
             Spacer(minLength: 10)
             Picker("", selection: $settings.appLanguage) {
                 Text(L10n.string("general.language.system"))
@@ -518,8 +478,7 @@ struct SettingsWindowView: View {
         symbol: String,
         tint: Color,
         title: String,
-        subtitle: String?,
-        subtitleIsError: Bool = false,
+        errorMessage: String? = nil,
         isOn: Binding<Bool>
     ) -> some View {
         HStack(spacing: 10) {
@@ -527,10 +486,10 @@ struct SettingsWindowView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
                     .font(.system(size: 13))
-                if let subtitle = subtitle, !subtitle.isEmpty {
-                    Text(subtitle)
+                if let errorMessage = errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage)
                         .font(.system(size: 11))
-                        .foregroundStyle(subtitleIsError ? Color.red : Color.secondary)
+                        .foregroundStyle(Color.red)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

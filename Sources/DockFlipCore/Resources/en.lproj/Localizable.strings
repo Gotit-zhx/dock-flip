@@ -51,6 +51,7 @@
 
 /* Settings Tabs */
 "tab.behavior" = "Behavior";
+"tab.shortcuts" = "Shortcuts";
 "tab.general" = "General";
 
 /* Behavior Page */

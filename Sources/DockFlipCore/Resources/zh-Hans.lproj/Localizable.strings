@@ -51,6 +51,7 @@
 
 /* 设置侧边栏分页 */
 "tab.behavior" = "点击行为";
+"tab.shortcuts" = "快捷键";
 "tab.general" = "通用与状态栏";
 
 /* 行为设置页 */
