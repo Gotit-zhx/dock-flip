@@ -207,8 +207,28 @@ runTest("SystemAppFlipper - Self-Process Safety, Bounce Recovery, Batch Restore 
     let receipt = FlipReceipt(pid: ProcessInfo.processInfo.processIdentifier, appliedAction: .minimize)
     expect(flipper.recoverIfBounced(receipt: receipt) == false, "Self-process bounce recovery must be a safe no-op")
     expect(
+        flipper.prefetchMinimizableWindows(pid: ProcessInfo.processInfo.processIdentifier, scope: .allWindows, shouldContinue: { true }) == nil,
+        "Self-process minimize prefetch must return nil without touching AX"
+    )
+    expect(
+        flipper.prefetchMinimizableWindows(pid: 99999, scope: .allWindows, shouldContinue: { false }) == nil,
+        "Cancelled minimize prefetch must abort immediately"
+    )
+    expect(
+        flipper.prefetchMinimizedWindows(pid: ProcessInfo.processInfo.processIdentifier, shouldContinue: { true }).isEmpty,
+        "Self-process prefetch must return empty without touching AX"
+    )
+    expect(
+        flipper.prefetchMinimizedWindows(pid: 99999, shouldContinue: { false }).isEmpty,
+        "Cancelled prefetch must abort immediately"
+    )
+    expect(
         flipper.restoreMinimizedWindows(pid: ProcessInfo.processInfo.processIdentifier, shouldContinue: { false }) == false,
         "Cancelled self-process batch restore must abort immediately"
+    )
+    expect(
+        flipper.restoreMinimizedWindows(pid: 99999, prefetchedWindows: [], shouldContinue: { true }) == false,
+        "Empty prefetched window list must short-circuit cleanly"
     )
     expect(
         flipper.restoreMinimizedWindows(pid: 99999, shouldContinue: { false }) == false,

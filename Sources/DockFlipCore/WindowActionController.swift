@@ -25,14 +25,31 @@ public protocol AppFlipping: AnyObject {
 
 /// 支持一键批量还原指定应用所有最小化窗口的执行器协议
 public protocol MinimizedWindowRestoring: AnyObject {
+    /// 按下阶段只读预取目标应用当前已最小化的窗口句柄（无副作用），供抬起瞬间 0ms 同步展开
+    func prefetchMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> [AXUIElement]
+
+    /// 立即批量还原目标应用的最小化窗口；若提供预取句柄则零发现延迟直发
     @discardableResult
-    func restoreMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> Bool
+    func restoreMinimizedWindows(
+        pid: pid_t,
+        prefetchedWindows: [AXUIElement]?,
+        shouldContinue: () -> Bool
+    ) -> Bool
 }
 
 public extension MinimizedWindowRestoring {
+    func prefetchMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> [AXUIElement] {
+        []
+    }
+
+    @discardableResult
+    func restoreMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> Bool {
+        restoreMinimizedWindows(pid: pid, prefetchedWindows: nil, shouldContinue: shouldContinue)
+    }
+
     @discardableResult
     func restoreMinimizedWindows(pid: pid_t) -> Bool {
-        restoreMinimizedWindows(pid: pid, shouldContinue: { true })
+        restoreMinimizedWindows(pid: pid, prefetchedWindows: nil, shouldContinue: { true })
     }
 }
 
@@ -55,13 +72,33 @@ public struct FlipReceipt {
     }
 }
 
+/// 按下阶段只读预取的可最小化窗口快照（供抬起后跳过重复 AX 发现 IPC，降低最小化收起延迟）
+public struct PrefetchedMinimizeSnapshot {
+    public let pid: pid_t
+    public let scope: MinimizeScope
+    internal let eligibleWindows: [AXUIElement]
+    internal let hasFullScreenWindow: Bool
+    internal let hasAlreadyMinimizedWindow: Bool
+
+    internal var isActionable: Bool {
+        !eligibleWindows.isEmpty || hasFullScreenWindow || hasAlreadyMinimizedWindow
+    }
+}
+
 /// 支持延迟 reopen 回弹检测与精确补救的执行器协议
 public protocol BounceRecoverableAppFlipping: AppFlipping {
+    func prefetchMinimizableWindows(
+        pid: pid_t,
+        scope: MinimizeScope,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedMinimizeSnapshot?
+
     func flipWithReceipt(
         pid: pid_t,
         action: FlipAction,
         minimizeScope: MinimizeScope,
         fallbackToHide: Bool,
+        prefetchedMinimize: PrefetchedMinimizeSnapshot?,
         shouldContinue: () -> Bool
     ) -> FlipReceipt?
 
@@ -71,6 +108,31 @@ public protocol BounceRecoverableAppFlipping: AppFlipping {
 }
 
 public extension BounceRecoverableAppFlipping {
+    func prefetchMinimizableWindows(
+        pid: pid_t,
+        scope: MinimizeScope,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedMinimizeSnapshot? {
+        nil
+    }
+
+    func flipWithReceipt(
+        pid: pid_t,
+        action: FlipAction,
+        minimizeScope: MinimizeScope,
+        fallbackToHide: Bool,
+        shouldContinue: () -> Bool
+    ) -> FlipReceipt? {
+        flipWithReceipt(
+            pid: pid,
+            action: action,
+            minimizeScope: minimizeScope,
+            fallbackToHide: fallbackToHide,
+            prefetchedMinimize: nil,
+            shouldContinue: shouldContinue
+        )
+    }
+
     func flipWithReceipt(
         pid: pid_t,
         action: FlipAction,
@@ -82,6 +144,7 @@ public extension BounceRecoverableAppFlipping {
             action: action,
             minimizeScope: minimizeScope,
             fallbackToHide: fallbackToHide,
+            prefetchedMinimize: nil,
             shouldContinue: { true }
         )
     }
@@ -607,11 +670,43 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         ) != nil
     }
 
+    public func prefetchMinimizableWindows(
+        pid: pid_t,
+        scope: MinimizeScope,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedMinimizeSnapshot? {
+        guard shouldContinue() else { return nil }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return nil
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              !app.isHidden else {
+            return nil
+        }
+
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.appActionTimeout)
+
+        let discovery = discoverMinimizableWindows(for: axApp, scope: scope, shouldContinue: shouldContinue)
+        guard shouldContinue() else { return nil }
+
+        let snapshot = PrefetchedMinimizeSnapshot(
+            pid: pid,
+            scope: scope,
+            eligibleWindows: discovery.eligibleWindows,
+            hasFullScreenWindow: discovery.hasFullScreenWindow,
+            hasAlreadyMinimizedWindow: discovery.hasAlreadyMinimizedWindow
+        )
+        return snapshot.isActionable ? snapshot : nil
+    }
+
     public func flipWithReceipt(
         pid: pid_t,
         action: FlipAction,
         minimizeScope: MinimizeScope,
         fallbackToHide: Bool,
+        prefetchedMinimize: PrefetchedMinimizeSnapshot?,
         shouldContinue: () -> Bool
     ) -> FlipReceipt? {
         guard shouldContinue() else { return nil }
@@ -636,7 +731,21 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             guard shouldContinue(), hideApplication(app) else { return nil }
             return FlipReceipt(pid: pid, appliedAction: .hide)
         case .minimize:
-            let outcome = minimizeWindows(pid: pid, scope: minimizeScope, shouldContinue: shouldContinue)
+            let reusablePrefetch: PrefetchedMinimizeSnapshot? = {
+                guard let pref = prefetchedMinimize,
+                      pref.pid == pid,
+                      pref.scope == minimizeScope,
+                      pref.isActionable else {
+                    return nil
+                }
+                return pref
+            }()
+            let outcome = minimizeWindows(
+                pid: pid,
+                scope: minimizeScope,
+                prefetched: reusablePrefetch,
+                shouldContinue: shouldContinue
+            )
             if outcome.succeeded {
                 return FlipReceipt(pid: pid, appliedAction: .minimize, minimizedAXWindows: outcome.minimizedWindows)
             }
@@ -694,8 +803,25 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         }
     }
 
+    public func prefetchMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> [AXUIElement] {
+        guard shouldContinue() else { return [] }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return []
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              !app.isHidden else {
+            return []
+        }
+        return discoverMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+    }
+
     @discardableResult
-    public func restoreMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> Bool {
+    public func restoreMinimizedWindows(
+        pid: pid_t,
+        prefetchedWindows: [AXUIElement]?,
+        shouldContinue: () -> Bool
+    ) -> Bool {
         guard shouldContinue() else { return false }
 
         if pid == ProcessInfo.processInfo.processIdentifier {
@@ -708,6 +834,32 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             return false
         }
 
+        let minimizedWindows: [AXUIElement]
+        if let prefetched = prefetchedWindows {
+            minimizedWindows = prefetched
+        } else {
+            minimizedWindows = discoverMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+        }
+
+        guard !minimizedWindows.isEmpty else { return false }
+
+        // 按从后向前的顺序无延迟直发取消最小化（每窗 < 0.2ms），使所有窗口在同一帧同步展开并保持原窗口层级；
+        // 应用激活交由放行的 Dock leftMouseUp 原生完成，避免额外的 app.activate() 同步 IPC 阻塞与动画抢占。
+        var restoredAny = false
+        for window in minimizedWindows.reversed() {
+            guard shouldContinue() else { return restoredAny }
+            if prefetchedWindows == nil {
+                AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
+            }
+            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                restoredAny = true
+            }
+        }
+
+        return restoredAny
+    }
+
+    private func discoverMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> [AXUIElement] {
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, Self.appActionTimeout)
 
@@ -717,40 +869,23 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
 
         if candidates.isEmpty && listErr == .cannotComplete {
             usleep(35_000)
-            guard shouldContinue() else { return false }
+            guard shouldContinue() else { return [] }
             windowsRef = nil
             listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
             candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
         }
 
-        guard !candidates.isEmpty else { return false }
+        guard !candidates.isEmpty else { return [] }
 
         var minimizedWindows: [AXUIElement] = []
         minimizedWindows.reserveCapacity(candidates.count)
         for window in candidates {
-            guard shouldContinue() else { return false }
+            guard shouldContinue() else { return [] }
             if isWindowMinimized(window) {
                 minimizedWindows.append(window)
             }
         }
-
-        guard !minimizedWindows.isEmpty else { return false }
-
-        // 按从后向前的顺序逐个取消最小化，确保原最前窗口最后还原并保持在最顶层
-        var restoredAny = false
-        for window in minimizedWindows.reversed() {
-            guard shouldContinue() else { return restoredAny }
-            AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
-            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
-                restoredAny = true
-            }
-        }
-
-        if restoredAny && !app.isActive && shouldContinue() {
-            _ = app.activate(options: [.activateIgnoringOtherApps])
-        }
-
-        return restoredAny
+        return minimizedWindows
     }
 
     private func restoreSelfMinimizedWindows(shouldContinue: () -> Bool) -> Bool {
@@ -774,23 +909,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
 
     private func isWindowMinimized(_ window: AXUIElement) -> Bool {
         AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
-        var valuesRef: CFArray?
-        if AXUIElementCopyMultipleAttributeValues(
-            window,
-            Self.windowEligibilityAttributeNames,
-            [],
-            &valuesRef
-        ) == .success,
-        let values = valuesRef as? [Any],
-        values.count == 3 {
-            let isMinimized = (values[0] as? NSNumber)?.boolValue ?? false
-            guard isMinimized else { return false }
-            if let role = values[1] as? String, role != (kAXWindowRole as String) {
-                return false
-            }
-            return true
-        }
 
+        // 单属性极速判定：先仅查 kAXMinimizedAttribute（跳过无关的 AXFullScreen），仅命中最小化时校验 Role
         var minimizedRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimizedRef) == .success,
               let isMinimized = (minimizedRef as? NSNumber)?.boolValue,
@@ -884,6 +1004,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
     private func minimizeWindows(
         pid: pid_t,
         scope: MinimizeScope,
+        prefetched: PrefetchedMinimizeSnapshot?,
         shouldContinue: () -> Bool
     ) -> MinimizeOutcome {
         guard shouldContinue() else {
@@ -893,7 +1014,16 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, Self.appActionTimeout)
 
-        let discovery = discoverMinimizableWindows(for: axApp, scope: scope, shouldContinue: shouldContinue)
+        let discovery: WindowDiscoveryResult
+        if let pref = prefetched {
+            discovery = WindowDiscoveryResult(
+                eligibleWindows: pref.eligibleWindows,
+                hasFullScreenWindow: pref.hasFullScreenWindow,
+                hasAlreadyMinimizedWindow: pref.hasAlreadyMinimizedWindow
+            )
+        } else {
+            discovery = discoverMinimizableWindows(for: axApp, scope: scope, shouldContinue: shouldContinue)
+        }
         guard shouldContinue() else {
             return MinimizeOutcome(succeeded: false, minimizedWindows: [], allowFallbackToHide: false)
         }
@@ -906,16 +1036,14 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             targetWindows = discovery.eligibleWindows
         }
 
+        guard shouldContinue() else {
+            return MinimizeOutcome(succeeded: false, minimizedWindows: [], allowFallbackToHide: false)
+        }
+
+        // 一旦进入最终批量写入（每窗 < 0.2ms），原子完成本批全部目标窗口，避免连点中途打断导致“部分最小化、部分残留”的割裂态
         var minimizedWindows: [AXUIElement] = []
         minimizedWindows.reserveCapacity(targetWindows.count)
         for window in targetWindows {
-            guard shouldContinue() else {
-                return MinimizeOutcome(
-                    succeeded: !minimizedWindows.isEmpty,
-                    minimizedWindows: minimizedWindows,
-                    allowFallbackToHide: false
-                )
-            }
             if minimizeWindow(window) {
                 minimizedWindows.append(window)
             }
