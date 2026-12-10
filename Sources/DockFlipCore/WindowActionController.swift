@@ -35,6 +35,20 @@ public protocol MinimizedWindowRestoring: AnyObject {
         prefetchedWindows: [AXUIElement]?,
         shouldContinue: () -> Bool
     ) -> Bool
+
+    /// 批量还原并返回应置于最顶层的原最前窗口（仅在多窗还原时返回，供动画结束后兜底校验）
+    func restoreMinimizedWindowsReturningFront(
+        pid: pid_t,
+        prefetchedWindows: [AXUIElement]?,
+        shouldContinue: () -> Bool
+    ) -> AXUIElement?
+
+    /// 动画结束后轻量校验：仅当无新点击、目标应用仍在前台且原最前窗口被其他窗口遮挡时，补发一次置顶
+    func confirmRestoredFrontWindowIfDrifted(
+        pid: pid_t,
+        expectedFrontWindow: AXUIElement,
+        shouldContinue: () -> Bool
+    )
 }
 
 public extension MinimizedWindowRestoring {
@@ -51,6 +65,21 @@ public extension MinimizedWindowRestoring {
     func restoreMinimizedWindows(pid: pid_t) -> Bool {
         restoreMinimizedWindows(pid: pid, prefetchedWindows: nil, shouldContinue: { true })
     }
+
+    func restoreMinimizedWindowsReturningFront(
+        pid: pid_t,
+        prefetchedWindows: [AXUIElement]?,
+        shouldContinue: () -> Bool
+    ) -> AXUIElement? {
+        _ = restoreMinimizedWindows(pid: pid, prefetchedWindows: prefetchedWindows, shouldContinue: shouldContinue)
+        return nil
+    }
+
+    func confirmRestoredFrontWindowIfDrifted(
+        pid: pid_t,
+        expectedFrontWindow: AXUIElement,
+        shouldContinue: () -> Bool
+    ) {}
 }
 
 /// 一次收起操作的回执，用于在放行 mouseUp 后精确检测并修正 Dock 延迟 reopen 引发的回弹
@@ -622,11 +651,70 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         "AXFullScreen" as CFString
     ] as CFArray
 
-    private static let appActionTimeout: Float = 0.50
+    private static let appActionTimeout: Float = 0.45
     private static let windowActionTimeout: Float = 0.40
+    /// 多窗批量收起/展开时的单窗 AX 超时（400ms：兼容 8+ 窗首窗唤醒的 ~320ms 抖动，同时配合动态总预算与连续 2 次超时熔断防止卡死阻塞）
+    private static let batchWindowActionTimeout: Float = 0.40
+    private static let maxConsecutiveBatchTimeouts: Int = 2
     private static let menuBarActionTimeout: Float = 0.25
 
+    private static func batchBudgetNanoseconds(for windowCount: Int) -> UInt64 {
+        let seconds = min(3.5, max(1.2, Double(windowCount) * 0.25))
+        return UInt64(seconds * 1_000_000_000.0)
+    }
+
+    private var orderLock = os_unfair_lock_s()
+    /// 按 PID 记录最近一次由 DockFlip 最小化前的窗口从前到后（front-to-back）顺序，供一键还原时精确恢复层级
+    private var lastMinimizedFrontToBackByPID: [pid_t: [AXUIElement]] = [:]
+
     public init() {}
+
+    /// 纯逻辑合并新最小化窗口与既有记录：将新最小化的窗口置于最前并去重，保留其余仍最小化窗口的相对层级
+    public static func mergedMinimizedOrder<Window>(
+        newlyMinimizedFrontToBack: [Window],
+        existingFrontToBack: [Window],
+        equals: (Window, Window) -> Bool
+    ) -> [Window] {
+        guard !newlyMinimizedFrontToBack.isEmpty else { return existingFrontToBack }
+        guard !existingFrontToBack.isEmpty else { return newlyMinimizedFrontToBack }
+
+        var merged = newlyMinimizedFrontToBack
+        merged.reserveCapacity(newlyMinimizedFrontToBack.count + existingFrontToBack.count)
+        for existing in existingFrontToBack {
+            if !merged.contains(where: { equals($0, existing) }) {
+                merged.append(existing)
+            }
+        }
+        return merged
+    }
+
+    /// 纯逻辑窗口层级排序：优先遵循最小化前记录的 front-to-back 顺序，未命中记录的其余最小化窗口按当前顺序附后
+    public static func orderedWindowsForRestore<Window>(
+        currentMinimized: [Window],
+        recordedFrontToBack: [Window],
+        equals: (Window, Window) -> Bool
+    ) -> [Window] {
+        guard currentMinimized.count > 1, !recordedFrontToBack.isEmpty else {
+            return currentMinimized
+        }
+
+        var ordered: [Window] = []
+        ordered.reserveCapacity(currentMinimized.count)
+        var consumedIndices = Set<Int>()
+
+        for recorded in recordedFrontToBack {
+            if let idx = currentMinimized.indices.first(where: { !consumedIndices.contains($0) && equals(currentMinimized[$0], recorded) }) {
+                ordered.append(currentMinimized[idx])
+                consumedIndices.insert(idx)
+            }
+        }
+
+        for idx in currentMinimized.indices where !consumedIndices.contains(idx) {
+            ordered.append(currentMinimized[idx])
+        }
+
+        return ordered
+    }
 
     /// 纯逻辑判定 AXMenuItem 的 CmdChar + CmdModifiers 是否匹配标准最小化菜单项（语言无关）
     ///
@@ -786,7 +874,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 return false
             }
             var recovered = false
-            for window in receipt.minimizedAXWindows {
+            for window in receipt.minimizedAXWindows.reversed() {
                 guard shouldContinue() else { return recovered }
                 AXUIElementSetMessagingTimeout(window, 0.25)
                 var minimizedRef: CFTypeRef?
@@ -822,41 +910,172 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         prefetchedWindows: [AXUIElement]?,
         shouldContinue: () -> Bool
     ) -> Bool {
-        guard shouldContinue() else { return false }
+        restoreMinimizedWindowsInternal(
+            pid: pid,
+            prefetchedWindows: prefetchedWindows,
+            shouldContinue: shouldContinue
+        ).restoredAny
+    }
+
+    public func restoreMinimizedWindowsReturningFront(
+        pid: pid_t,
+        prefetchedWindows: [AXUIElement]?,
+        shouldContinue: () -> Bool
+    ) -> AXUIElement? {
+        let result = restoreMinimizedWindowsInternal(
+            pid: pid,
+            prefetchedWindows: prefetchedWindows,
+            shouldContinue: shouldContinue
+        )
+        return result.restoredAny ? result.expectedFrontWindow : nil
+    }
+
+    private func restoreMinimizedWindowsInternal(
+        pid: pid_t,
+        prefetchedWindows: [AXUIElement]?,
+        shouldContinue: () -> Bool
+    ) -> (restoredAny: Bool, expectedFrontWindow: AXUIElement?) {
+        guard shouldContinue() else { return (false, nil) }
 
         if pid == ProcessInfo.processInfo.processIdentifier {
-            return restoreSelfMinimizedWindows(shouldContinue: shouldContinue)
+            return (restoreSelfMinimizedWindows(shouldContinue: shouldContinue), nil)
         }
 
         guard let app = NSRunningApplication(processIdentifier: pid),
               !app.isTerminated,
               !app.isHidden else {
-            return false
+            return (false, nil)
         }
 
-        let minimizedWindows: [AXUIElement]
+        let rawMinimizedWindows: [AXUIElement]
         if let prefetched = prefetchedWindows {
-            minimizedWindows = prefetched
+            rawMinimizedWindows = prefetched
         } else {
-            minimizedWindows = discoverMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+            rawMinimizedWindows = discoverMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
         }
 
-        guard !minimizedWindows.isEmpty else { return false }
+        guard !rawMinimizedWindows.isEmpty else { return (false, nil) }
 
-        // 按从后向前的顺序无延迟直发取消最小化（每窗 < 0.2ms），使所有窗口在同一帧同步展开并保持原窗口层级；
-        // 应用激活交由放行的 Dock leftMouseUp 原生完成，避免额外的 app.activate() 同步 IPC 阻塞与动画抢占。
-        var restoredAny = false
-        for window in minimizedWindows.reversed() {
-            guard shouldContinue() else { return restoredAny }
-            if prefetchedWindows == nil {
-                AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
+        let recordedFrontToBack = peekRecordedMinimizedOrder(for: pid)
+        let orderedFrontToBack = Self.orderedWindowsForRestore(
+            currentMinimized: rawMinimizedWindows,
+            recordedFrontToBack: recordedFrontToBack,
+            equals: { CFEqual($0, $1) }
+        )
+
+        // 按从后向前的顺序无延迟直发取消最小化（每窗 < 0.2ms），使所有窗口在同一帧按原层级同步展开；
+        // 注意：绝不在动画刚启动的 0ms 抢先调用 AXRaise/AXMain（否则会与其余窗口的展开完成态竞态导致层级错乱），
+        // 仅在动画全部落定后按需做一次轻量防漂移校验。
+        // 多窗场景启用 120ms 单窗超时 + 450ms 总预算 + 连续 2 次 .cannotComplete 熔断，避免目标应用动画阻塞队列。
+        let perWindowTimeout = (orderedFrontToBack.count > 1) ? Self.batchWindowActionTimeout : Self.windowActionTimeout
+        let batchStartNs = DispatchTime.now().uptimeNanoseconds
+        let maxBudgetNs = Self.batchBudgetNanoseconds(for: orderedFrontToBack.count)
+        var restoredCount = 0
+        var consecutiveTimeouts = 0
+        var abortedOrTimedOut = false
+
+        for window in orderedFrontToBack.reversed() {
+            guard shouldContinue() else {
+                abortedOrTimedOut = true
+                break
             }
-            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
-                restoredAny = true
+            if orderedFrontToBack.count > 1,
+               (DispatchTime.now().uptimeNanoseconds - batchStartNs) >= maxBudgetNs {
+                abortedOrTimedOut = true
+                break
+            }
+            AXUIElementSetMessagingTimeout(window, perWindowTimeout)
+            let err = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            if err == .success {
+                restoredCount += 1
+                consecutiveTimeouts = 0
+            } else if err == .cannotComplete {
+                consecutiveTimeouts += 1
+                abortedOrTimedOut = true
+                if consecutiveTimeouts >= Self.maxConsecutiveBatchTimeouts {
+                    break
+                }
+            } else {
+                consecutiveTimeouts = 0
             }
         }
 
-        return restoredAny
+        // 仅当全部目标窗口顺利下发且未触发超时/中断时才清理缓存层级；否则保留原序供下一次点击完整恢复
+        if !abortedOrTimedOut && restoredCount == orderedFrontToBack.count {
+            clearRecordedMinimizedOrder(for: pid)
+        }
+
+        let expectedFront = (!abortedOrTimedOut && orderedFrontToBack.count > 1) ? orderedFrontToBack.first : nil
+        return (restoredCount > 0, expectedFront)
+    }
+
+    public func confirmRestoredFrontWindowIfDrifted(
+        pid: pid_t,
+        expectedFrontWindow: AXUIElement,
+        shouldContinue: () -> Bool
+    ) {
+        guard shouldContinue() else { return }
+        guard pid != ProcessInfo.processInfo.processIdentifier else { return }
+        guard let frontmost = NSWorkspace.shared.frontmostApplication,
+              frontmost.processIdentifier == pid,
+              !frontmost.isTerminated,
+              !frontmost.isHidden else {
+            return
+        }
+
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
+
+        var windowsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+           let currentWindows = windowsRef as? [AXUIElement],
+           let currentTop = currentWindows.first,
+           CFEqual(currentTop, expectedFrontWindow) {
+            return
+        }
+
+        guard shouldContinue() else { return }
+        AXUIElementSetMessagingTimeout(expectedFrontWindow, 0.25)
+        var minimizedRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(expectedFrontWindow, kAXMinimizedAttribute as CFString, &minimizedRef) == .success,
+           let isMinimized = (minimizedRef as? NSNumber)?.boolValue,
+           isMinimized {
+            return
+        }
+
+        guard shouldContinue() else { return }
+        _ = AXUIElementSetAttributeValue(expectedFrontWindow, kAXMainAttribute as CFString, kCFBooleanTrue)
+        _ = AXUIElementPerformAction(expectedFrontWindow, kAXRaiseAction as CFString)
+    }
+
+    private func recordMinimizedOrder(_ frontToBackWindows: [AXUIElement], for pid: pid_t) {
+        guard pid > 0, !frontToBackWindows.isEmpty else { return }
+        os_unfair_lock_lock(&orderLock)
+        if lastMinimizedFrontToBackByPID.count >= 32, lastMinimizedFrontToBackByPID[pid] == nil {
+            lastMinimizedFrontToBackByPID.removeAll(keepingCapacity: true)
+        }
+        let existing = lastMinimizedFrontToBackByPID[pid] ?? []
+        lastMinimizedFrontToBackByPID[pid] = Self.mergedMinimizedOrder(
+            newlyMinimizedFrontToBack: frontToBackWindows,
+            existingFrontToBack: existing,
+            equals: { CFEqual($0, $1) }
+        )
+        os_unfair_lock_unlock(&orderLock)
+    }
+
+    private func peekRecordedMinimizedOrder(for pid: pid_t) -> [AXUIElement] {
+        guard pid > 0 else { return [] }
+        os_unfair_lock_lock(&orderLock)
+        let recorded = lastMinimizedFrontToBackByPID[pid] ?? []
+        os_unfair_lock_unlock(&orderLock)
+        return recorded
+    }
+
+    private func clearRecordedMinimizedOrder(for pid: pid_t) {
+        guard pid > 0 else { return }
+        os_unfair_lock_lock(&orderLock)
+        lastMinimizedFrontToBackByPID.removeValue(forKey: pid)
+        os_unfair_lock_unlock(&orderLock)
     }
 
     private func discoverMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> [AXUIElement] {
@@ -958,7 +1177,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                     targets = eligible
                 }
                 if !targets.isEmpty {
-                    for window in targets {
+                    // 从后向前最小化，保证原最前窗口最后收起并留在 macOS 最小化栈顶
+                    for window in targets.reversed() {
                         window.miniaturize(nil)
                     }
                     return FlipReceipt(pid: selfPID, appliedAction: .minimize)
@@ -999,6 +1219,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         let eligibleWindows: [AXUIElement]
         let hasFullScreenWindow: Bool
         let hasAlreadyMinimizedWindow: Bool
+        let axTimedOut: Bool
     }
 
     private func minimizeWindows(
@@ -1019,7 +1240,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             discovery = WindowDiscoveryResult(
                 eligibleWindows: pref.eligibleWindows,
                 hasFullScreenWindow: pref.hasFullScreenWindow,
-                hasAlreadyMinimizedWindow: pref.hasAlreadyMinimizedWindow
+                hasAlreadyMinimizedWindow: pref.hasAlreadyMinimizedWindow,
+                axTimedOut: false
             )
         } else {
             discovery = discoverMinimizableWindows(for: axApp, scope: scope, shouldContinue: shouldContinue)
@@ -1040,20 +1262,53 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             return MinimizeOutcome(succeeded: false, minimizedWindows: [], allowFallbackToHide: false)
         }
 
-        // 一旦进入最终批量写入（每窗 < 0.2ms），原子完成本批全部目标窗口，避免连点中途打断导致“部分最小化、部分残留”的割裂态
-        var minimizedWindows: [AXUIElement] = []
-        minimizedWindows.reserveCapacity(targetWindows.count)
-        for window in targetWindows {
-            if minimizeWindow(window) {
-                minimizedWindows.append(window)
+        // 一旦进入最终批量写入（每窗 < 0.2ms），按从后向前顺序（targetWindows.reversed()）原子收起本批全部目标窗口：
+        // 1. 避免中途打断造成“部分最小化、部分残留”的割裂态；
+        // 2. 让原最前窗口最后最小化，从而既不触发后台窗口焦点闪跳，又能保持 kAXWindows 与 Dock LIFO 栈顶为原最前窗口；
+        // 3. 多窗场景配合 120ms 单窗超时 + 450ms 总预算 + 连续 2 次 .cannotComplete 熔断，避免繁忙应用卡死队列。
+        let perWindowTimeout = (targetWindows.count > 1) ? Self.batchWindowActionTimeout : Self.windowActionTimeout
+        let batchStartNs = DispatchTime.now().uptimeNanoseconds
+        let maxBudgetNs = Self.batchBudgetNanoseconds(for: targetWindows.count)
+        var minimizedBackToFront: [AXUIElement] = []
+        minimizedBackToFront.reserveCapacity(targetWindows.count)
+        var consecutiveTimeouts = 0
+        var writeTimedOut = false
+
+        for window in targetWindows.reversed() {
+            if targetWindows.count > 1,
+               (DispatchTime.now().uptimeNanoseconds - batchStartNs) >= maxBudgetNs {
+                writeTimedOut = true
+                break
+            }
+            let result = minimizeWindowWithStatus(window, timeout: perWindowTimeout)
+            switch result {
+            case .succeeded:
+                minimizedBackToFront.append(window)
+                consecutiveTimeouts = 0
+            case .timedOut:
+                consecutiveTimeouts += 1
+                writeTimedOut = true
+                if consecutiveTimeouts >= Self.maxConsecutiveBatchTimeouts {
+                    break
+                }
+            case .failed:
+                consecutiveTimeouts = 0
+            }
+            if consecutiveTimeouts >= Self.maxConsecutiveBatchTimeouts {
+                break
             }
         }
 
-        if !minimizedWindows.isEmpty {
-            return MinimizeOutcome(succeeded: true, minimizedWindows: minimizedWindows, allowFallbackToHide: false)
+        if !minimizedBackToFront.isEmpty {
+            let minimizedFrontToBack = Array(minimizedBackToFront.reversed())
+            recordMinimizedOrder(minimizedFrontToBack, for: pid)
+            return MinimizeOutcome(succeeded: true, minimizedWindows: minimizedFrontToBack, allowFallbackToHide: false)
         }
 
-        // 若该应用窗口实际上已处于最小化状态（例如快速连点命中最小化动画期间），绝不降级成隐藏
+        // 若目标应用正在忙于多窗动画（AX 超时）或窗口已处于最小化状态，绝不误降级为隐藏（⌘H）
+        if discovery.axTimedOut || writeTimedOut {
+            return MinimizeOutcome(succeeded: false, minimizedWindows: [], allowFallbackToHide: false)
+        }
         if discovery.eligibleWindows.isEmpty && discovery.hasAlreadyMinimizedWindow && !discovery.hasFullScreenWindow {
             return MinimizeOutcome(succeeded: false, minimizedWindows: [], allowFallbackToHide: false)
         }
@@ -1083,7 +1338,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         if scope == .frontWindowOnly {
             for attr in [kAXFocusedWindowAttribute as CFString, kAXMainWindowAttribute as CFString] {
                 guard shouldContinue() else {
-                    return WindowDiscoveryResult(eligibleWindows: [], hasFullScreenWindow: false, hasAlreadyMinimizedWindow: false)
+                    return WindowDiscoveryResult(eligibleWindows: [], hasFullScreenWindow: false, hasAlreadyMinimizedWindow: false, axTimedOut: false)
                 }
                 var value: CFTypeRef?
                 if AXUIElementCopyAttributeValue(axApp, attr, &value) == .success,
@@ -1097,7 +1352,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                         return WindowDiscoveryResult(
                             eligibleWindows: [win],
                             hasFullScreenWindow: hasFullScreenWindow,
-                            hasAlreadyMinimizedWindow: hasAlreadyMinimizedWindow
+                            hasAlreadyMinimizedWindow: hasAlreadyMinimizedWindow,
+                            axTimedOut: false
                         )
                     }
                 }
@@ -1131,7 +1387,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             if candidates.isEmpty && (listErr == .cannotComplete || listErr == .success) {
                 usleep(35_000)
                 guard shouldContinue() else {
-                    return WindowDiscoveryResult(eligibleWindows: [], hasFullScreenWindow: false, hasAlreadyMinimizedWindow: false)
+                    return WindowDiscoveryResult(eligibleWindows: [], hasFullScreenWindow: false, hasAlreadyMinimizedWindow: false, axTimedOut: false)
                 }
                 windowsRef = nil
                 listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
@@ -1141,6 +1397,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 }
             }
         }
+
+        let axTimedOut = candidates.isEmpty && listErr == .cannotComplete
 
         var eligible: [AXUIElement] = []
         eligible.reserveCapacity(candidates.count)
@@ -1161,10 +1419,30 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             }
         }
 
+        // 多窗场景下将当前焦点/主窗口置顶到索引 0，兼容部分 Electron/Chromium/Qt 应用 kAXWindows 未严格按 Z 序返回的情况
+        if eligible.count > 1, shouldContinue() {
+            for attr in [kAXFocusedWindowAttribute as CFString, kAXMainWindowAttribute as CFString] {
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, attr, &value) == .success,
+                   let raw = value,
+                   CFGetTypeID(raw) == AXUIElementGetTypeID() {
+                    let frontWin = raw as! AXUIElement
+                    if let idx = eligible.firstIndex(where: { CFEqual($0, frontWin) }) {
+                        if idx > 0 {
+                            eligible.remove(at: idx)
+                            eligible.insert(frontWin, at: 0)
+                        }
+                        break
+                    }
+                }
+            }
+        }
+
         return WindowDiscoveryResult(
             eligibleWindows: eligible,
             hasFullScreenWindow: hasFullScreenWindow,
-            hasAlreadyMinimizedWindow: hasAlreadyMinimizedWindow
+            hasAlreadyMinimizedWindow: hasAlreadyMinimizedWindow,
+            axTimedOut: axTimedOut
         )
     }
 
@@ -1227,31 +1505,52 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         return WindowEligibility(isEligible: true, isFullScreen: false, isMinimized: false)
     }
 
+    private enum MinimizeWindowResult {
+        case succeeded
+        case timedOut
+        case failed
+    }
+
     private func minimizeWindow(_ window: AXUIElement) -> Bool {
-        AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
+        minimizeWindowWithStatus(window, timeout: Self.windowActionTimeout) == .succeeded
+    }
+
+    private func minimizeWindowWithStatus(_ window: AXUIElement, timeout: Float) -> MinimizeWindowResult {
+        AXUIElementSetMessagingTimeout(window, timeout)
 
         // 1. 直接尝试设置 AXMinimized = true（减少一次 IPC，同时避免部分第三方应用误报 isAttributeSettable = false）
-        if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue) == .success {
-            return true
+        let setErr = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanTrue)
+        if setErr == .success {
+            return .succeeded
+        }
+        // 目标应用主线程正忙于多窗动画/卡顿时直接上抛超时，避免再补发 3 次最小化按钮 IPC 把耗时放大 4 倍
+        if setErr == .cannotComplete {
+            return .timedOut
         }
 
         // 2. 兼容 Electron / Qt 等非原生窗口：触发窗口自身的最小化按钮动作
         var buttonRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(window, kAXMinimizeButtonAttribute as CFString, &buttonRef) == .success,
+        let btnErr = AXUIElementCopyAttributeValue(window, kAXMinimizeButtonAttribute as CFString, &buttonRef)
+        if btnErr == .cannotComplete {
+            return .timedOut
+        }
+        if btnErr == .success,
            let raw = buttonRef,
            CFGetTypeID(raw) == AXUIElementGetTypeID() {
             let minButton = raw as! AXUIElement
-            AXUIElementSetMessagingTimeout(minButton, Self.windowActionTimeout)
+            AXUIElementSetMessagingTimeout(minButton, timeout)
             var enabledRef: CFTypeRef?
             let isEnabled = (AXUIElementCopyAttributeValue(minButton, kAXEnabledAttribute as CFString, &enabledRef) == .success)
                 ? ((enabledRef as? NSNumber)?.boolValue ?? true)
                 : true
-            if isEnabled, AXUIElementPerformAction(minButton, kAXPressAction as CFString) == .success {
-                return true
+            if isEnabled {
+                let pressErr = AXUIElementPerformAction(minButton, kAXPressAction as CFString)
+                if pressErr == .success { return .succeeded }
+                if pressErr == .cannotComplete { return .timedOut }
             }
         }
 
-        return false
+        return .failed
     }
 
     /// 菜单栏兜底：通过 AXMenuBar 查找并触发应用自身的「窗口 → 最小化 (⌘M)」或「全部最小化 (⌥⌘M)」菜单项

@@ -48,6 +48,8 @@ public final class DockEventTapService {
     private static let postMouseUpActionDelay: TimeInterval = 0.055
     /// 收起后 120ms 的轻量回弹校验：若慢速应用（如 Electron/浏览器）延迟处理 Dock reopen 导致刚收起的窗口弹回，则补救一次
     private static let reopenBounceCheckDelay: TimeInterval = 0.12
+    /// 多窗批量还原动画落定后（380ms）的轻量顶窗防漂移校验：仅当期间无任何新点击且顶窗被遮挡时置顶
+    private static let restoreFrontConfirmDelay: TimeInterval = 0.38
     /// 操作本应用自身 Dock 图标时，抑制紧随其后的 applicationShouldHandleReopen 回弹的时间窗
     private static let selfReopenSuppressionWindow: TimeInterval = 0.45
 
@@ -905,11 +907,28 @@ public final class DockEventTapService {
                             return self.currentRestoreLifecycleGeneration() == restoreGeneration
                         }
 
-                        _ = restorer.restoreMinimizedWindows(
+                        let expectedFrontWindow = restorer.restoreMinimizedWindowsReturningFront(
                             pid: pid,
                             prefetchedWindows: cachedWindows,
                             shouldContinue: shouldContinue
                         )
+
+                        // 多窗还原动画落定后（380ms）兜底校验：仅当期间未发生任何新点击时才修正偶发的跨窗完成态漂移
+                        if let frontWindow = expectedFrontWindow {
+                            self.actionQueue.asyncAfter(deadline: .now() + Self.restoreFrontConfirmDelay) { [weak self] in
+                                autoreleasepool {
+                                    guard let self = self else { return }
+                                    guard self.currentFlipGeneration() == generation else { return }
+                                    restorer.confirmRestoredFrontWindowIfDrifted(
+                                        pid: pid,
+                                        expectedFrontWindow: frontWindow
+                                    ) { [weak self] in
+                                        guard let self = self else { return false }
+                                        return self.currentFlipGeneration() == generation
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

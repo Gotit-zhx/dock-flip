@@ -249,6 +249,42 @@ runTest("SystemAppFlipper - Self-Process Safety, Bounce Recovery, Batch Restore 
         "Cancelled bounce recovery must abort immediately"
     )
 
+    // Restore window Z-order preservation: recorded front-to-back order takes priority, extra minimized windows follow
+    let ordered1 = SystemAppFlipper.orderedWindowsForRestore(
+        currentMinimized: ["Win0", "Win2", "Win1"],
+        recordedFrontToBack: ["Win1", "Win2", "Win0"],
+        equals: ==
+    )
+    expect(ordered1 == ["Win1", "Win2", "Win0"], "Recorded front-to-back order must override scrambled minimized order")
+
+    let ordered2 = SystemAppFlipper.orderedWindowsForRestore(
+        currentMinimized: ["Manual", "Win0", "Win1"],
+        recordedFrontToBack: ["Win1", "ClosedWin", "Win0"],
+        equals: ==
+    )
+    expect(ordered2 == ["Win1", "Win0", "Manual"], "Closed recorded windows must be skipped and extra manually minimized windows appended")
+
+    let ordered3 = SystemAppFlipper.orderedWindowsForRestore(
+        currentMinimized: ["WinA", "WinB"],
+        recordedFrontToBack: [],
+        equals: ==
+    )
+    expect(ordered3 == ["WinA", "WinB"], "Empty recorded order must preserve current minimized order")
+
+    let merged1 = SystemAppFlipper.mergedMinimizedOrder(
+        newlyMinimizedFrontToBack: ["Win1"],
+        existingFrontToBack: ["Win2", "Win1", "Win0"],
+        equals: ==
+    )
+    expect(merged1 == ["Win1", "Win2", "Win0"], "Re-minimizing a subset must prepend new windows while preserving relative order of remaining minimized windows")
+
+    let merged2 = SystemAppFlipper.mergedMinimizedOrder(
+        newlyMinimizedFrontToBack: ["WinA", "WinB"],
+        existingFrontToBack: [],
+        equals: ==
+    )
+    expect(merged2 == ["WinA", "WinB"], "Merging into empty existing order should return newly minimized order")
+
     // AXMenuItemCmdChar / AXMenuItemCmdModifiers matching for ⌘M and ⌥⌘M
     expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "M", cmdModifiers: 0) == .single, "⌘M should classify as .single")
     expect(SystemAppFlipper.classifyMinimizeMenuShortcut(cmdChar: "m", cmdModifiers: nil) == .single, "Lowercase m with default modifiers should classify as .single")
@@ -272,9 +308,11 @@ runTest("DockClickDecisionEngine - Windows-Style Rapid Toggle & Post-Activation 
     let d1 = engine.evaluate(event: DockClickEventSnapshot(clickCount: 1, timestamp: 100.00), clickedApp: appAVisible, config: config)
     expect(d1 == .flip(pid: 7001, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "First click on App A should flip")
 
-    // 2. Rapid click within 300ms animation cooldown on same PID must pass through
+    // 2. Rapid click within 300ms animation cooldown on same PID must pass through (both flip AND premature restoreAllMinimized)
     let d2 = engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 100.20), clickedApp: appAVisible, config: config)
     expect(d2 == .passThrough, "Click within 300ms animation cooldown on same PID must pass through")
+    let d2EarlyRestore = engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 100.22), clickedApp: appAMinimized, config: config)
+    expect(d2EarlyRestore == .passThrough, "Premature click within 300ms after minimize must NOT collide mid-animation with restoreAllMinimized")
 
     // 3. Clicking a different app B immediately is NOT blocked by App A's cooldown
     let dB = engine.evaluate(event: DockClickEventSnapshot(clickCount: 1, timestamp: 100.21), clickedApp: appBVisible, config: config)

@@ -163,6 +163,11 @@ public final class DockClickDecisionEngine {
                app.pid > 0,
                !app.isHidden,
                !app.hasVisibleWindowOnCurrentSpace {
+                if let lastFlip = lastFlipTimestamps[app.pid],
+                   (event.timestamp - lastFlip) >= 0,
+                   (event.timestamp - lastFlip) < debounceInterval {
+                    return nil
+                }
                 if let lastActivated = lastActivationOrRestoreTimestamps[app.pid],
                    (event.timestamp - lastActivated) >= 0,
                    (event.timestamp - lastActivated) < activationGraceInterval {
@@ -249,6 +254,11 @@ public final class DockClickDecisionEngine {
             )
 
         case .restoreAllMinimized:
+            if let lastFlip = lastFlipTimestamps[pending.pid],
+               (upTime - lastFlip) >= 0,
+               (upTime - lastFlip) < debounceInterval {
+                return .passThrough
+            }
             if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
                (upTime - lastActivated) >= 0,
                (upTime - lastActivated) < activationGraceInterval {
