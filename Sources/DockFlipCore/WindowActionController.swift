@@ -8,12 +8,32 @@ import os
 /// 查询指定屏幕坐标是否命中 Dock 应用图标及目标应用当前状态（可注入 Mock 进行单元测试）
 public protocol DockItemInspecting: AnyObject {
     func inspectDockApp(at point: CGPoint) -> DockClickedAppSnapshot?
+    func inspectDockApp(at point: CGPoint, resolveNonFrontmost: Bool) -> DockClickedAppSnapshot?
+}
+
+public extension DockItemInspecting {
+    func inspectDockApp(at point: CGPoint, resolveNonFrontmost: Bool) -> DockClickedAppSnapshot? {
+        inspectDockApp(at: point)
+    }
 }
 
 /// 对目标应用执行隐藏或最小化操作（可注入 Mock 进行单元测试）
 public protocol AppFlipping: AnyObject {
     @discardableResult
     func flip(pid: pid_t, action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool) -> Bool
+}
+
+/// 支持一键批量还原指定应用所有最小化窗口的执行器协议
+public protocol MinimizedWindowRestoring: AnyObject {
+    @discardableResult
+    func restoreMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> Bool
+}
+
+public extension MinimizedWindowRestoring {
+    @discardableResult
+    func restoreMinimizedWindows(pid: pid_t) -> Bool {
+        restoreMinimizedWindows(pid: pid, shouldContinue: { true })
+    }
 }
 
 /// 一次收起操作的回执，用于在放行 mouseUp 后精确检测并修正 Dock 延迟 reopen 引发的回弹
@@ -105,10 +125,17 @@ public final class SystemDockItemInspector: DockItemInspecting {
     public init() {}
 
     public func inspectDockApp(at point: CGPoint) -> DockClickedAppSnapshot? {
-        // 第 0 层极速剪枝：DockFlip 仅针对“当前已在前台且未隐藏”的应用触发，否则无需任何 Dock AX IPC
-        guard let frontmost = NSWorkspace.shared.frontmostApplication,
-              !frontmost.isTerminated,
-              !frontmost.isHidden else {
+        inspectDockApp(at: point, resolveNonFrontmost: false)
+    }
+
+    public func inspectDockApp(at point: CGPoint, resolveNonFrontmost: Bool) -> DockClickedAppSnapshot? {
+        // 第 0 层极速剪枝：仅收起前台应用模式（不需要识别后台最小化应用）时，无前台或已隐藏直接零 IPC 返回
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let activeFrontmost: NSRunningApplication? = {
+            guard let app = frontmost, !app.isTerminated, !app.isHidden else { return nil }
+            return app
+        }()
+        if !resolveNonFrontmost, activeFrontmost == nil {
             return nil
         }
 
@@ -177,29 +204,55 @@ public final class SystemDockItemInspector: DockItemInspecting {
         let itemURL = itemAttrs.url
         let itemTitle = itemAttrs.title
 
-        // 3. 仅与唯一的 frontmostApplication 比对（零全量进程遍历、零无谓磁盘 stat）
-        guard matchesApplication(frontmost, dockURL: itemURL, dockTitle: itemTitle) else {
+        // 3. 优先 O(1) 与唯一的 frontmostApplication 比对（零进程遍历、零无谓磁盘 stat）
+        if let frontApp = activeFrontmost,
+           matchesApplication(frontApp, dockURL: itemURL, dockTitle: itemTitle) {
+            // 4. 单次 WindowServer Z 序扫描：验证未被上层浮窗/菜单遮挡，且前台应用在当前桌面存在可见窗口
+            let windowScan = scanOnScreenWindows(at: point, targetPID: frontApp.processIdentifier)
+            if windowScan.isPointObscuredAboveDock {
+                return nil
+            }
+
             return DockClickedAppSnapshot(
-                pid: 0,
+                pid: frontApp.processIdentifier,
                 isRunning: true,
-                isFrontmost: false,
+                isFrontmost: true,
                 isHidden: false,
-                hasVisibleWindowOnCurrentSpace: false
+                hasVisibleWindowOnCurrentSpace: windowScan.hasVisibleWindowForTarget
             )
         }
 
-        // 4. 单次 WindowServer Z 序扫描：验证未被上层浮窗/菜单遮挡，且前台应用在当前桌面存在可见窗口
-        let windowScan = scanOnScreenWindows(at: point, targetPID: frontmost.processIdentifier)
-        if windowScan.isPointObscuredAboveDock {
-            return nil
+        // 3b. 当开启「一键还原全部最小化窗口」且点击了非前台运行中应用图标时，按需解析目标应用以判断其是否全部最小化
+        if resolveNonFrontmost,
+           let matchedApp = findRunningApplication(dockURL: itemURL, dockTitle: itemTitle) {
+            if matchedApp.isHidden {
+                return DockClickedAppSnapshot(
+                    pid: matchedApp.processIdentifier,
+                    isRunning: true,
+                    isFrontmost: false,
+                    isHidden: true,
+                    hasVisibleWindowOnCurrentSpace: false
+                )
+            }
+            let windowScan = scanOnScreenWindows(at: point, targetPID: matchedApp.processIdentifier)
+            if windowScan.isPointObscuredAboveDock {
+                return nil
+            }
+            return DockClickedAppSnapshot(
+                pid: matchedApp.processIdentifier,
+                isRunning: true,
+                isFrontmost: false,
+                isHidden: false,
+                hasVisibleWindowOnCurrentSpace: windowScan.hasVisibleWindowForTarget
+            )
         }
 
         return DockClickedAppSnapshot(
-            pid: frontmost.processIdentifier,
+            pid: 0,
             isRunning: true,
-            isFrontmost: true,
+            isFrontmost: false,
             isHidden: false,
-            hasVisibleWindowOnCurrentSpace: windowScan.hasVisibleWindowForTarget
+            hasVisibleWindowOnCurrentSpace: false
         )
     }
 
@@ -325,6 +378,44 @@ public final class SystemDockItemInspector: DockItemInspecting {
     }
 
     // MARK: - Frontmost Direct Matching (O(1))
+
+    private func findRunningApplication(dockURL: URL?, dockTitle: String?) -> NSRunningApplication? {
+        let candidates = NSWorkspace.shared.runningApplications.filter {
+            !$0.isTerminated && $0.activationPolicy != .prohibited
+        }
+
+        // 极速路径 1：纯内存 bundleURL 比对（零磁盘 IO）
+        if let itemURL = dockURL {
+            let itemPath = itemURL.path
+            let standardizedItemURL = itemURL.standardizedFileURL
+            for app in candidates {
+                if let appURL = app.bundleURL,
+                   (appURL == itemURL || appURL.path == itemPath || appURL.standardizedFileURL == standardizedItemURL) {
+                    return app
+                }
+            }
+
+            // 极速路径 2：带内存缓存的 Bundle Identifier 比对
+            if let itemBundleID = cachedBundleIdentifier(for: itemURL) {
+                for app in candidates {
+                    if let appBundleID = app.bundleIdentifier, appBundleID == itemBundleID {
+                        return app
+                    }
+                }
+            }
+        }
+
+        // 兜底路径：本地化名称匹配
+        if let title = dockTitle, !title.isEmpty {
+            for app in candidates {
+                if app.localizedName == title {
+                    return app
+                }
+            }
+        }
+
+        return nil
+    }
 
     private func matchesApplication(_ app: NSRunningApplication, dockURL: URL?, dockTitle: String?) -> Bool {
         if let itemURL = dockURL {
@@ -452,8 +543,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
     }
 }
 
-/// 原生应用隐藏与最小化执行器（批量 AX 属性拉取 + 安全回退 + 菜单栏 ⌘M/⌥⌘M 兜底 + 本进程主线程直调 + 回弹修正）
-public final class SystemAppFlipper: BounceRecoverableAppFlipping {
+/// 原生应用隐藏与最小化执行器（批量 AX 属性拉取 + 安全回退 + 菜单栏 ⌘M/⌥⌘M 兜底 + 批量还原最小化 + 本进程主线程直调 + 回弹修正）
+public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWindowRestoring {
     /// 识别菜单项快捷键对应的最小化动作（用于自定义标题栏等非原生窗口的 AXMenuBar 兜底）
     public enum MenuMinimizeShortcutKind: Equatable, Sendable {
         /// ⌘M（最小化当前窗口）
@@ -601,6 +692,119 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping {
             }
             return recovered
         }
+    }
+
+    @discardableResult
+    public func restoreMinimizedWindows(pid: pid_t, shouldContinue: () -> Bool) -> Bool {
+        guard shouldContinue() else { return false }
+
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return restoreSelfMinimizedWindows(shouldContinue: shouldContinue)
+        }
+
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              !app.isHidden else {
+            return false
+        }
+
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.appActionTimeout)
+
+        var windowsRef: CFTypeRef?
+        var listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
+        var candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
+
+        if candidates.isEmpty && listErr == .cannotComplete {
+            usleep(35_000)
+            guard shouldContinue() else { return false }
+            windowsRef = nil
+            listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
+            candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
+        }
+
+        guard !candidates.isEmpty else { return false }
+
+        var minimizedWindows: [AXUIElement] = []
+        minimizedWindows.reserveCapacity(candidates.count)
+        for window in candidates {
+            guard shouldContinue() else { return false }
+            if isWindowMinimized(window) {
+                minimizedWindows.append(window)
+            }
+        }
+
+        guard !minimizedWindows.isEmpty else { return false }
+
+        // 按从后向前的顺序逐个取消最小化，确保原最前窗口最后还原并保持在最顶层
+        var restoredAny = false
+        for window in minimizedWindows.reversed() {
+            guard shouldContinue() else { return restoredAny }
+            AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
+            if AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse) == .success {
+                restoredAny = true
+            }
+        }
+
+        if restoredAny && !app.isActive && shouldContinue() {
+            _ = app.activate(options: [.activateIgnoringOtherApps])
+        }
+
+        return restoredAny
+    }
+
+    private func restoreSelfMinimizedWindows(shouldContinue: () -> Bool) -> Bool {
+        func performOnMain() -> Bool {
+            guard shouldContinue(), let nsApp = NSApp else { return false }
+            let minimized = nsApp.windows.filter { $0.isMiniaturized && $0.level == .normal }
+            guard !minimized.isEmpty else { return false }
+            for window in minimized {
+                window.deminiaturize(nil)
+            }
+            nsApp.activate(ignoringOtherApps: true)
+            return true
+        }
+
+        if Thread.isMainThread {
+            return performOnMain()
+        } else {
+            return DispatchQueue.main.sync { performOnMain() }
+        }
+    }
+
+    private func isWindowMinimized(_ window: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
+        var valuesRef: CFArray?
+        if AXUIElementCopyMultipleAttributeValues(
+            window,
+            Self.windowEligibilityAttributeNames,
+            [],
+            &valuesRef
+        ) == .success,
+        let values = valuesRef as? [Any],
+        values.count == 3 {
+            let isMinimized = (values[0] as? NSNumber)?.boolValue ?? false
+            guard isMinimized else { return false }
+            if let role = values[1] as? String, role != (kAXWindowRole as String) {
+                return false
+            }
+            return true
+        }
+
+        var minimizedRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimizedRef) == .success,
+              let isMinimized = (minimizedRef as? NSNumber)?.boolValue,
+              isMinimized else {
+            return false
+        }
+
+        var roleRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &roleRef) == .success,
+           let role = roleRef as? String,
+           role != (kAXWindowRole as String) {
+            return false
+        }
+        return true
     }
 
     private func flipSelf(

@@ -46,6 +46,8 @@ public final class DockEventTapService {
 
     /// 抬起事件放行给 Dock 后等待 55ms 再执行收起，确保 Dock 先完成原生按压态释放与常规 reopen
     private static let postMouseUpActionDelay: TimeInterval = 0.055
+    /// 抬起事件放行给 Dock 后等待 40ms 再批量还原其余最小化窗口（避免与原生首窗还原抢占）
+    private static let postMouseUpRestoreDelay: TimeInterval = 0.04
     /// 收起后 120ms 的轻量回弹校验：若慢速应用（如 Electron/浏览器）延迟处理 Dock reopen 导致刚收起的窗口弹回，则补救一次
     private static let reopenBounceCheckDelay: TimeInterval = 0.12
     /// 操作本应用自身 Dock 图标时，抑制紧随其后的 applicationShouldHandleReopen 回弹的时间窗
@@ -64,6 +66,8 @@ public final class DockEventTapService {
     private var pendingClick: PendingDockClick?
     /// 每次新的 leftMouseDown 递增，用于在新点击到来时立刻取消尚未执行的延迟收起或回弹校验
     private var flipGeneration: UInt64 = 0
+    /// 批量还原生命周期代际号（仅在暂停、停止或发起新的收起动作时递增，避免用户双击打开最小化应用时误取消还原）
+    private var restoreLifecycleGeneration: UInt64 = 0
     /// 正在执行中的单 PID 互斥集合，防止连点时对同一应用叠加重复 AX 收起操作
     private var inFlightFlipPIDs: Set<pid_t> = []
     /// 抑制对本应用自身触发收起后紧随而来的 Dock reopen 回弹
@@ -209,6 +213,7 @@ public final class DockEventTapService {
             }
             stateLock.lock()
             flipGeneration &+= 1
+            restoreLifecycleGeneration &+= 1
             pendingClick = nil
             inFlightFlipPIDs.removeAll()
             suppressSelfReopenUntil = 0
@@ -263,6 +268,7 @@ public final class DockEventTapService {
 
         stateLock.lock()
         flipGeneration &+= 1
+        restoreLifecycleGeneration &+= 1
         pendingClick = nil
         inFlightFlipPIDs.removeAll()
         suppressSelfReopenUntil = 0
@@ -563,6 +569,13 @@ public final class DockEventTapService {
         return gen
     }
 
+    private func currentRestoreLifecycleGeneration() -> UInt64 {
+        stateLock.lock()
+        let gen = restoreLifecycleGeneration
+        stateLock.unlock()
+        return gen
+    }
+
     // MARK: - 按下记录 + 抬起触发（保序零竞态 + 完整支持拖动与长按）
 
     private func handlePrimaryMouseEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -625,8 +638,12 @@ public final class DockEventTapService {
         }
 
         // 第 4 层：按下阶段仅记录目标状态，绝不吞并 leftMouseDown（确保用户可自由拖动该应用图标或长按呼出菜单）
+        let shouldResolveNonFrontmost = (config.flipAction == .minimize && config.restoreAllMinimizedOnClick)
         autoreleasepool {
-            guard let clickedApp = inspector.inspectDockApp(at: location) else {
+            guard let clickedApp = inspector.inspectDockApp(
+                at: location,
+                resolveNonFrontmost: shouldResolveNonFrontmost
+            ) else {
                 return
             }
 
@@ -686,14 +703,59 @@ public final class DockEventTapService {
             upTime: now
         )
         let generation = flipGeneration
-        if case let .flip(pid, _, _, _) = decision, pid == selfPID {
-            suppressSelfReopenUntil = now + Self.selfReopenSuppressionWindow
-            selfFlipCompleted = false
-            pendingSelfFlipGeneration = generation
+        if case let .flip(pid, _, _, _) = decision {
+            restoreLifecycleGeneration &+= 1
+            if pid == selfPID {
+                suppressSelfReopenUntil = now + Self.selfReopenSuppressionWindow
+                selfFlipCompleted = false
+                pendingSelfFlipGeneration = generation
+            }
         }
+        let restoreGeneration = restoreLifecycleGeneration
         stateLock.unlock()
 
-        if case let .flip(pid, action, minimizeScope, fallbackToHide) = decision {
+        switch decision {
+        case .passThrough:
+            break
+
+        case let .restoreAllMinimized(pid):
+            if let restorer = self.flipper as? MinimizedWindowRestoring {
+                actionQueue.asyncAfter(deadline: .now() + Self.postMouseUpRestoreDelay) { [weak self] in
+                    autoreleasepool {
+                        guard let self = self else { return }
+                        guard self.currentRestoreLifecycleGeneration() == restoreGeneration else {
+                            return
+                        }
+                        let currentConfig = self.settings.configSnapshot()
+                        guard currentConfig.isEnabled,
+                              currentConfig.flipAction == .minimize,
+                              currentConfig.restoreAllMinimizedOnClick else {
+                            return
+                        }
+
+                        self.stateLock.lock()
+                        let inserted = self.inFlightFlipPIDs.insert(pid).inserted
+                        self.stateLock.unlock()
+                        guard inserted else {
+                            return
+                        }
+                        defer {
+                            self.stateLock.lock()
+                            self.inFlightFlipPIDs.remove(pid)
+                            self.stateLock.unlock()
+                        }
+
+                        let shouldContinue: () -> Bool = { [weak self] in
+                            guard let self = self else { return false }
+                            return self.currentRestoreLifecycleGeneration() == restoreGeneration
+                        }
+
+                        _ = restorer.restoreMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+                    }
+                }
+            }
+
+        case let .flip(pid, action, minimizeScope, fallbackToHide):
             // 放行 leftMouseUp 让 Dock 干净结束按压高亮态，55ms 后执行收起并附带回弹补救
             actionQueue.asyncAfter(deadline: .now() + Self.postMouseUpActionDelay) { [weak self] in
                 autoreleasepool {

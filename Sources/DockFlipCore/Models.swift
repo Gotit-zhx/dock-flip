@@ -82,17 +82,20 @@ public struct DockFlipConfig: Equatable, Sendable {
     public var flipAction: FlipAction
     public var minimizeScope: MinimizeScope
     public var fallbackToHideOnNonMinimizable: Bool
+    public var restoreAllMinimizedOnClick: Bool
 
     public init(
         isEnabled: Bool = true,
         flipAction: FlipAction = .hide,
         minimizeScope: MinimizeScope = .allWindows,
-        fallbackToHideOnNonMinimizable: Bool = true
+        fallbackToHideOnNonMinimizable: Bool = true,
+        restoreAllMinimizedOnClick: Bool = true
     ) {
         self.isEnabled = isEnabled
         self.flipAction = flipAction
         self.minimizeScope = minimizeScope
         self.fallbackToHideOnNonMinimizable = fallbackToHideOnNonMinimizable
+        self.restoreAllMinimizedOnClick = restoreAllMinimizedOnClick
     }
 }
 
@@ -103,6 +106,7 @@ public final class DockFlipSettings: ObservableObject {
         static let flipAction = "dockflip.flipAction"
         static let minimizeScope = "dockflip.minimizeScope"
         static let fallbackToHideOnNonMinimizable = "dockflip.fallbackToHideOnNonMinimizable"
+        static let restoreAllMinimizedOnClick = "dockflip.restoreAllMinimizedOnClick"
         static let hideStatusBarIcon = "dockflip.hideStatusBarIcon"
         static let showInDock = "dockflip.showInDock"
         static let appLanguage = "dockflip.appLanguage"
@@ -140,6 +144,13 @@ public final class DockFlipSettings: ObservableObject {
     @Published public var fallbackToHideOnNonMinimizable: Bool {
         didSet {
             defaults.set(fallbackToHideOnNonMinimizable, forKey: Keys.fallbackToHideOnNonMinimizable)
+            syncSnapshot()
+        }
+    }
+
+    @Published public var restoreAllMinimizedOnClick: Bool {
+        didSet {
+            defaults.set(restoreAllMinimizedOnClick, forKey: Keys.restoreAllMinimizedOnClick)
             syncSnapshot()
         }
     }
@@ -205,6 +216,7 @@ public final class DockFlipSettings: ObservableObject {
         let initialScope = userDefaults.string(forKey: Keys.minimizeScope)
             .flatMap(MinimizeScope.init(rawValue:)) ?? .allWindows
         let initialFallback = userDefaults.object(forKey: Keys.fallbackToHideOnNonMinimizable) as? Bool ?? true
+        let initialRestoreAllMinimized = userDefaults.object(forKey: Keys.restoreAllMinimizedOnClick) as? Bool ?? true
         let initialHideStatusBarIcon = userDefaults.object(forKey: Keys.hideStatusBarIcon) as? Bool ?? false
         let initialShowInDock = userDefaults.object(forKey: Keys.showInDock) as? Bool ?? false
         let initialAppLanguage = L10n.normalizedAppLanguageSetting(userDefaults.string(forKey: Keys.appLanguage))
@@ -227,7 +239,8 @@ public final class DockFlipSettings: ObservableObject {
             isEnabled: initialEnabled,
             flipAction: initialAction,
             minimizeScope: initialScope,
-            fallbackToHideOnNonMinimizable: initialFallback
+            fallbackToHideOnNonMinimizable: initialFallback,
+            restoreAllMinimizedOnClick: initialRestoreAllMinimized
         )
 
         self.cachedConfig = initialConfig
@@ -235,6 +248,7 @@ public final class DockFlipSettings: ObservableObject {
         self.flipAction = initialConfig.flipAction
         self.minimizeScope = initialConfig.minimizeScope
         self.fallbackToHideOnNonMinimizable = initialConfig.fallbackToHideOnNonMinimizable
+        self.restoreAllMinimizedOnClick = initialConfig.restoreAllMinimizedOnClick
         self.hideStatusBarIcon = initialHideStatusBarIcon
         self.showInDock = initialShowInDock
         self.appLanguage = initialAppLanguage
@@ -256,6 +270,7 @@ public final class DockFlipSettings: ObservableObject {
         flipAction = defaultsConfig.flipAction
         minimizeScope = defaultsConfig.minimizeScope
         fallbackToHideOnNonMinimizable = defaultsConfig.fallbackToHideOnNonMinimizable
+        restoreAllMinimizedOnClick = defaultsConfig.restoreAllMinimizedOnClick
         hideStatusBarIcon = false
         showInDock = false
         appLanguage = L10n.systemLanguageOption
@@ -268,7 +283,8 @@ public final class DockFlipSettings: ObservableObject {
             isEnabled: isEnabled,
             flipAction: flipAction,
             minimizeScope: minimizeScope,
-            fallbackToHideOnNonMinimizable: fallbackToHideOnNonMinimizable
+            fallbackToHideOnNonMinimizable: fallbackToHideOnNonMinimizable,
+            restoreAllMinimizedOnClick: restoreAllMinimizedOnClick
         )
         os_unfair_lock_lock(&snapshotLock)
         cachedConfig = next

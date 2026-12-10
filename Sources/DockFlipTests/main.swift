@@ -200,11 +200,20 @@ runTest("DockClickDecisionEngine - Release Trigger, Drag & Long-Press Protection
     }
 }
 
-runTest("SystemAppFlipper - Self-Process Safety, Bounce Recovery & Menu Minimize Shortcut") {
+runTest("SystemAppFlipper - Self-Process Safety, Bounce Recovery, Batch Restore & Menu Minimize Shortcut") {
     let flipper = SystemAppFlipper()
     expect((flipper as Any) is BounceRecoverableAppFlipping, "SystemAppFlipper must conform to BounceRecoverableAppFlipping")
+    expect((flipper as Any) is MinimizedWindowRestoring, "SystemAppFlipper must conform to MinimizedWindowRestoring")
     let receipt = FlipReceipt(pid: ProcessInfo.processInfo.processIdentifier, appliedAction: .minimize)
     expect(flipper.recoverIfBounced(receipt: receipt) == false, "Self-process bounce recovery must be a safe no-op")
+    expect(
+        flipper.restoreMinimizedWindows(pid: ProcessInfo.processInfo.processIdentifier, shouldContinue: { false }) == false,
+        "Cancelled self-process batch restore must abort immediately"
+    )
+    expect(
+        flipper.restoreMinimizedWindows(pid: 99999, shouldContinue: { false }) == false,
+        "Cancelled batch restore must abort immediately"
+    )
     expect(
         flipper.flipWithReceipt(
             pid: ProcessInfo.processInfo.processIdentifier,
@@ -251,9 +260,9 @@ runTest("DockClickDecisionEngine - Windows-Style Rapid Toggle & Post-Activation 
     let dB = engine.evaluate(event: DockClickEventSnapshot(clickCount: 1, timestamp: 100.21), clickedApp: appBVisible, config: config)
     expect(dB == .flip(pid: 7002, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true), "Per-PID cooldown must not block other apps")
 
-    // 4. Click at t=100.38 (clickCount=2) restores minimized App A -> passes through and starts 250ms grace window
+    // 4. Click at t=100.38 (clickCount=2) restores minimized App A -> triggers .restoreAllMinimized (default ON) and starts 250ms grace window
     let dRestore = engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 100.38), clickedApp: appAMinimized, config: config)
-    expect(dRestore == .passThrough, "Click on minimized App A must pass through to restore")
+    expect(dRestore == .restoreAllMinimized(pid: 7001), "Click on minimized App A with restoreAllMinimizedOnClick enabled should restore all minimized windows")
 
     // 5. Accidental rapid double-click 120ms after restore (t=100.50) must NOT immediately re-minimize App A
     let dAccidental = engine.evaluate(event: DockClickEventSnapshot(clickCount: 3, timestamp: 100.50), clickedApp: appAVisible, config: config)
@@ -276,6 +285,89 @@ runTest("DockClickDecisionEngine - Windows-Style Rapid Toggle & Post-Activation 
     )
 }
 
+runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
+    let engine = DockClickDecisionEngine()
+    let restoreOnConfig = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: true)
+    let restoreOffConfig = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: false)
+    let hideConfig = DockFlipConfig(isEnabled: true, flipAction: .hide, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: true)
+
+    let frontMinimized = DockClickedAppSnapshot(pid: 8001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false)
+    let backgroundMinimized = DockClickedAppSnapshot(pid: 8002, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false)
+    let backgroundVisible = DockClickedAppSnapshot(pid: 8003, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
+    let hiddenApp = DockClickedAppSnapshot(pid: 8004, isRunning: true, isFrontmost: false, isHidden: true, hasVisibleWindowOnCurrentSpace: false)
+
+    // 1. Toggle OFF: always passes through to macOS native single-window restore
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 10.0), clickedApp: frontMinimized, config: restoreOffConfig) == .passThrough,
+        "Frontmost minimized app must pass through when restoreAllMinimizedOnClick is false"
+    )
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 10.5), clickedApp: backgroundMinimized, config: restoreOffConfig) == .passThrough,
+        "Background minimized app must pass through when restoreAllMinimizedOnClick is false"
+    )
+
+    // 2. Hide mode: restoreAllMinimizedOnClick must not trigger in hide mode
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 11.0), clickedApp: frontMinimized, config: hideConfig) == .passThrough,
+        "Hide mode must pass through rather than triggering restoreAllMinimized"
+    )
+
+    // 3. Toggle ON: both frontmost and background all-minimized apps trigger .restoreAllMinimized
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.0), clickedApp: frontMinimized, config: restoreOnConfig) == .restoreAllMinimized(pid: 8001),
+        "Frontmost minimized app should trigger .restoreAllMinimized when toggle is ON"
+    )
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.0), clickedApp: backgroundMinimized, config: restoreOnConfig) == .restoreAllMinimized(pid: 8002),
+        "Background all-minimized app (after switching to another app) should trigger .restoreAllMinimized when toggle is ON"
+    )
+
+    // 4. Rapid double-click within 250ms grace window must NOT re-trigger duplicate restore
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 12.10), clickedApp: backgroundMinimized, config: restoreOnConfig) == .passThrough,
+        "Duplicate click within 250ms grace window must pass through"
+    )
+
+    // 5. Background app that still has visible windows, or hidden app, must pass through
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.0), clickedApp: backgroundVisible, config: restoreOnConfig) == .passThrough,
+        "Background app with visible windows must pass through to activate normally"
+    )
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.5), clickedApp: hiddenApp, config: restoreOnConfig) == .passThrough,
+        "Hidden app must pass through so macOS unhides it natively"
+    )
+
+    // 6. Drag (>14pt) and long press (>0.45s) on minimized app Dock icon must cancel restore
+    let pDrag = engine.evaluatePress(
+        event: DockClickEventSnapshot(timestamp: 20.0),
+        downLocation: CGPoint(x: 300, y: 1080),
+        clickedApp: backgroundMinimized,
+        config: restoreOnConfig
+    )
+    expect(pDrag != nil, "Press on minimized app should create PendingDockClick")
+    if let pDrag = pDrag {
+        expect(
+            engine.evaluateRelease(pending: pDrag, upLocation: CGPoint(x: 330, y: 1080), upTime: 20.10) == .passThrough,
+            "Dragging minimized app Dock icon must cancel restore"
+        )
+    }
+
+    let pHold = engine.evaluatePress(
+        event: DockClickEventSnapshot(timestamp: 21.0),
+        downLocation: CGPoint(x: 300, y: 1080),
+        clickedApp: backgroundMinimized,
+        config: restoreOnConfig
+    )
+    expect(pHold != nil, "Press after cancelled drag should be accepted")
+    if let pHold = pHold {
+        expect(
+            engine.evaluateRelease(pending: pHold, upLocation: CGPoint(x: 301, y: 1080), upTime: 21.60) == .passThrough,
+            "Long pressing minimized app Dock icon must cancel restore"
+        )
+    }
+}
+
 // MARK: - 3. Settings Persistence & Defaults Tests
 
 runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
@@ -290,11 +382,13 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s1.isEnabled == true, "Default isEnabled should be true")
     expect(s1.flipAction == .hide, "Default flipAction should be .hide")
     expect(s1.minimizeScope == .allWindows, "Default minimizeScope should be .allWindows")
+    expect(s1.restoreAllMinimizedOnClick == true, "Default restoreAllMinimizedOnClick should be true")
     expect(s1.settingsHotKey == .defaultSettingsHotKey, "Default hotkey should be ⌃⌥⌘.")
 
     s1.flipAction = .minimize
     s1.minimizeScope = .frontWindowOnly
     s1.fallbackToHideOnNonMinimizable = false
+    s1.restoreAllMinimizedOnClick = false
     s1.hideStatusBarIcon = true
     s1.showInDock = true
 
@@ -302,11 +396,13 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(snapshot.flipAction == .minimize, "Snapshot should reflect updated flipAction")
     expect(snapshot.minimizeScope == .frontWindowOnly, "Snapshot should reflect updated minimizeScope")
     expect(snapshot.fallbackToHideOnNonMinimizable == false, "Snapshot should reflect fallback setting")
+    expect(snapshot.restoreAllMinimizedOnClick == false, "Snapshot should reflect restoreAllMinimizedOnClick setting")
 
     let s2 = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
     expect(s2.flipAction == .minimize, "Persisted flipAction should reload")
     expect(s2.minimizeScope == .frontWindowOnly, "Persisted minimizeScope should reload")
     expect(s2.fallbackToHideOnNonMinimizable == false, "Persisted fallback setting should reload")
+    expect(s2.restoreAllMinimizedOnClick == false, "Persisted restoreAllMinimizedOnClick should reload")
     expect(s2.hideStatusBarIcon == true, "Persisted hideStatusBarIcon should reload")
     expect(s2.showInDock == true, "Persisted showInDock should reload")
 
@@ -314,6 +410,7 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s2.flipAction == .hide, "Reset should restore .hide")
     expect(s2.minimizeScope == .allWindows, "Reset should restore .allWindows")
     expect(s2.fallbackToHideOnNonMinimizable == true, "Reset should restore fallback true")
+    expect(s2.restoreAllMinimizedOnClick == true, "Reset should restore restoreAllMinimizedOnClick true")
     expect(s2.hideStatusBarIcon == false, "Reset should restore hideStatusBarIcon false")
     expect(s2.showInDock == false, "Reset should restore showInDock false")
 }

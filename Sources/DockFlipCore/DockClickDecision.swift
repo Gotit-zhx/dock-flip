@@ -43,16 +43,34 @@ public enum DockClickDecision: Equatable, Sendable {
     case passThrough
     /// 对目标已显示应用执行隐藏或最小化
     case flip(pid: pid_t, action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool)
+    /// 点击无可见窗口的最小化应用时，一键还原该应用所有最小化窗口
+    case restoreAllMinimized(pid: pid_t)
 }
 
-/// 按下阶段记录的待确认 Dock 点击（等待鼠标抬起且确认未拖动/未长按后才执行收起）
+/// 按下阶段捕获的待执行点击意图
+public enum PendingDockClickIntent: Equatable, Sendable {
+    case flip(action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool)
+    case restoreAllMinimized
+}
+
+/// 按下阶段记录的待确认 Dock 点击（等待鼠标抬起且确认未拖动/未长按后才执行收起或批量还原）
 public struct PendingDockClick: Equatable, Sendable {
     public let downLocation: CGPoint
     public let downTime: TimeInterval
     public let pid: pid_t
-    public let action: FlipAction
-    public let minimizeScope: MinimizeScope
-    public let fallbackToHide: Bool
+    public let intent: PendingDockClickIntent
+
+    public init(
+        downLocation: CGPoint,
+        downTime: TimeInterval,
+        pid: pid_t,
+        intent: PendingDockClickIntent
+    ) {
+        self.downLocation = downLocation
+        self.downTime = downTime
+        self.pid = pid
+        self.intent = intent
+    }
 
     public init(
         downLocation: CGPoint,
@@ -65,9 +83,7 @@ public struct PendingDockClick: Equatable, Sendable {
         self.downLocation = downLocation
         self.downTime = downTime
         self.pid = pid
-        self.action = action
-        self.minimizeScope = minimizeScope
-        self.fallbackToHide = fallbackToHide
+        self.intent = .flip(action: action, minimizeScope: minimizeScope, fallbackToHide: fallbackToHide)
     }
 }
 
@@ -135,10 +151,30 @@ public final class DockClickDecisionEngine {
             return nil
         }
 
-        // 若目标应用当前未在前台、已隐藏或无可见窗口（如窗口已最小化），放行给 Dock 激活/还原并记录保护时间窗
+        // 若目标应用当前未在前台、已隐藏或无可见窗口（如窗口已最小化）：
+        // - 在「最小化」模式且开启「一键还原全部最小化窗口」时，若应用未隐藏且当前桌面无可见窗口，
+        //   则在抬起后批量还原其全部最小化窗口（避免 macOS 原生仅还原 1 个窗口）；
+        // - 其余场景放行给 Dock 激活/还原并记录保护时间窗。
         guard app.isFrontmost,
               !app.isHidden,
               app.hasVisibleWindowOnCurrentSpace else {
+            if config.flipAction == .minimize,
+               config.restoreAllMinimizedOnClick,
+               app.pid > 0,
+               !app.isHidden,
+               !app.hasVisibleWindowOnCurrentSpace {
+                if let lastActivated = lastActivationOrRestoreTimestamps[app.pid],
+                   (event.timestamp - lastActivated) >= 0,
+                   (event.timestamp - lastActivated) < activationGraceInterval {
+                    return nil
+                }
+                return PendingDockClick(
+                    downLocation: downLocation,
+                    downTime: event.timestamp,
+                    pid: app.pid,
+                    intent: .restoreAllMinimized
+                )
+            }
             if app.pid > 0 {
                 recordApplicationActivated(pid: app.pid, at: event.timestamp)
             }
@@ -161,9 +197,11 @@ public final class DockClickDecisionEngine {
             downLocation: downLocation,
             downTime: event.timestamp,
             pid: app.pid,
-            action: config.flipAction,
-            minimizeScope: config.minimizeScope,
-            fallbackToHide: config.fallbackToHideOnNonMinimizable
+            intent: .flip(
+                action: config.flipAction,
+                minimizeScope: config.minimizeScope,
+                fallbackToHide: config.fallbackToHideOnNonMinimizable
+            )
         )
     }
 
@@ -189,24 +227,37 @@ public final class DockClickDecisionEngine {
             return .passThrough
         }
 
-        if let lastTime = lastFlipTimestamps[pending.pid],
-           (upTime - lastTime) >= 0,
-           (upTime - lastTime) < debounceInterval {
-            return .passThrough
-        }
+        switch pending.intent {
+        case let .flip(action, minimizeScope, fallbackToHide):
+            if let lastTime = lastFlipTimestamps[pending.pid],
+               (upTime - lastTime) >= 0,
+               (upTime - lastTime) < debounceInterval {
+                return .passThrough
+            }
 
-        lastFlipTimestamps[pending.pid] = upTime
-        if lastFlipTimestamps.count > 32 {
-            let cutoff = upTime - max(debounceInterval * 4.0, 2.0)
-            lastFlipTimestamps = lastFlipTimestamps.filter { $0.value >= cutoff }
-        }
+            lastFlipTimestamps[pending.pid] = upTime
+            if lastFlipTimestamps.count > 32 {
+                let cutoff = upTime - max(debounceInterval * 4.0, 2.0)
+                lastFlipTimestamps = lastFlipTimestamps.filter { $0.value >= cutoff }
+            }
 
-        return .flip(
-            pid: pending.pid,
-            action: pending.action,
-            minimizeScope: pending.minimizeScope,
-            fallbackToHide: pending.fallbackToHide
-        )
+            return .flip(
+                pid: pending.pid,
+                action: action,
+                minimizeScope: minimizeScope,
+                fallbackToHide: fallbackToHide
+            )
+
+        case .restoreAllMinimized:
+            if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
+               (upTime - lastActivated) >= 0,
+               (upTime - lastActivated) < activationGraceInterval {
+                return .passThrough
+            }
+
+            recordApplicationActivated(pid: pending.pid, at: upTime)
+            return .restoreAllMinimized(pid: pending.pid)
+        }
     }
 
     /// 兼容直接单步评估（等同于原地立即按下并抬起）

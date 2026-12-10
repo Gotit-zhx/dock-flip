@@ -295,6 +295,14 @@ struct SettingsWindowView: View {
             .padding(.vertical, 2)
 
             settingsToggleRow(
+                symbol: "arrow.up.left.and.arrow.down.right",
+                tint: .blue,
+                title: L10n.string("behavior.restore_all_minimized.title"),
+                subtitle: L10n.string("behavior.restore_all_minimized.subtitle"),
+                isOn: $settings.restoreAllMinimizedOnClick
+            )
+
+            settingsToggleRow(
                 symbol: "arrow.triangle.branch",
                 tint: .purple,
                 title: L10n.string("behavior.fallback_hide.title"),
