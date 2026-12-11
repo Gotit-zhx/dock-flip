@@ -22,6 +22,7 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
     public let isHidden: Bool
     public let hasVisibleWindowOnCurrentSpace: Bool
     public let hasMinimizedWindowOnCurrentSpace: Bool
+    public let hasWindowOnOtherSpace: Bool
 
     public init(
         pid: pid_t,
@@ -29,7 +30,8 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
         isFrontmost: Bool,
         isHidden: Bool,
         hasVisibleWindowOnCurrentSpace: Bool,
-        hasMinimizedWindowOnCurrentSpace: Bool = false
+        hasMinimizedWindowOnCurrentSpace: Bool = false,
+        hasWindowOnOtherSpace: Bool = false
     ) {
         self.pid = pid
         self.isRunning = isRunning
@@ -37,6 +39,7 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
         self.isHidden = isHidden
         self.hasVisibleWindowOnCurrentSpace = hasVisibleWindowOnCurrentSpace
         self.hasMinimizedWindowOnCurrentSpace = hasMinimizedWindowOnCurrentSpace
+        self.hasWindowOnOtherSpace = hasWindowOnOtherSpace
     }
 }
 
@@ -50,6 +53,9 @@ public enum DockClickDecision: Equatable, Sendable {
     case restoreAllMinimized(pid: pid_t)
     /// 仅限当前桌面且未开启「一键还原全部」时，只还原当前桌面最前一个最小化窗口（阻止系统 Dock 跳去其他桌面）
     case restoreFrontMinimized(pid: pid_t)
+    /// 仅限当前桌面 + 一键还原全部：当前桌面无任何窗口但其他桌面有窗口时，放行给系统跳去 MRU 桌面；
+    /// 若经预取确认其他桌面全部为最小化窗口（无可见窗口），则同步只展开该 MRU 桌面的全部最小化窗口（不动其余桌面）
+    case restoreOtherSpaceMRUMinimized(pid: pid_t)
 }
 
 /// 按下阶段捕获的待执行点击意图
@@ -57,6 +63,7 @@ public enum PendingDockClickIntent: Equatable, Sendable {
     case flip(action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool)
     case restoreAllMinimized
     case restoreFrontMinimized
+    case restoreOtherSpaceMRUMinimized
 }
 
 /// 按下阶段记录的待确认 Dock 点击（等待鼠标抬起且确认未拖动/未长按后才执行收起或批量还原）
@@ -181,6 +188,11 @@ public final class DockClickDecisionEngine {
                         restoreIntent = config.restoreAllMinimizedOnClick
                             ? .restoreAllMinimized
                             : .restoreFrontMinimized
+                    } else if config.restoreAllMinimizedOnClick && app.hasWindowOnOtherSpace {
+                        // 优先级 3/4 候选：当前桌面无窗口但其他桌面有窗口 -> 不拦截系统点击，由后台预取区分：
+                        // - 优先级 3（其他桌面有可见窗口）：预取返回空，100% 交由系统跳去 MRU 可见桌面；
+                        // - 优先级 4（其他桌面全是最小化窗口）：仅展开 MRU 最小化桌面的全部窗口，不动其余桌面。
+                        restoreIntent = .restoreOtherSpaceMRUMinimized
                     } else {
                         restoreIntent = nil
                     }
@@ -313,6 +325,21 @@ public final class DockClickDecisionEngine {
 
             recordApplicationActivated(pid: pending.pid, at: upTime)
             return .restoreFrontMinimized(pid: pending.pid)
+
+        case .restoreOtherSpaceMRUMinimized:
+            if let lastFlip = lastFlipTimestamps[pending.pid],
+               (upTime - lastFlip) >= 0,
+               (upTime - lastFlip) < debounceInterval {
+                return .passThrough
+            }
+            if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
+               (upTime - lastActivated) >= 0,
+               (upTime - lastActivated) < activationGraceInterval {
+                return .passThrough
+            }
+
+            recordApplicationActivated(pid: pending.pid, at: upTime)
+            return .restoreOtherSpaceMRUMinimized(pid: pending.pid)
         }
     }
 

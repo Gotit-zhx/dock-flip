@@ -223,6 +223,18 @@ runTest("SystemAppFlipper - Self-Process Safety, Bounce Recovery, Batch Restore 
         "Cancelled prefetch must abort immediately"
     )
     expect(
+        flipper.prefetchOtherSpaceMRUMinimizedWindows(pid: ProcessInfo.processInfo.processIdentifier, shouldContinue: { true }) == nil,
+        "Self-process other-space MRU prefetch must return nil without touching AX"
+    )
+    expect(
+        flipper.prefetchOtherSpaceMRUMinimizedWindows(pid: 99999, shouldContinue: { false }) == nil,
+        "Cancelled other-space MRU prefetch must abort immediately"
+    )
+    expect(
+        flipper.restoreOtherSpaceMRUMinimizedWindows(pid: 99999, prefetched: nil, shouldContinue: { false }).restoredAny == false,
+        "Cancelled other-space MRU restore must abort immediately"
+    )
+    expect(
         flipper.restoreMinimizedWindows(pid: ProcessInfo.processInfo.processIdentifier, shouldContinue: { false }) == false,
         "Cancelled self-process batch restore must abort immediately"
     )
@@ -353,7 +365,8 @@ runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
 
     let frontMinimized = DockClickedAppSnapshot(pid: 8001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: true)
     let backgroundMinimized = DockClickedAppSnapshot(pid: 8002, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: true)
-    let otherSpaceOnlyApp = DockClickedAppSnapshot(pid: 8005, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: false)
+    let noWindowAnywhereApp = DockClickedAppSnapshot(pid: 8005, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: false, hasWindowOnOtherSpace: false)
+    let otherSpaceOnlyApp = DockClickedAppSnapshot(pid: 8006, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: false, hasWindowOnOtherSpace: true)
     let backgroundVisible = DockClickedAppSnapshot(pid: 8003, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
     let hiddenApp = DockClickedAppSnapshot(pid: 8004, isRunning: true, isFrontmost: false, isHidden: true, hasVisibleWindowOnCurrentSpace: false)
 
@@ -389,19 +402,26 @@ runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
         "CurrentSpaceOnly with restoreAll OFF must trigger .restoreFrontMinimized instead of letting Dock swoosh to another Space"
     )
 
-    // 5. Choice A: CurrentSpaceOnly ON + NO visible AND NO minimized window on current Space -> passThrough to switch to other Space
+    // 5. Priority 5 (no windows anywhere) -> passThrough (opens new window natively);
+    //    Priority 3/4 (no window on current Space, has windows on other Space):
+    //    - restoreAll ON -> .restoreOtherSpaceMRUMinimized (passes through to Dock + restores only MRU Space if all minimized)
+    //    - restoreAll OFF -> .passThrough (native Dock jumps to MRU Space & restores 1 window)
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.6), clickedApp: otherSpaceOnlyApp, config: restoreOnCurrentSpace) == .passThrough,
-        "App with windows only on another Space (no visible & no minimized on current Space) must pass through (Choice A)"
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.6), clickedApp: noWindowAnywhereApp, config: restoreOnCurrentSpace) == .passThrough,
+        "App with no windows on any Space (Priority 5) must pass through to open a new window natively"
+    )
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.65), clickedApp: otherSpaceOnlyApp, config: restoreOnCurrentSpace) == .restoreOtherSpaceMRUMinimized(pid: 8006),
+        "App with windows only on other Spaces and restoreAll ON (Priority 3/4 candidate) should emit .restoreOtherSpaceMRUMinimized"
     )
     expect(
         engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.7), clickedApp: otherSpaceOnlyApp, config: restoreOffCurrentSpace) == .passThrough,
-        "App with windows only on another Space must also pass through when restoreAll is OFF"
+        "App with windows only on other Spaces and restoreAll OFF must pass through to native Dock"
     )
 
     // 6. Legacy all-spaces mode + restoreAll ON still triggers .restoreAllMinimized regardless of current-space minimized flag
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.0), clickedApp: otherSpaceOnlyApp, config: restoreOnAllSpaces) == .restoreAllMinimized(pid: 8005),
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.0), clickedApp: noWindowAnywhereApp, config: restoreOnAllSpaces) == .restoreAllMinimized(pid: 8005),
         "When currentSpaceOnly is false and restoreAll is true, legacy all-spaces batch restore remains active"
     )
 
@@ -497,17 +517,41 @@ runTest("SpaceWindowResolver & MinimizedWindowSpaceRegistry - Multi-Space Isolat
         "Unrecorded minimized window with unknown Space should be allowed on single-Space app"
     )
 
-    // 3. Per-Space MinimizedWindowSpaceRegistry isolation & live pruning
+    // 3. Priority 4 MRU minimized Space selection
+    expect(
+        SpaceWindowResolver.selectMRUMinimizedSpace(minimizedWindowSpacesInOrder: [8, 8], lastMinimizedTimestampBySpace: [:]) == 8,
+        "Single known minimized Space must be selected directly"
+    )
+    expect(
+        SpaceWindowResolver.selectMRUMinimizedSpace(minimizedWindowSpacesInOrder: [8, 11, 11], lastMinimizedTimestampBySpace: [8: 100.0, 11: 200.0]) == 11,
+        "Among multiple recorded Spaces, the most recently minimized (MRU timestamp) Space must win"
+    )
+    expect(
+        SpaceWindowResolver.selectMRUMinimizedSpace(minimizedWindowSpacesInOrder: [12, 8, 11], lastMinimizedTimestampBySpace: [8: 100.0, 11: 200.0]) == 12,
+        "Unrecorded frontmost manually-minimized window Space must win to stay aligned with macOS Dock LIFO"
+    )
+    expect(
+        SpaceWindowResolver.selectMRUMinimizedSpace(minimizedWindowSpacesInOrder: [8, 11], lastMinimizedTimestampBySpace: [:]) == 8,
+        "When all windows were manually minimized without timestamps, first known Space in AX order must win"
+    )
+    expect(
+        SpaceWindowResolver.selectMRUMinimizedSpace(minimizedWindowSpacesInOrder: [nil, nil], lastMinimizedTimestampBySpace: [8: 100.0]) == nil,
+        "Unknown Spaces must return nil rather than blindly expanding across unknown Spaces"
+    )
+
+    // 4. Per-Space MinimizedWindowSpaceRegistry isolation, MRU timestamps & live pruning
     let registry = MinimizedWindowSpaceRegistry()
-    registry.recordMinimizedWindowIDs(pid: 9001, spaceID: 5, frontToBackWindowIDs: [10, 11])
-    registry.recordMinimizedWindowIDs(pid: 9001, spaceID: 8, frontToBackWindowIDs: [20, 21])
+    registry.recordMinimizedWindowIDs(pid: 9001, spaceID: 5, frontToBackWindowIDs: [10, 11], timestamp: 100.0)
+    registry.recordMinimizedWindowIDs(pid: 9001, spaceID: 8, frontToBackWindowIDs: [20, 21], timestamp: 250.0)
 
     expect(registry.recordedWindowIDs(for: 9001, in: [5]) == [10, 11], "Space 5 should retain its exact front-to-back window order")
     expect(registry.recordedWindowIDs(for: 9001, in: [8]) == [20, 21], "Space 8 should retain its exact front-to-back window order independently")
     expect(registry.recordedSpaceID(for: 9001, windowID: 10) == 5, "Window 10 must map to Space 5")
     expect(registry.recordedSpaceID(for: 9001, windowID: 20) == 8, "Window 20 must map to Space 8")
+    let timestamps = registry.lastMinimizedTimestamps(for: 9001)
+    expect(timestamps[5] == 100.0 && timestamps[8] == 250.0, "Registry should preserve per-Space MRU minimization timestamps")
 
-    // Live check on Space 5 vs Space 9 (empty Space)
+    // Live check on Space 5 vs Space 9 (empty Space) & excluding active Spaces
     expect(
         registry.hasLiveMinimizedWindow(pid: 9001, in: [5], onScreenWindowIDs: [], allWindowIDsForPID: [10, 11, 20, 21]) == true,
         "Space 5 should report live minimized windows"
@@ -516,11 +560,17 @@ runTest("SpaceWindowResolver & MinimizedWindowSpaceRegistry - Multi-Space Isolat
         registry.hasLiveMinimizedWindow(pid: 9001, in: [9], onScreenWindowIDs: [], allWindowIDsForPID: [10, 11, 20, 21]) == false,
         "Empty Space 9 must NOT report minimized windows from Space 5 or 8"
     )
+    expect(
+        registry.hasLiveMinimizedWindow(pid: 9001, excluding: [9], onScreenWindowIDs: [], allWindowIDsForPID: [10, 11, 20, 21]) == true,
+        "From empty Space 9, excluding [9] must detect live minimized windows on other Spaces (5 & 8)"
+    )
 
-    // Removing restored windows in Space 5 must NOT touch Space 8
+    // Removing restored windows in Space 5 must NOT touch Space 8 or Space 8's timestamp
     registry.removeRestored(pid: 9001, windowIDs: [10, 11], in: [5])
     expect(registry.recordedWindowIDs(for: 9001, in: [5]).isEmpty, "Space 5 records should be cleared after restore")
+    expect(registry.lastMinimizedTimestamps(for: 9001)[5] == nil, "Cleared Space 5 timestamp should be removed")
     expect(registry.recordedWindowIDs(for: 9001, in: [8]) == [20, 21], "Space 8 records must remain intact after restoring Space 5")
+    expect(registry.lastMinimizedTimestamps(for: 9001)[8] == 250.0, "Space 8 timestamp must remain intact")
 
     // If window 20 becomes on-screen manually and window 21 is closed, hasLiveMinimizedWindow must prune both and return false
     expect(
@@ -528,6 +578,7 @@ runTest("SpaceWindowResolver & MinimizedWindowSpaceRegistry - Multi-Space Isolat
         "On-screen and closed windows must be pruned from registry and return false"
     )
     expect(registry.recordedWindowIDs(for: 9001, in: [8]).isEmpty, "Pruned Space 8 entries must be removed")
+    expect(registry.hasLiveMinimizedWindow(pid: 9001, excluding: [9], onScreenWindowIDs: [20], allWindowIDsForPID: [20]) == false, "After pruning all entries, excluding [9] must return false")
 }
 
 // MARK: - 3. Settings Persistence & Defaults Tests

@@ -21,6 +21,8 @@ public final class MinimizedWindowSpaceRegistry {
     private var lock = os_unfair_lock_s()
     /// pid -> (spaceID -> front-to-back entries)
     private var entriesByPIDAndSpace: [pid_t: [UInt64: [Entry]]] = [:]
+    /// pid -> (spaceID -> 最近一次最小化时间戳，用于跨桌面 MRU 归属判定)
+    private var lastMinimizedTimestampByPIDAndSpace: [pid_t: [UInt64: TimeInterval]] = [:]
 
     public init() {}
 
@@ -28,16 +30,20 @@ public final class MinimizedWindowSpaceRegistry {
     public func recordMinimized(
         pid: pid_t,
         spaceID: UInt64,
-        frontToBack: [(windowID: CGWindowID?, element: AXUIElement?)]
+        frontToBack: [(windowID: CGWindowID?, element: AXUIElement?)],
+        timestamp: TimeInterval? = nil
     ) {
         guard pid > 0, spaceID > 0, !frontToBack.isEmpty else { return }
         let incoming = frontToBack.map { Entry(windowID: $0.windowID, element: $0.element) }
+        let now = timestamp ?? (Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000.0)
 
         os_unfair_lock_lock(&lock)
         if entriesByPIDAndSpace.count >= 32, entriesByPIDAndSpace[pid] == nil {
             entriesByPIDAndSpace.removeAll(keepingCapacity: true)
+            lastMinimizedTimestampByPIDAndSpace.removeAll(keepingCapacity: true)
         }
         var bySpace = entriesByPIDAndSpace[pid] ?? [:]
+        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
 
         // 若窗口曾被移动到新桌面再最小化，先清理其在旧桌面的过期记录
         for (otherSpace, otherEntries) in bySpace where otherSpace != spaceID {
@@ -46,6 +52,7 @@ public final class MinimizedWindowSpaceRegistry {
             }
             if filtered.isEmpty {
                 bySpace.removeValue(forKey: otherSpace)
+                timestampsBySpace.removeValue(forKey: otherSpace)
             } else {
                 bySpace[otherSpace] = filtered
             }
@@ -60,17 +67,34 @@ public final class MinimizedWindowSpaceRegistry {
             }
         }
         bySpace[spaceID] = merged
+        timestampsBySpace[spaceID] = now
         entriesByPIDAndSpace[pid] = bySpace
+        lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
         os_unfair_lock_unlock(&lock)
     }
 
     /// 简化重载（便于纯逻辑单元测试，无需构造 AXUIElement）
-    public func recordMinimizedWindowIDs(pid: pid_t, spaceID: UInt64, frontToBackWindowIDs: [CGWindowID]) {
+    public func recordMinimizedWindowIDs(
+        pid: pid_t,
+        spaceID: UInt64,
+        frontToBackWindowIDs: [CGWindowID],
+        timestamp: TimeInterval? = nil
+    ) {
         recordMinimized(
             pid: pid,
             spaceID: spaceID,
-            frontToBack: frontToBackWindowIDs.map { (windowID: $0, element: nil) }
+            frontToBack: frontToBackWindowIDs.map { (windowID: $0, element: nil) },
+            timestamp: timestamp
         )
+    }
+
+    /// 获取目标进程在各桌面的最近最小化时间戳映射（供跨桌面 MRU 判定）
+    public func lastMinimizedTimestamps(for pid: pid_t) -> [UInt64: TimeInterval] {
+        guard pid > 0 else { return [:] }
+        os_unfair_lock_lock(&lock)
+        let copy = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
+        os_unfair_lock_unlock(&lock)
+        return copy
     }
 
     /// 查询某窗口是否已登记在某个桌面，返回其登记的 Space ID（未登记返回 nil）
@@ -181,10 +205,76 @@ public final class MinimizedWindowSpaceRegistry {
         }
 
         if mutated {
+            var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
+            for spaceID in activeSpaceIDs where bySpace[spaceID] == nil {
+                timestampsBySpace.removeValue(forKey: spaceID)
+            }
             if bySpace.isEmpty {
                 entriesByPIDAndSpace.removeValue(forKey: pid)
+                lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
             } else {
                 entriesByPIDAndSpace[pid] = bySpace
+                lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
+            }
+        }
+        return found
+    }
+
+    /// 检查目标进程在「非当前活跃桌面」中是否存在仍然存活的已登记最小化窗口（O(1) 内存查找，自动清理过期项）
+    public func hasLiveMinimizedWindow(
+        pid: pid_t,
+        excluding activeSpaceIDs: Set<UInt64>,
+        onScreenWindowIDs: Set<CGWindowID>,
+        allWindowIDsForPID: Set<CGWindowID>?
+    ) -> Bool {
+        guard pid > 0 else { return false }
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        guard var bySpace = entriesByPIDAndSpace[pid] else { return false }
+
+        var found = false
+        var mutated = false
+        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
+
+        for spaceID in Array(bySpace.keys) where !activeSpaceIDs.contains(spaceID) {
+            guard let entries = bySpace[spaceID] else { continue }
+            var kept: [Entry] = []
+            kept.reserveCapacity(entries.count)
+            for entry in entries {
+                if let wid = entry.windowID {
+                    if onScreenWindowIDs.contains(wid) {
+                        mutated = true
+                        continue
+                    }
+                    if let allIDs = allWindowIDsForPID, !allIDs.contains(wid) {
+                        mutated = true
+                        continue
+                    }
+                    kept.append(entry)
+                    found = true
+                } else {
+                    kept.append(entry)
+                    found = true
+                }
+            }
+            if kept.count != entries.count {
+                mutated = true
+                if kept.isEmpty {
+                    bySpace.removeValue(forKey: spaceID)
+                    timestampsBySpace.removeValue(forKey: spaceID)
+                } else {
+                    bySpace[spaceID] = kept
+                }
+            }
+        }
+
+        if mutated {
+            if bySpace.isEmpty {
+                entriesByPIDAndSpace.removeValue(forKey: pid)
+                lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
+            } else {
+                entriesByPIDAndSpace[pid] = bySpace
+                lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
             }
         }
         return found
@@ -201,6 +291,7 @@ public final class MinimizedWindowSpaceRegistry {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
         guard var bySpace = entriesByPIDAndSpace[pid] else { return }
+        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
 
         let targetSpaces = spaceIDs ?? Set(bySpace.keys)
         for spaceID in targetSpaces {
@@ -216,6 +307,7 @@ public final class MinimizedWindowSpaceRegistry {
             }
             if remaining.isEmpty {
                 bySpace.removeValue(forKey: spaceID)
+                timestampsBySpace.removeValue(forKey: spaceID)
             } else {
                 bySpace[spaceID] = remaining
             }
@@ -223,8 +315,10 @@ public final class MinimizedWindowSpaceRegistry {
 
         if bySpace.isEmpty {
             entriesByPIDAndSpace.removeValue(forKey: pid)
+            lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
         } else {
             entriesByPIDAndSpace[pid] = bySpace
+            lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
         }
     }
 
@@ -234,23 +328,29 @@ public final class MinimizedWindowSpaceRegistry {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
         guard var bySpace = entriesByPIDAndSpace[pid] else { return }
+        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
         if let spaceIDs = spaceIDs {
             for spaceID in spaceIDs {
                 bySpace.removeValue(forKey: spaceID)
+                timestampsBySpace.removeValue(forKey: spaceID)
             }
             if bySpace.isEmpty {
                 entriesByPIDAndSpace.removeValue(forKey: pid)
+                lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
             } else {
                 entriesByPIDAndSpace[pid] = bySpace
+                lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
             }
         } else {
             entriesByPIDAndSpace.removeValue(forKey: pid)
+            lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
         }
     }
 
     public func clearAll() {
         os_unfair_lock_lock(&lock)
         entriesByPIDAndSpace.removeAll()
+        lastMinimizedTimestampByPIDAndSpace.removeAll()
         os_unfair_lock_unlock(&lock)
     }
 
@@ -379,6 +479,50 @@ public final class SpaceWindowResolver {
             return !windowSpaces.isDisjoint(with: activeSpaces)
         }
         return !hasWindowOnOtherSpace
+    }
+
+    /// 纯逻辑判定（优先级 4）：当当前桌面无任何窗口且其他所有桌面均只有最小化窗口时，
+    /// 选择应跳去并整组还原的「最近最小化（MRU）」目标桌面 ID：
+    /// 1. 若所有最小化窗口仅分布于 1 个已知桌面，直接选中该桌面；
+    /// 2. 若分布于多个桌面：
+    ///    - 若 `kAXWindows` 队首窗口（通常是用户最近手动最小化的窗口）位于某个未登记时间戳的桌面，优先跟随队首桌面与系统 Dock LIFO 保持一致；
+    ///    - 否则选取 `lastMinimizedTimestampBySpace` 中最近最小化时间戳最大的桌面；
+    ///    - 若均无时间戳（全部手动最小化），按 `kAXWindows` 队首顺序选第一个已知桌面；
+    /// 3. 若所有窗口均无法识别所属桌面，返回 `nil`（保守交由系统原生单窗还原，绝不盲目跨桌面全展）。
+    public static func selectMRUMinimizedSpace(
+        minimizedWindowSpacesInOrder: [UInt64?],
+        lastMinimizedTimestampBySpace: [UInt64: TimeInterval]
+    ) -> UInt64? {
+        var distinctSpaces: [UInt64] = []
+        for spaceID in minimizedWindowSpacesInOrder {
+            if let sid = spaceID, sid > 0, !distinctSpaces.contains(sid) {
+                distinctSpaces.append(sid)
+            }
+        }
+        guard !distinctSpaces.isEmpty else { return nil }
+        if distinctSpaces.count == 1 {
+            return distinctSpaces[0]
+        }
+
+        if let firstKnown = minimizedWindowSpacesInOrder.first.flatMap({ $0 }),
+           firstKnown > 0,
+           lastMinimizedTimestampBySpace[firstKnown] == nil {
+            return firstKnown
+        }
+
+        var bestSpace: UInt64?
+        var bestTimestamp: TimeInterval = -.infinity
+        for sid in distinctSpaces {
+            if let ts = lastMinimizedTimestampBySpace[sid], ts > bestTimestamp {
+                bestTimestamp = ts
+                bestSpace = sid
+            }
+        }
+        if let best = bestSpace {
+            return best
+        }
+
+        return distinctSpaces[0]
     }
 
     // MARK: - SkyLight / CoreGraphics 实时查询

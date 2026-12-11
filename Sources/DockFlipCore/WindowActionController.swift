@@ -69,6 +69,13 @@ public struct MinimizedRestoreResult {
     }
 }
 
+/// 按下阶段只读预取的「其他桌面 MRU 最小化窗口组」快照（优先级 4：当前桌面无窗口，且其他桌面全部为最小化窗口）
+public struct PrefetchedOtherSpaceMinimizedSnapshot {
+    public let pid: pid_t
+    public let targetSpaceID: UInt64
+    internal let targetSpaceMinimizedWindows: [AXUIElement]
+}
+
 /// 支持一键批量还原指定应用所有最小化窗口的执行器协议
 public protocol MinimizedWindowRestoring: AnyObject {
     /// 按下阶段只读预取目标应用当前已最小化的窗口句柄（无副作用），供抬起瞬间 0ms 同步展开
@@ -78,6 +85,12 @@ public protocol MinimizedWindowRestoring: AnyObject {
         currentSpaceOnly: Bool,
         shouldContinue: () -> Bool
     ) -> [AXUIElement]
+
+    /// 按下阶段只读预取优先级 4 目标：仅当其他桌面没有任何可见窗口、全部为最小化窗口时，返回 MRU 目标桌面的最小化窗口组
+    func prefetchOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedOtherSpaceMinimizedSnapshot?
 
     /// 立即批量还原目标应用的最小化窗口；若提供预取句柄则零发现延迟直发
     @discardableResult
@@ -100,6 +113,13 @@ public protocol MinimizedWindowRestoring: AnyObject {
         prefetchedWindows: [AXUIElement]?,
         restoreAll: Bool,
         currentSpaceOnly: Bool,
+        shouldContinue: () -> Bool
+    ) -> MinimizedRestoreResult
+
+    /// 优先级 4：只还原其他桌面中 MRU 目标桌面的全部最小化窗口（绝不触碰其余桌面的最小化窗口）
+    func restoreOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        prefetched: PrefetchedOtherSpaceMinimizedSnapshot?,
         shouldContinue: () -> Bool
     ) -> MinimizedRestoreResult
 
@@ -129,6 +149,13 @@ public extension MinimizedWindowRestoring {
         shouldContinue: () -> Bool
     ) -> [AXUIElement] {
         prefetchMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+    }
+
+    func prefetchOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedOtherSpaceMinimizedSnapshot? {
+        nil
     }
 
     @discardableResult
@@ -163,6 +190,14 @@ public extension MinimizedWindowRestoring {
             shouldContinue: shouldContinue
         )
         return MinimizedRestoreResult(restoredAny: front != nil, expectedFrontWindow: front)
+    }
+
+    func restoreOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        prefetched: PrefetchedOtherSpaceMinimizedSnapshot?,
+        shouldContinue: () -> Bool
+    ) -> MinimizedRestoreResult {
+        MinimizedRestoreResult(restoredAny: false, expectedFrontWindow: nil)
     }
 
     func confirmRestoredFrontWindowIfDrifted(
@@ -474,12 +509,12 @@ public final class SystemDockItemInspector: DockItemInspecting {
                 return nil
             }
 
-            let hasMinimizedOnSpace = (!windowScan.hasVisibleWindowForTarget && checkMinimizedOnCurrentSpace)
-                ? hasMinimizedWindowOnCurrentSpace(
+            let spaceState = (!windowScan.hasVisibleWindowForTarget && checkMinimizedOnCurrentSpace)
+                ? inspectMinimizedAndOtherSpaceState(
                     pid: frontApp.processIdentifier,
                     onScreenWindowIDs: windowScan.onScreenWindowIDsForTarget
                 )
-                : false
+                : (hasMinimizedOnCurrentSpace: false, hasWindowOnOtherSpace: false)
 
             return DockClickedAppSnapshot(
                 pid: frontApp.processIdentifier,
@@ -487,7 +522,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
                 isFrontmost: true,
                 isHidden: false,
                 hasVisibleWindowOnCurrentSpace: windowScan.hasVisibleWindowForTarget,
-                hasMinimizedWindowOnCurrentSpace: hasMinimizedOnSpace
+                hasMinimizedWindowOnCurrentSpace: spaceState.hasMinimizedOnCurrentSpace,
+                hasWindowOnOtherSpace: spaceState.hasWindowOnOtherSpace
             )
         }
 
@@ -501,26 +537,28 @@ public final class SystemDockItemInspector: DockItemInspecting {
                     isFrontmost: false,
                     isHidden: true,
                     hasVisibleWindowOnCurrentSpace: false,
-                    hasMinimizedWindowOnCurrentSpace: false
+                    hasMinimizedWindowOnCurrentSpace: false,
+                    hasWindowOnOtherSpace: false
                 )
             }
             let windowScan = scanOnScreenWindows(at: point, targetPID: matchedApp.processIdentifier)
             if windowScan.isPointObscuredAboveDock {
                 return nil
             }
-            let hasMinimizedOnSpace = (!windowScan.hasVisibleWindowForTarget && checkMinimizedOnCurrentSpace)
-                ? hasMinimizedWindowOnCurrentSpace(
+            let spaceState = (!windowScan.hasVisibleWindowForTarget && checkMinimizedOnCurrentSpace)
+                ? inspectMinimizedAndOtherSpaceState(
                     pid: matchedApp.processIdentifier,
                     onScreenWindowIDs: windowScan.onScreenWindowIDsForTarget
                 )
-                : false
+                : (hasMinimizedOnCurrentSpace: false, hasWindowOnOtherSpace: false)
             return DockClickedAppSnapshot(
                 pid: matchedApp.processIdentifier,
                 isRunning: true,
                 isFrontmost: false,
                 isHidden: false,
                 hasVisibleWindowOnCurrentSpace: windowScan.hasVisibleWindowForTarget,
-                hasMinimizedWindowOnCurrentSpace: hasMinimizedOnSpace
+                hasMinimizedWindowOnCurrentSpace: spaceState.hasMinimizedOnCurrentSpace,
+                hasWindowOnOtherSpace: spaceState.hasWindowOnOtherSpace
             )
         }
 
@@ -763,23 +801,31 @@ public final class SystemDockItemInspector: DockItemInspecting {
         let onScreenWindowIDsForTarget: Set<CGWindowID>
     }
 
-    private func hasMinimizedWindowOnCurrentSpace(
+    private func inspectMinimizedAndOtherSpaceState(
         pid: pid_t,
         onScreenWindowIDs: Set<CGWindowID>
-    ) -> Bool {
+    ) -> (hasMinimizedOnCurrentSpace: Bool, hasWindowOnOtherSpace: Bool) {
         let scan = spaceResolver.scanWindowServerSpaces(
             for: pid,
             precomputedOnScreenIDs: onScreenWindowIDs
         )
-        if minimizedRegistry.hasLiveMinimizedWindow(
+        let hasRecordedCurrent = minimizedRegistry.hasLiveMinimizedWindow(
             pid: pid,
             in: scan.activeSpaceIDs,
             onScreenWindowIDs: scan.onScreenWindowIDs,
             allWindowIDsForPID: scan.allLayerZeroWindowIDs
-        ) {
-            return true
-        }
-        return scan.hasOffScreenWindowOnActiveSpace
+        )
+        let hasMinimizedOnCurrent = hasRecordedCurrent || scan.hasOffScreenWindowOnActiveSpace
+
+        let hasRecordedOther = minimizedRegistry.hasLiveMinimizedWindow(
+            pid: pid,
+            excluding: scan.activeSpaceIDs,
+            onScreenWindowIDs: scan.onScreenWindowIDs,
+            allWindowIDsForPID: scan.allLayerZeroWindowIDs
+        )
+        let hasOnOther = scan.hasWindowOnOtherSpace || hasRecordedOther
+
+        return (hasMinimizedOnCurrent, hasOnOther)
     }
 
     private func scanOnScreenWindows(at point: CGPoint, targetPID: pid_t) -> WindowScanResult {
@@ -1208,6 +1254,183 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             pid: pid,
             currentSpaceOnly: currentSpaceOnly,
             shouldContinue: shouldContinue
+        )
+    }
+
+    public func prefetchOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedOtherSpaceMinimizedSnapshot? {
+        guard shouldContinue() else { return nil }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return nil
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              !app.isHidden else {
+            return nil
+        }
+        return discoverOtherSpaceMRUMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+    }
+
+    public func restoreOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        prefetched: PrefetchedOtherSpaceMinimizedSnapshot?,
+        shouldContinue: () -> Bool
+    ) -> MinimizedRestoreResult {
+        guard shouldContinue() else {
+            return MinimizedRestoreResult(restoredAny: false, expectedFrontWindow: nil)
+        }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return MinimizedRestoreResult(restoredAny: false, expectedFrontWindow: nil)
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid),
+              !app.isTerminated,
+              !app.isHidden else {
+            return MinimizedRestoreResult(restoredAny: false, expectedFrontWindow: nil)
+        }
+
+        let snapshot: PrefetchedOtherSpaceMinimizedSnapshot?
+        if let pref = prefetched, pref.pid == pid {
+            snapshot = pref
+        } else {
+            snapshot = discoverOtherSpaceMRUMinimizedWindows(pid: pid, shouldContinue: shouldContinue)
+        }
+        guard let resolved = snapshot, !resolved.targetSpaceMinimizedWindows.isEmpty else {
+            return MinimizedRestoreResult(restoredAny: false, expectedFrontWindow: nil)
+        }
+
+        let targetSpaceSet: Set<UInt64> = [resolved.targetSpaceID]
+        let recordedFrontToBack = minimizedRegistry.recordedElements(for: pid, in: targetSpaceSet)
+        let orderedFrontToBack = Self.orderedWindowsForRestore(
+            currentMinimized: resolved.targetSpaceMinimizedWindows,
+            recordedFrontToBack: recordedFrontToBack,
+            equals: { CFEqual($0, $1) }
+        )
+
+        let perWindowTimeout = (orderedFrontToBack.count > 1) ? Self.batchWindowActionTimeout : Self.windowActionTimeout
+        let batchStartNs = DispatchTime.now().uptimeNanoseconds
+        let maxBudgetNs = Self.batchBudgetNanoseconds(for: orderedFrontToBack.count)
+        var restoredElements: [AXUIElement] = []
+        restoredElements.reserveCapacity(orderedFrontToBack.count)
+        var restoredWindowIDs = Set<CGWindowID>()
+        var consecutiveTimeouts = 0
+        var abortedOrTimedOut = false
+
+        for window in orderedFrontToBack.reversed() {
+            guard shouldContinue() else {
+                abortedOrTimedOut = true
+                break
+            }
+            if orderedFrontToBack.count > 1,
+               (DispatchTime.now().uptimeNanoseconds - batchStartNs) >= maxBudgetNs {
+                abortedOrTimedOut = true
+                break
+            }
+            AXUIElementSetMessagingTimeout(window, perWindowTimeout)
+            let err = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            if err == .success {
+                restoredElements.append(window)
+                if let wid = spaceResolver.windowID(for: window) {
+                    restoredWindowIDs.insert(wid)
+                }
+                consecutiveTimeouts = 0
+            } else if err == .cannotComplete {
+                consecutiveTimeouts += 1
+                abortedOrTimedOut = true
+                if consecutiveTimeouts >= Self.maxConsecutiveBatchTimeouts {
+                    break
+                }
+            } else {
+                consecutiveTimeouts = 0
+            }
+        }
+
+        if !restoredElements.isEmpty {
+            minimizedRegistry.removeRestored(
+                pid: pid,
+                windowIDs: restoredWindowIDs,
+                elements: restoredElements,
+                in: targetSpaceSet
+            )
+        }
+
+        let expectedFront = (!abortedOrTimedOut && orderedFrontToBack.count > 1) ? orderedFrontToBack.first : nil
+        return MinimizedRestoreResult(restoredAny: !restoredElements.isEmpty, expectedFrontWindow: expectedFront)
+    }
+
+    private func discoverOtherSpaceMRUMinimizedWindows(
+        pid: pid_t,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedOtherSpaceMinimizedSnapshot? {
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.appActionTimeout)
+
+        var windowsRef: CFTypeRef?
+        var listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
+        var candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
+
+        if candidates.isEmpty && listErr == .cannotComplete {
+            usleep(35_000)
+            guard shouldContinue() else { return nil }
+            windowsRef = nil
+            listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
+            candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
+        }
+
+        guard !candidates.isEmpty else { return nil }
+
+        let activeSpaces = spaceResolver.activeSpaceIDs()
+        var minimizedEntries: [(window: AXUIElement, spaceID: UInt64?)] = []
+        minimizedEntries.reserveCapacity(candidates.count)
+
+        for window in candidates {
+            guard shouldContinue() else { return nil }
+            let status = inspectWindowEligibility(window)
+            if !status.isMinimized {
+                // 优先级 3 守卫：只要其他桌面存在任意一个真实可见/全屏窗口，立刻放弃并返回 nil，
+                // 完全交由 macOS 原生 Dock 跳去 MRU 可见窗口所在桌面，绝不连带展开最小化窗口。
+                if status.isEligible || status.isFullScreen {
+                    let wid = spaceResolver.windowID(for: window)
+                    let winSpaces = wid.map { spaceResolver.spaces(for: $0) } ?? []
+                    if !winSpaces.isEmpty {
+                        return nil
+                    }
+                }
+                continue
+            }
+
+            let wid = spaceResolver.windowID(for: window)
+            let recordedSpace = minimizedRegistry.recordedSpaceID(for: pid, windowID: wid, element: window)
+            let skyLightSpace = wid.flatMap { spaceResolver.spaces(for: $0).sorted().first }
+            let resolvedSpace = recordedSpace ?? skyLightSpace
+
+            // 防御性过滤：优先级 4 只处理非当前活跃桌面上的最小化窗口
+            if let sid = resolvedSpace, activeSpaces.contains(sid) {
+                continue
+            }
+            minimizedEntries.append((window: window, spaceID: resolvedSpace))
+        }
+
+        guard !minimizedEntries.isEmpty else { return nil }
+
+        let timestamps = minimizedRegistry.lastMinimizedTimestamps(for: pid)
+        guard let targetSpaceID = SpaceWindowResolver.selectMRUMinimizedSpace(
+            minimizedWindowSpacesInOrder: minimizedEntries.map(\.spaceID),
+            lastMinimizedTimestampBySpace: timestamps
+        ) else {
+            return nil
+        }
+
+        let targetWindows = minimizedEntries
+            .filter { $0.spaceID == targetSpaceID }
+            .map(\.window)
+        guard !targetWindows.isEmpty else { return nil }
+
+        return PrefetchedOtherSpaceMinimizedSnapshot(
+            pid: pid,
+            targetSpaceID: targetSpaceID,
+            targetSpaceMinimizedWindows: targetWindows
         )
     }
 
