@@ -301,7 +301,7 @@ runTest("DockClickDecisionEngine - Windows-Style Rapid Toggle & Post-Activation 
     expect(DockClickDecisionEngine.defaultActivationGraceIntervalSeconds == 0.25, "Default activation grace should be 250ms")
     let config = DockFlipConfig(isEnabled: true, flipAction: .minimize)
     let appAVisible = DockClickedAppSnapshot(pid: 7001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
-    let appAMinimized = DockClickedAppSnapshot(pid: 7001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false)
+    let appAMinimized = DockClickedAppSnapshot(pid: 7001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: true)
     let appBVisible = DockClickedAppSnapshot(pid: 7002, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
 
     // 1. Click 1 (t=100.00): minimizes App A
@@ -345,23 +345,26 @@ runTest("DockClickDecisionEngine - Windows-Style Rapid Toggle & Post-Activation 
 
 runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
     let engine = DockClickDecisionEngine()
-    let restoreOnConfig = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: true)
-    let restoreOffConfig = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: false)
+    let restoreOnAllSpaces = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: true, currentSpaceOnly: false)
+    let restoreOffAllSpaces = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: false, currentSpaceOnly: false)
+    let restoreOnCurrentSpace = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: true, currentSpaceOnly: true)
+    let restoreOffCurrentSpace = DockFlipConfig(isEnabled: true, flipAction: .minimize, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: false, currentSpaceOnly: true)
     let hideConfig = DockFlipConfig(isEnabled: true, flipAction: .hide, minimizeScope: .allWindows, fallbackToHideOnNonMinimizable: true, restoreAllMinimizedOnClick: true)
 
-    let frontMinimized = DockClickedAppSnapshot(pid: 8001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false)
-    let backgroundMinimized = DockClickedAppSnapshot(pid: 8002, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false)
+    let frontMinimized = DockClickedAppSnapshot(pid: 8001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: true)
+    let backgroundMinimized = DockClickedAppSnapshot(pid: 8002, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: true)
+    let otherSpaceOnlyApp = DockClickedAppSnapshot(pid: 8005, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: false, hasMinimizedWindowOnCurrentSpace: false)
     let backgroundVisible = DockClickedAppSnapshot(pid: 8003, isRunning: true, isFrontmost: false, isHidden: false, hasVisibleWindowOnCurrentSpace: true)
     let hiddenApp = DockClickedAppSnapshot(pid: 8004, isRunning: true, isFrontmost: false, isHidden: true, hasVisibleWindowOnCurrentSpace: false)
 
-    // 1. Toggle OFF: always passes through to macOS native single-window restore
+    // 1. All-spaces mode + restoreAll OFF: passes through to macOS native single-window restore
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 10.0), clickedApp: frontMinimized, config: restoreOffConfig) == .passThrough,
-        "Frontmost minimized app must pass through when restoreAllMinimizedOnClick is false"
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 10.0), clickedApp: frontMinimized, config: restoreOffAllSpaces) == .passThrough,
+        "Frontmost minimized app must pass through when both restoreAllMinimizedOnClick and currentSpaceOnly are false"
     )
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 10.5), clickedApp: backgroundMinimized, config: restoreOffConfig) == .passThrough,
-        "Background minimized app must pass through when restoreAllMinimizedOnClick is false"
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 10.5), clickedApp: backgroundMinimized, config: restoreOffAllSpaces) == .passThrough,
+        "Background minimized app must pass through when both restoreAllMinimizedOnClick and currentSpaceOnly are false"
     )
 
     // 2. Hide mode: restoreAllMinimizedOnClick must not trigger in hide mode
@@ -370,40 +373,63 @@ runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
         "Hide mode must pass through rather than triggering restoreAllMinimized"
     )
 
-    // 3. Toggle ON: both frontmost and background all-minimized apps trigger .restoreAllMinimized
+    // 3. Toggle ON (currentSpaceOnly ON): both frontmost and background apps with minimized windows on current Space restore all
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.0), clickedApp: frontMinimized, config: restoreOnConfig) == .restoreAllMinimized(pid: 8001),
-        "Frontmost minimized app should trigger .restoreAllMinimized when toggle is ON"
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.0), clickedApp: frontMinimized, config: restoreOnCurrentSpace) == .restoreAllMinimized(pid: 8001),
+        "Frontmost minimized app on current Space should trigger .restoreAllMinimized when toggle is ON"
     )
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.0), clickedApp: backgroundMinimized, config: restoreOnConfig) == .restoreAllMinimized(pid: 8002),
-        "Background all-minimized app (after switching to another app) should trigger .restoreAllMinimized when toggle is ON"
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.0), clickedApp: backgroundMinimized, config: restoreOnCurrentSpace) == .restoreAllMinimized(pid: 8002),
+        "Background minimized app on current Space should trigger .restoreAllMinimized when toggle is ON"
     )
 
-    // 4. Rapid double-click within 250ms grace window must NOT re-trigger duplicate restore
+    // 4. CurrentSpaceOnly ON + restoreAll OFF + minimized window on current Space -> .restoreFrontMinimized (prevents Dock auto-swoosh!)
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 12.10), clickedApp: backgroundMinimized, config: restoreOnConfig) == .passThrough,
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.5), clickedApp: frontMinimized, config: restoreOffCurrentSpace) == .restoreFrontMinimized(pid: 8001),
+        "CurrentSpaceOnly with restoreAll OFF must trigger .restoreFrontMinimized instead of letting Dock swoosh to another Space"
+    )
+
+    // 5. Choice A: CurrentSpaceOnly ON + NO visible AND NO minimized window on current Space -> passThrough to switch to other Space
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.6), clickedApp: otherSpaceOnlyApp, config: restoreOnCurrentSpace) == .passThrough,
+        "App with windows only on another Space (no visible & no minimized on current Space) must pass through (Choice A)"
+    )
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 12.7), clickedApp: otherSpaceOnlyApp, config: restoreOffCurrentSpace) == .passThrough,
+        "App with windows only on another Space must also pass through when restoreAll is OFF"
+    )
+
+    // 6. Legacy all-spaces mode + restoreAll ON still triggers .restoreAllMinimized regardless of current-space minimized flag
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.0), clickedApp: otherSpaceOnlyApp, config: restoreOnAllSpaces) == .restoreAllMinimized(pid: 8005),
+        "When currentSpaceOnly is false and restoreAll is true, legacy all-spaces batch restore remains active"
+    )
+
+    // 7. Rapid double-click within 250ms grace window must NOT re-trigger duplicate restore
+    expect(
+        engine.evaluate(event: DockClickEventSnapshot(clickCount: 2, timestamp: 12.10), clickedApp: backgroundMinimized, config: restoreOnCurrentSpace) == .passThrough,
         "Duplicate click within 250ms grace window must pass through"
     )
 
-    // 5. Background app that still has visible windows, or hidden app, must pass through
+    // 8. Background app that still has visible windows, or hidden app, must pass through
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.0), clickedApp: backgroundVisible, config: restoreOnConfig) == .passThrough,
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 14.0), clickedApp: backgroundVisible, config: restoreOnCurrentSpace) == .passThrough,
         "Background app with visible windows must pass through to activate normally"
     )
     expect(
-        engine.evaluate(event: DockClickEventSnapshot(timestamp: 13.5), clickedApp: hiddenApp, config: restoreOnConfig) == .passThrough,
+        engine.evaluate(event: DockClickEventSnapshot(timestamp: 14.5), clickedApp: hiddenApp, config: restoreOnCurrentSpace) == .passThrough,
         "Hidden app must pass through so macOS unhides it natively"
     )
 
-    // 6. Drag (>14pt) and long press (>0.45s) on minimized app Dock icon must cancel restore
+    // 9. Drag (>14pt) and long press (>0.45s) on minimized app Dock icon must cancel restore
     let pDrag = engine.evaluatePress(
         event: DockClickEventSnapshot(timestamp: 20.0),
         downLocation: CGPoint(x: 300, y: 1080),
         clickedApp: backgroundMinimized,
-        config: restoreOnConfig
+        config: restoreOnCurrentSpace
     )
     expect(pDrag != nil, "Press on minimized app should create PendingDockClick")
+    expect(pDrag?.currentSpaceOnly == true, "PendingDockClick should capture currentSpaceOnly flag")
     if let pDrag = pDrag {
         expect(
             engine.evaluateRelease(pending: pDrag, upLocation: CGPoint(x: 330, y: 1080), upTime: 20.10) == .passThrough,
@@ -415,7 +441,7 @@ runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
         event: DockClickEventSnapshot(timestamp: 21.0),
         downLocation: CGPoint(x: 300, y: 1080),
         clickedApp: backgroundMinimized,
-        config: restoreOnConfig
+        config: restoreOnCurrentSpace
     )
     expect(pHold != nil, "Press after cancelled drag should be accepted")
     if let pHold = pHold {
@@ -424,6 +450,84 @@ runTest("DockClickDecisionEngine - Restore All Minimized Toggle & Edge Cases") {
             "Long pressing minimized app Dock icon must cancel restore"
         )
     }
+}
+
+runTest("SpaceWindowResolver & MinimizedWindowSpaceRegistry - Multi-Space Isolation") {
+    // 1. Visible window filtering
+    expect(
+        SpaceWindowResolver.isVisibleWindowOnActiveSpaces(windowID: 101, onScreenWindowIDs: [101], windowSpaces: [], activeSpaces: [5]) == true,
+        "On-screen CGWindowID must always be treated as belonging to active Space"
+    )
+    expect(
+        SpaceWindowResolver.isVisibleWindowOnActiveSpaces(windowID: 102, onScreenWindowIDs: [101], windowSpaces: [8], activeSpaces: [5]) == false,
+        "Window on another Space (8 vs active 5) must be excluded"
+    )
+    expect(
+        SpaceWindowResolver.isVisibleWindowOnActiveSpaces(windowID: 103, onScreenWindowIDs: [], windowSpaces: [9], activeSpaces: [5, 9]) == true,
+        "Window on secondary display active Space (9 in {5, 9}) must be included"
+    )
+    expect(
+        SpaceWindowResolver.isVisibleWindowOnActiveSpaces(windowID: nil, onScreenWindowIDs: [], windowSpaces: [], activeSpaces: [5]) == true,
+        "Unresolvable windowID should conservatively pass visible check"
+    )
+
+    // 2. Minimized window filtering
+    expect(
+        SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [], activeSpaces: [5], recordedSpace: 5, hasWindowOnOtherSpace: true) == true,
+        "Minimized window recorded in active Space 5 must be included even if SkyLight returns empty spaces"
+    )
+    expect(
+        SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [], activeSpaces: [5], recordedSpace: 8, hasWindowOnOtherSpace: false) == false,
+        "Minimized window recorded in other Space 8 must be excluded on Space 5"
+    )
+    expect(
+        SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [5], activeSpaces: [5], recordedSpace: nil, hasWindowOnOtherSpace: true) == true,
+        "Manually minimized window whose SkyLight Space matches active Space 5 must be included"
+    )
+    expect(
+        SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [8], activeSpaces: [5], recordedSpace: nil, hasWindowOnOtherSpace: true) == false,
+        "Manually minimized window whose SkyLight Space is 8 must be excluded on Space 5"
+    )
+    expect(
+        SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [], activeSpaces: [5], recordedSpace: nil, hasWindowOnOtherSpace: true) == false,
+        "Unrecorded minimized window with unknown Space must be excluded when app has windows on other Spaces"
+    )
+    expect(
+        SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [], activeSpaces: [5], recordedSpace: nil, hasWindowOnOtherSpace: false) == true,
+        "Unrecorded minimized window with unknown Space should be allowed on single-Space app"
+    )
+
+    // 3. Per-Space MinimizedWindowSpaceRegistry isolation & live pruning
+    let registry = MinimizedWindowSpaceRegistry()
+    registry.recordMinimizedWindowIDs(pid: 9001, spaceID: 5, frontToBackWindowIDs: [10, 11])
+    registry.recordMinimizedWindowIDs(pid: 9001, spaceID: 8, frontToBackWindowIDs: [20, 21])
+
+    expect(registry.recordedWindowIDs(for: 9001, in: [5]) == [10, 11], "Space 5 should retain its exact front-to-back window order")
+    expect(registry.recordedWindowIDs(for: 9001, in: [8]) == [20, 21], "Space 8 should retain its exact front-to-back window order independently")
+    expect(registry.recordedSpaceID(for: 9001, windowID: 10) == 5, "Window 10 must map to Space 5")
+    expect(registry.recordedSpaceID(for: 9001, windowID: 20) == 8, "Window 20 must map to Space 8")
+
+    // Live check on Space 5 vs Space 9 (empty Space)
+    expect(
+        registry.hasLiveMinimizedWindow(pid: 9001, in: [5], onScreenWindowIDs: [], allWindowIDsForPID: [10, 11, 20, 21]) == true,
+        "Space 5 should report live minimized windows"
+    )
+    expect(
+        registry.hasLiveMinimizedWindow(pid: 9001, in: [9], onScreenWindowIDs: [], allWindowIDsForPID: [10, 11, 20, 21]) == false,
+        "Empty Space 9 must NOT report minimized windows from Space 5 or 8"
+    )
+
+    // Removing restored windows in Space 5 must NOT touch Space 8
+    registry.removeRestored(pid: 9001, windowIDs: [10, 11], in: [5])
+    expect(registry.recordedWindowIDs(for: 9001, in: [5]).isEmpty, "Space 5 records should be cleared after restore")
+    expect(registry.recordedWindowIDs(for: 9001, in: [8]) == [20, 21], "Space 8 records must remain intact after restoring Space 5")
+
+    // If window 20 becomes on-screen manually and window 21 is closed, hasLiveMinimizedWindow must prune both and return false
+    expect(
+        registry.hasLiveMinimizedWindow(pid: 9001, in: [8], onScreenWindowIDs: [20], allWindowIDsForPID: [20]) == false,
+        "On-screen and closed windows must be pruned from registry and return false"
+    )
+    expect(registry.recordedWindowIDs(for: 9001, in: [8]).isEmpty, "Pruned Space 8 entries must be removed")
 }
 
 // MARK: - 3. Settings Persistence & Defaults Tests
@@ -441,12 +545,14 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s1.flipAction == .hide, "Default flipAction should be .hide")
     expect(s1.minimizeScope == .allWindows, "Default minimizeScope should be .allWindows")
     expect(s1.restoreAllMinimizedOnClick == true, "Default restoreAllMinimizedOnClick should be true")
+    expect(s1.currentSpaceOnly == true, "Default currentSpaceOnly should be true")
     expect(s1.settingsHotKey == .defaultSettingsHotKey, "Default hotkey should be ⌃⌥⌘.")
 
     s1.flipAction = .minimize
     s1.minimizeScope = .frontWindowOnly
     s1.fallbackToHideOnNonMinimizable = false
     s1.restoreAllMinimizedOnClick = false
+    s1.currentSpaceOnly = false
     s1.hideStatusBarIcon = true
     s1.showInDock = true
 
@@ -455,12 +561,14 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(snapshot.minimizeScope == .frontWindowOnly, "Snapshot should reflect updated minimizeScope")
     expect(snapshot.fallbackToHideOnNonMinimizable == false, "Snapshot should reflect fallback setting")
     expect(snapshot.restoreAllMinimizedOnClick == false, "Snapshot should reflect restoreAllMinimizedOnClick setting")
+    expect(snapshot.currentSpaceOnly == false, "Snapshot should reflect currentSpaceOnly setting")
 
     let s2 = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
     expect(s2.flipAction == .minimize, "Persisted flipAction should reload")
     expect(s2.minimizeScope == .frontWindowOnly, "Persisted minimizeScope should reload")
     expect(s2.fallbackToHideOnNonMinimizable == false, "Persisted fallback setting should reload")
     expect(s2.restoreAllMinimizedOnClick == false, "Persisted restoreAllMinimizedOnClick should reload")
+    expect(s2.currentSpaceOnly == false, "Persisted currentSpaceOnly should reload")
     expect(s2.hideStatusBarIcon == true, "Persisted hideStatusBarIcon should reload")
     expect(s2.showInDock == true, "Persisted showInDock should reload")
 
@@ -469,6 +577,7 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s2.minimizeScope == .allWindows, "Reset should restore .allWindows")
     expect(s2.fallbackToHideOnNonMinimizable == true, "Reset should restore fallback true")
     expect(s2.restoreAllMinimizedOnClick == true, "Reset should restore restoreAllMinimizedOnClick true")
+    expect(s2.currentSpaceOnly == true, "Reset should restore currentSpaceOnly true")
     expect(s2.hideStatusBarIcon == false, "Reset should restore hideStatusBarIcon false")
     expect(s2.showInDock == false, "Reset should restore showInDock false")
 }

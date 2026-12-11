@@ -67,6 +67,8 @@
 "behavior.minimize_scope.title" = "Window Scope";
 "behavior.restore_all_minimized.title" = "Restore All Minimized Windows";
 "behavior.restore_all_minimized.subtitle" = "Unminimize all windows of the app when clicking its Dock icon";
+"behavior.current_space_only.title" = "Current Desktop Only";
+"behavior.current_space_only.subtitle" = "Scope minimizing and restoring to the active Space";
 "behavior.fallback_hide.title" = "Fallback to Hide When Unminimizable";
 "behavior.fallback_hide.subtitle" = "Applies to full-screen windows";
 

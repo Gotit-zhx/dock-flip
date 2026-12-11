@@ -303,6 +303,14 @@ struct SettingsWindowView: View {
             )
 
             settingsToggleRow(
+                symbol: "rectangle.on.rectangle",
+                tint: .orange,
+                title: L10n.string("behavior.current_space_only.title"),
+                subtitle: L10n.string("behavior.current_space_only.subtitle"),
+                isOn: $settings.currentSpaceOnly
+            )
+
+            settingsToggleRow(
                 symbol: "arrow.triangle.branch",
                 tint: .purple,
                 title: L10n.string("behavior.fallback_hide.title"),

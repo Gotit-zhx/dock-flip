@@ -67,6 +67,8 @@
 "behavior.minimize_scope.title" = "最小化范围";
 "behavior.restore_all_minimized.title" = "一键还原全部最小化窗口";
 "behavior.restore_all_minimized.subtitle" = "再次点击图标时同时展开该应用所有最小化窗口";
+"behavior.current_space_only.title" = "仅操作当前桌面窗口";
+"behavior.current_space_only.subtitle" = "多桌面时不跨桌面最小化、还原或来回跳桌面";
 "behavior.fallback_hide.title" = "无法最小化时自动改为隐藏";
 "behavior.fallback_hide.subtitle" = "适配全屏或不可最小化窗口";
 
