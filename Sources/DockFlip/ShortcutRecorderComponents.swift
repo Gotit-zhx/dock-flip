@@ -190,11 +190,13 @@ struct ShortcutRecorderButton: View {
 /// 图标区分提示类型，正文保持系统文字对比度。
 struct ShortcutFeedbackBanner: View {
     let result: ShortcutConflictResult
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
         if let message = result.message, result.severity != .none {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: result.severity == .blocking ? "exclamationmark.triangle" : "info.circle")
+                Image(systemName: result.severity == .blocking ? "exclamationmark.triangle.fill" : "info.circle.fill")
+                    .foregroundStyle(contrast == .increased ? Color.primary : (result.severity == .blocking ? .red : .orange))
                     .accessibilityHidden(true)
                 Text(message)
                     .fixedSize(horizontal: false, vertical: true)

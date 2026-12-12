@@ -80,7 +80,7 @@ brew install --cask dockflip
 1. Download the latest `DockFlip-x.y.z.dmg` from [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases).
 2. Open the DMG and drag `DockFlip.app` into **Applications**.
 3. Releases are self-signed and have not been notarized by Apple. If macOS cannot verify the developer, check the source and the matching SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445). Stop if the system reports damage or malware.
-4. Allow DockFlip in System Settings → Privacy & Security → Accessibility. Quit the old version before upgrading.
+4. Follow the [Quick Start](#quick-start) steps to grant access on first launch. Quit the old version before upgrading.
 
 <details>
 <summary><strong>Option 3: Build from Source (Command Line Tools only, no full Xcode needed)</strong></summary>
@@ -98,7 +98,7 @@ make install
 ## Quick Start
 
 1. Open **DockFlip** from Applications or Spotlight.
-2. When the setup window appears, click **Open System Settings** and enable **DockFlip** under **Accessibility** (or drag the app icon into the list). Look for **Active** in the menu bar panel.
+2. Click **Open System Settings** and enable **DockFlip** under **Privacy & Security → Device Control and Data Access**. On older versions of macOS, choose **Accessibility**. If DockFlip is missing, drag its icon from the setup window into the list.
 3. Click the Dock icon of whatever app you are currently using, then click it once more to bring it back.
 
 | Action | How |

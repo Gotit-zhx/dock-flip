@@ -7,13 +7,18 @@ import SwiftUI
 
 /// 原生 AppKit 文件拖拽图标视图：支持直接将 DockFlip.app 拖入「系统设置 → 辅助功能」列表
 private final class DraggableAppIconNSView: NSView, NSDraggingSource {
+    private let appURL: URL
+    private var dragStart: NSPoint?
     private let appIcon: NSImage
 
-    override init(frame frameRect: NSRect) {
-        self.appIcon = AppIconLoader.loadSmallIcon(pointSize: frameRect.width)
-            ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
-        super.init(frame: frameRect)
-        wantsLayer = true
+    init(size: CGFloat, icon: NSImage) {
+        let bundle = Bundle.main
+        // SwiftPM 直接运行时 bundleURL 是构建目录，应拖动可执行文件。
+        appURL = bundle.bundleURL.pathExtension == "app" ? bundle.bundleURL : (bundle.executableURL ?? bundle.bundleURL)
+        appIcon = icon
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
     }
 
     @available(*, unavailable)
@@ -35,9 +40,20 @@ private final class DraggableAppIconNSView: NSView, NSDraggingSource {
     }
 
     override func mouseDown(with event: NSEvent) {
-        let bundleURL = Bundle.main.bundleURL as NSURL
-        let draggingItem = NSDraggingItem(pasteboardWriter: bundleURL)
-        let dragImage = appIcon.copy() as? NSImage ?? appIcon
+        dragStart = event.locationInWindow
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        dragStart = nil
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        // 单击或触控板轻微抖动都不应创建拖拽会话。
+        guard let start = dragStart,
+              hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y) >= 3,
+              let dragImage = appIcon.copy() as? NSImage else { return }
+        dragStart = nil
+        let draggingItem = NSDraggingItem(pasteboardWriter: appURL as NSURL)
         dragImage.size = bounds.size
         draggingItem.setDraggingFrame(bounds, contents: dragImage)
         beginDraggingSession(with: [draggingItem], event: event, source: self)
@@ -48,16 +64,32 @@ private final class DraggableAppIconNSView: NSView, NSDraggingSource {
     }
 }
 
-struct DraggableAppBundleIconView: NSViewRepresentable {
+private struct DraggableAppBundleIconView: NSViewRepresentable {
     let size: CGFloat
 
-    func makeNSView(context: Context) -> NSView {
-        DraggableAppIconNSView(frame: NSRect(x: 0, y: 0, width: size, height: size))
+    func makeNSView(context: Context) -> DraggableAppIconNSView {
+        let icon = AppIconLoader.loadSmallIcon(pointSize: size)
+            ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
+        return DraggableAppIconNSView(size: size, icon: icon)
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        nsView.invalidateIntrinsicContentSize()
+    func updateNSView(_ nsView: DraggableAppIconNSView, context: Context) {
+        nsView.setAccessibilityLabel(L10n.string("app.name"))
+        nsView.setAccessibilityHelp(L10n.string("onboarding.drag_help"))
     }
+}
+
+/// 较早的系统需要提供窗口背景，新版系统由窗口自身绘制材质。
+private struct PermissionWindowBackground: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .underWindowBackground
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
 }
 
 @MainActor
@@ -65,61 +97,58 @@ final class PermissionOnboardingViewModel: ObservableObject {
     @Published var isAuthorized: Bool = false
 
     let systemSettingsIcon: NSImage = {
-        let paths = [
-            "/System/Applications/System Settings.app",
-            "/System/Applications/System Preferences.app"
-        ]
-        for path in paths where FileManager.default.fileExists(atPath: path) {
-            return NSWorkspace.shared.icon(forFile: path)
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.systempreferences") {
+            return NSWorkspace.shared.icon(forFile: url.path)
         }
-        return NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: L10n.string("onboarding.system_settings_a11y")) ?? NSImage()
+        return NSImage(systemSymbolName: "gearshape.fill", accessibilityDescription: nil) ?? NSImage()
     }()
 
     var onOpenSystemSettings: (() -> Void)?
+    var onDismiss: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
 }
 
-/// 聚焦授权所需的一个动作。图标本身也能拖到系统设置中。
+/// 说明用途并提供手动拖入和稍后授权两条路径。
 struct PermissionSheetView: View {
+    static let size = CGSize(width: 408, height: 336)
+    private let iconSize: CGFloat = 76
     @ObservedObject var viewModel: PermissionOnboardingViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    static let size = NSSize(width: 400, height: 324)
-    private let iconSize: CGFloat = 64
+    @Environment(\.interfaceDisplay) private var display
+    @Environment(\.controlActiveState) private var activeState
 
     var body: some View {
-        Group {
+        ZStack {
             if viewModel.isAuthorized {
-                VStack(spacing: 14) {
+                VStack(spacing: 12) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 48))
-                        .foregroundStyle(.tint)
+                        .font(.system(size: 44))
+                        .foregroundStyle(display.highContrast ? Color.primary : Color.green)
                         .accessibilityHidden(true)
-                    Text(L10n.string("onboarding.authorized"))
-                        .font(.title2.weight(.semibold))
+                    Text(L10n.string("onboarding.authorized")).font(.title2.weight(.semibold))
                 }
             } else {
                 instructions
             }
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 32)
-        .padding(.vertical, 20)
         .frame(width: Self.size.width)
         .frame(minHeight: Self.size.height)
-        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: viewModel.isAuthorized)
+        .background {
+            if display.reduceTransparency {
+                Color(nsColor: .windowBackgroundColor)
+            } else if #available(macOS 26, *) {
+                Color.clear
+            } else {
+                PermissionWindowBackground()
+            }
+        }
+        .animation(display.reduceMotion ? nil : .easeInOut(duration: 0.16), value: viewModel.isAuthorized)
     }
 
     private var instructions: some View {
-        VStack(spacing: 16) {
-            HStack(spacing: 14) {
+        VStack(spacing: 0) {
+            HStack(spacing: 16) {
                 DraggableAppBundleIconView(size: iconSize)
                     .frame(width: iconSize, height: iconSize)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(L10n.string("app.name"))
-                    .accessibilityHint(L10n.string("onboarding.drag_help"))
-                    .accessibilityAddTraits(.isImage)
                     .help(L10n.string("onboarding.drag_help"))
 
                 Image(systemName: "arrow.right")
@@ -130,54 +159,89 @@ struct PermissionSheetView: View {
                 Image(nsImage: viewModel.systemSettingsIcon)
                     .resizable()
                     .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: iconSize, height: iconSize)
+                    .aspectRatio(contentMode: .fit)
                     .accessibilityLabel(L10n.string("onboarding.system_settings_a11y"))
+                    .frame(width: iconSize, height: iconSize)
             }
+            .padding(.bottom, 10)
 
-            VStack(spacing: 8) {
-                Text(L10n.string("onboarding.title"))
-                    .font(.title2.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilitySortPriority(1)
-
-                Text(L10n.string("onboarding.explanation"))
-                    .font(.body)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-
-            Button {
-                viewModel.onOpenSystemSettings?()
-            } label: {
-                Text(L10n.string("onboarding.open_settings"))
-                    .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .keyboardShortcut(.defaultAction)
-
-            Text(L10n.string("onboarding.recovery"))
+            Text(L10n.string("onboarding.title"))
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilitySortPriority(1)
+            Text(L10n.string("onboarding.purpose"))
+                .font(.body)
+                .padding(.top, 8)
+            Text(authorizationSteps)
                 .font(.callout)
-                .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(display.highContrast ? Color.primary : Color.secondary)
+                .padding(.top, 6)
+            HStack(spacing: 10) {
+                Button(L10n.string("action.later")) { viewModel.onDismiss?() }
+                    .keyboardShortcut(.cancelAction)
+                openSettingsButton
+            }
+            .controlSize(.large)
+            .padding(.top, 18)
+            Button(L10n.string("onboarding.configure")) { viewModel.onOpenSettings?() }
+                .buttonStyle(.link)
+                .font(.callout)
+                .padding(.top, 12)
         }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 28)
+        .padding(.top, 28)
+        .padding(.bottom, 16)
+    }
+
+    // macOS 27 renamed the Accessibility pane without changing its deep link.
+    private var authorizationSteps: String {
+        if #available(macOS 27, *) { return L10n.string("onboarding.steps.device_access") }
+        return L10n.string("onboarding.steps")
+    }
+
+    @ViewBuilder private var openSettingsButton: some View {
+        let button = Button(L10n.string("onboarding.open_settings")) { viewModel.onOpenSystemSettings?() }
+            .keyboardShortcut(.defaultAction)
+        #if compiler(>=6.2)
+        // When System Settings takes focus the guide stays visible beside it.
+        // Keep a legible standard control even when the glass backdrop is inactive.
+        if #available(macOS 26, *), activeState == .key, !display.reduceTransparency, !display.highContrast {
+            button.buttonStyle(.glassProminent)
+        } else {
+            button.buttonStyle(.borderedProminent)
+        }
+        #else
+        button.buttonStyle(.borderedProminent)
+        #endif
     }
 }
 
-/// 授权只由用户在系统设置中管理。
+/// 只在用户主动请求时打开辅助功能设置，保留已有授权记录。
 @MainActor
 final class PermissionOnboardingController: NSObject, NSWindowDelegate {
     private let viewModel = PermissionOnboardingViewModel()
     private var permissionWindow: NSWindow?
     private var autoCloseWorkItem: DispatchWorkItem?
 
+    var onOpenSettings: (() -> Void)?
     var onCompletedAuthorization: (() -> Void)?
+    var onAuthorizationRevoked: (() -> Void)?
     var onDidClose: (() -> Void)?
 
     override init() {
         super.init()
         viewModel.onOpenSystemSettings = { [weak self] in
             self?.openSystemSettingsAndDock()
+        }
+        viewModel.onOpenSettings = { [weak self] in
+            guard let self else { return }
+            self.permissionWindow?.performClose(nil)
+            self.onOpenSettings?()
+        }
+        viewModel.onDismiss = { [weak self] in
+            self?.permissionWindow?.performClose(nil)
         }
     }
 
@@ -198,7 +262,7 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
         ensureWindow()
         guard let window = permissionWindow else { return }
         window.level = .normal
-        window.center()
+        if !isShowingAnyUI { window.center() }
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
@@ -226,6 +290,12 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
         autoCloseWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
+            // 成功提示期间可能已撤权，系统通知和后台检查都可能晚于关窗。
+            guard DockEventTapService.isAccessibilityTrusted() else {
+                self.handleAuthorizationRevoked()
+                self.onAuthorizationRevoked?()
+                return
+            }
             // 用户在成功提示期间隐藏应用时，不要再次把设置带到前台。
             let shouldContinue = self.isShowingAnyUI
             self.releaseWindow()
@@ -237,6 +307,7 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
     }
 
     func handleAuthorizationRevoked() {
+        guard viewModel.isAuthorized else { return }
         autoCloseWorkItem?.cancel()
         autoCloseWorkItem = nil
         viewModel.isAuthorized = false
@@ -284,12 +355,16 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentViewController = hosting
-        // NSHostingController 首次布局可能晚于 showWelcome 中的 center()。
         window.setContentSize(hosting.view.fittingSize)
         self.permissionWindow = window
     }
 
     private func openSystemSettingsAndDock() {
+        if DockEventTapService.isAccessibilityTrusted() {
+            handleAuthorizationGranted()
+            return
+        }
+        permissionWindow?.level = .normal
         guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
               NSWorkspace.shared.open(url) else {
             // 直接跳转不可用时，用户可按窗口内的说明手动进入。
@@ -297,9 +372,7 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
             return
         }
 
-        ensureWindow()
-        permissionWindow?.level = .floating
-        permissionWindow?.orderFrontRegardless()
+        // 等系统设置就绪再靠边放置。若屏幕空间不足，避免浮窗遮住授权开关。
         for delay in [0.35, 0.90] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 self?.dockWindowNearSystemSettings()
@@ -308,20 +381,24 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
     }
 
     private func dockWindowNearSystemSettings() {
-        guard let window = permissionWindow, window.isVisible else { return }
+        guard let window = permissionWindow, window.isVisible, !viewModel.isAuthorized else { return }
         let windowSize = window.frame.size
 
         if let settingsRect = findSystemSettingsWindowCocoaRect(),
-           let screen = NSScreen.screens.first(where: { $0.frame.intersects(settingsRect) }) ?? NSScreen.main {
+           let screen = NSScreen.screens.first(where: {
+               $0.frame.contains(CGPoint(x: settingsRect.midX, y: settingsRect.midY))
+           }) {
             let visible = screen.visibleFrame
             let gap: CGFloat = 14
             var originX = settingsRect.minX - windowSize.width - gap
             if originX < visible.minX + 10 {
                 originX = settingsRect.maxX + gap
             }
-            if originX + windowSize.width > visible.maxX - 10 {
-                originX = visible.maxX - windowSize.width - 20
+            guard originX + windowSize.width <= visible.maxX - 10, visible.height >= windowSize.height + 32 else {
+                window.level = .normal
+                return
             }
+            window.level = .floating
             var originY = settingsRect.midY - windowSize.height / 2.0
             originY = min(max(originY, visible.minY + 16), visible.maxY - windowSize.height - 16)
             window.setFrame(
@@ -334,6 +411,7 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
 
     private func findSystemSettingsWindowCocoaRect() -> CGRect? {
         guard let primaryHeight = NSScreen.screens.first?.frame.height,
+              let settings = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first,
               let infoList = CGWindowListCopyWindowInfo(
                   [.optionOnScreenOnly, .excludeDesktopElements],
                   kCGNullWindowID
@@ -343,8 +421,7 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
 
         for info in infoList {
             guard let layer = info[kCGWindowLayer as String] as? Int, layer == 0,
-                  let owner = info[kCGWindowOwnerName as String] as? String,
-                  (owner == "System Settings" || owner == "系统设置" || owner == "System Preferences" || owner == "系统偏好设置"),
+                  info[kCGWindowOwnerPID as String] as? pid_t == settings.processIdentifier,
                   let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
                   let quartzRect = CGRect(dictionaryRepresentation: boundsDict),
                   quartzRect.width >= 300, quartzRect.height >= 200 else {

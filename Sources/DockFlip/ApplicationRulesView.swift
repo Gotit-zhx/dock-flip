@@ -55,21 +55,16 @@ struct ApplicationRulesView: View {
         return settings.minimizeScope == .allWindows ? .minimizeAll : .minimizeFront
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                Text(L10n.format("rules.default", defaultBehavior.title))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    editor.show()
-                } label: {
-                    Label(L10n.string("rules.add"), systemImage: "plus")
-                }
-                .keyboardShortcut("n", modifiers: .command)
-                .buttonStyle(.bordered)
-            }
+    private var addButton: some View {
+        Button { editor.show() } label: {
+            Label(L10n.string("rules.add"), systemImage: "plus")
+        }
+        .keyboardShortcut("n", modifiers: .command)
+        .buttonStyle(.bordered)
+    }
 
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
             if settings.applicationRules.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "square.grid.2x2")
@@ -82,10 +77,18 @@ struct ApplicationRulesView: View {
                         .multilineTextAlignment(.center)
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                        .frame(maxWidth: 280)
+                        .fixedSize(horizontal: false, vertical: true)
+                    addButton.padding(.top, 4)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                HStack {
+                    Text(L10n.format("rules.list", String(settings.applicationRules.count)))
+                        .font(.headline)
+                    Spacer()
+                    addButton
+                }
+                .padding(.horizontal, 10)
                 let rules = matchingApps(settings.applicationRules, query: editor.query, path: \.path)
                 RuleSearch(query: $editor.query, count: settings.applicationRules.count, isEmpty: rules.isEmpty)
                 ScrollViewReader { proxy in
@@ -101,7 +104,7 @@ struct ApplicationRulesView: View {
                                 .id(rule.id)
                             }
                         }
-                        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
+                        .background(.quaternary.opacity(0.25), in: RoundedRectangle(cornerRadius: 12))
                     }
                     .id(editor.query)
                     .task(id: editor.revealPath) {
@@ -110,11 +113,13 @@ struct ApplicationRulesView: View {
                         editor.revealPath = nil
                     }
                 }
-                Text(L10n.string("rules.help"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
+            Text(L10n.format("rules.default", defaultBehavior.title) +
+                 (settings.applicationRules.isEmpty ? "" : " " + L10n.string("rules.help")))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 10)
         }
         .padding(20)
         .task(id: settings.applicationRules.isEmpty) {
@@ -133,7 +138,7 @@ struct ApplicationRulesView: View {
     }
 
     private func ruleRow(_ rule: ApplicationRule) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button { editor.show(rule.url) } label: {
                 RuleAppLabel(url: rule.url)
             }
@@ -161,7 +166,7 @@ struct ApplicationRulesView: View {
             } label: {
                 Image(systemName: "minus.circle")
                     .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 26)
+                    .frame(width: 22, height: 22)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
@@ -388,7 +393,7 @@ private struct RuleAppLabel: View {
 
     var body: some View {
         let folder = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
-        HStack(spacing: 9) {
+        HStack(spacing: 10) {
             Group {
                 switch info.status {
                 case .loading:

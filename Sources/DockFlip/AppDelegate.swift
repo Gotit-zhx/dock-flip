@@ -9,7 +9,7 @@ import SwiftUI
 final class AppState: ObservableObject {
     let settings: DockFlipSettings
     let launchAtLogin: LaunchAtLoginManager
-    let navigation = SettingsNavigationState()
+    let navigation: SettingsNavigationState
     let shortcutRecorder = ShortcutRecorderController()
 
     @Published var isAccessibilityTrusted: Bool = false
@@ -22,7 +22,8 @@ final class AppState: ObservableObject {
     var onQuit: (() -> Void)?
     var onRetry: (() -> Void)?
 
-    init(settings: DockFlipSettings, launchAtLogin: LaunchAtLoginManager) {
+    init(settings: DockFlipSettings, launchAtLogin: LaunchAtLoginManager, navigationDefaults: UserDefaults? = nil) {
+        navigation = SettingsNavigationState(defaults: navigationDefaults)
         self.settings = settings
         self.launchAtLogin = launchAtLogin
     }
@@ -121,11 +122,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func handleReopenRequest() {
-        if !DockEventTapService.isAccessibilityTrusted() {
-            showPermissionOnboarding()
-        } else {
-            showSettingsWindow()
-        }
+        // 重新打开始终可进入设置，即使用户暂缓授权并隐藏了菜单栏图标。
+        showSettingsWindow()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -165,17 +163,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
-        let appMenu = NSMenu()
+        let appMenu = NSMenu(title: L10n.string("app.name"))
         appMenu.addItem(withTitle: L10n.string("menu.about"),
                         action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(
-            NSMenuItem(
-                title: L10n.string("menu.settings"),
-                action: #selector(menuOpenSettingsWindow),
-                keyEquivalent: ","
-            )
-        )
+        appMenu.addItem(withTitle: L10n.string("menu.settings"),
+                        action: #selector(menuOpenSettingsWindow), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         let services = NSMenu(title: L10n.string("menu.services"))
         appMenu.addItem(withTitle: services.title, action: nil, keyEquivalent: "").submenu = services
@@ -188,13 +181,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         appMenu.addItem(withTitle: L10n.string("menu.show_all"),
                         action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(
-            NSMenuItem(
-                title: L10n.string("action.quit_app"),
-                action: #selector(NSApplication.terminate(_:)),
-                keyEquivalent: "q"
-            )
-        )
+        appMenu.addItem(withTitle: L10n.string("action.quit_app"),
+                        action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
@@ -214,20 +202,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: L10n.string("menu.window"))
-        windowMenu.addItem(
-            NSMenuItem(
-                title: L10n.string("menu.close_window"),
-                action: #selector(NSWindow.performClose(_:)),
-                keyEquivalent: "w"
-            )
-        )
-        windowMenu.addItem(
-            NSMenuItem(
-                title: L10n.string("menu.minimize"),
-                action: #selector(NSWindow.performMiniaturize(_:)),
-                keyEquivalent: "m"
-            )
-        )
+        windowMenu.addItem(withTitle: L10n.string("menu.close_window"),
+                           action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowMenu.addItem(withTitle: L10n.string("menu.minimize"),
+                           action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         windowMenuItem.submenu = windowMenu
         mainMenu.addItem(windowMenuItem)
 
@@ -242,7 +220,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             return created
         }()
         let state = appState ?? {
-            let created = AppState(settings: settings, launchAtLogin: loginManager)
+            let created = AppState(settings: settings, launchAtLogin: loginManager, navigationDefaults: .standard)
             created.isAccessibilityTrusted = isAccessibilityTrusted
             created.isEventTapRunning = isEventTapRunning
             created.hotKeyRegistrationError = hotKeyRegistrationError
@@ -305,6 +283,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func showPermissionOnboarding() {
         let controller = permissionOnboarding ?? {
             let created = PermissionOnboardingController()
+            created.onOpenSettings = { [weak self] in self?.showSettingsWindow(selecting: .behavior) }
+            created.onAuthorizationRevoked = { [weak self] in self?.pollAccessibilityStatus() }
             created.onCompletedAuthorization = { [weak self] in
                 guard let self = self else { return }
                 if self.pendingOpenSettingsAfterAuth { self.showSettingsWindow() }
@@ -476,7 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = item.button {
             button.imagePosition = .imageOnly
             button.target = self
@@ -579,6 +559,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         appState?.shortcutRecorder.stopRecording()
     }
 
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let window = notification.object as? SettingsWindow, window === settingsWindow else { return }
+        window.rememberUserSize()
+    }
+
     func windowWillMiniaturize(_ notification: Notification) {
         guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
         appState?.shortcutRecorder.stopRecording()
@@ -598,6 +583,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     func showSettingsWindow(selecting tab: SettingsTab? = nil) {
         // 用户可能已通过菜单或快捷键打开设置，无须在授权完成后再次唤起。
         pendingOpenSettingsAfterAuth = false
+        permissionOnboarding?.closeAll()
+        permissionOnboarding = nil
         closeAndReleasePopover()
 
         pollAccessibilityStatus()
@@ -852,9 +839,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         let status = MonitoringStatus(
             isTrusted: isAccessibilityTrusted, isEnabled: settings.isEnabled, isRunning: isEventTapRunning
         )
-        button.image = AppIconLoader.menuBarIcon(for: status)
-        button.setAccessibilityLabel("DockFlip · " + status.title)
-        button.toolTip = status == .running ? L10n.string("status_item.tooltip") : "DockFlip · " + status.title
+        let image = AppIconLoader.menuBarIcon(for: status)
+        if button.image !== image { button.image = image }
+        button.setAccessibilityLabel(L10n.string("app.name"))
+        button.setAccessibilityValue(status.title)
+        button.toolTip = L10n.string("app.name") + " — " + status.title
     }
 
     @objc private func handleStatusItemClick(_ sender: AnyObject?) {
@@ -897,58 +886,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private func showContextMenu() {
         guard let item = statusItem, let button = item.button else { return }
         pollAccessibilityStatus()
-        let menu = NSMenu()
-
-        // 1. 若尚未授权，置顶显示授权入口
-        if !isAccessibilityTrusted {
-            let permItem = NSMenuItem(title: L10n.string("menu.grant_accessibility"), action: #selector(menuOpenAccessibility), keyEquivalent: "")
-            permItem.target = self
-            menu.addItem(permItem)
-            menu.addItem(.separator())
-        }
-
-        // 2. 运行启停控制
-        let toggleTitle = settings.isEnabled
-            ? L10n.string("menu.pause")
-            : L10n.string("menu.resume")
-        let toggleItem = NSMenuItem(title: toggleTitle, action: #selector(menuToggleEnabled), keyEquivalent: "")
-        toggleItem.target = self
-        menu.addItem(toggleItem)
-
-        menu.addItem(.separator())
-
-        // 3. 点击动作模式切换（隐藏 / 最小化）
-        let hideModeItem = NSMenuItem(title: FlipAction.hide.title, action: #selector(menuSelectHideMode), keyEquivalent: "")
-        hideModeItem.target = self
-        hideModeItem.state = (settings.flipAction == .hide) ? .on : .off
-        menu.addItem(hideModeItem)
-
-        let minimizeModeItem = NSMenuItem(title: FlipAction.minimize.title, action: #selector(menuSelectMinimizeMode), keyEquivalent: "")
-        minimizeModeItem.target = self
-        minimizeModeItem.state = (settings.flipAction == .minimize) ? .on : .off
-        menu.addItem(minimizeModeItem)
-
-        let rules = NSMenuItem(title: L10n.string("rules.manage"), action: #selector(menuOpenRules), keyEquivalent: "")
-        rules.target = self
-        menu.addItem(rules)
-
-        menu.addItem(.separator())
-
-        // 4. 设置与退出（遵循 macOS HIG：设置靠下、退出始终置底）
-        let settingsItem = NSMenuItem(title: L10n.string("menu.open_settings"), action: #selector(menuOpenSettingsWindow), keyEquivalent: ",")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
-        menu.addItem(.separator())
-
-        let quitItem = NSMenuItem(title: L10n.string("action.quit_app"), action: #selector(menuQuit), keyEquivalent: "q")
-        quitItem.target = self
-        menu.addItem(quitItem)
-
+        let menu = makeContextMenu()
         item.menu = menu
         button.performClick(nil)
         item.menu = nil
     }
+
+    private func makeContextMenu() -> NSMenu {
+        let menu = NSMenu()
+        @discardableResult
+        func command(_ title: String, _ symbol: String, _ action: Selector, key: String = "") -> NSMenuItem {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: key)
+            item.target = self
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+            return item
+        }
+
+        if !isAccessibilityTrusted {
+            command(L10n.string("menu.grant_accessibility"), "lock.open", #selector(menuOpenAccessibility))
+        } else if settings.isEnabled && !isEventTapRunning {
+            command(L10n.string("action.retry"), "arrow.clockwise", #selector(menuRetry))
+        }
+        command(L10n.string(settings.isEnabled ? "menu.pause" : "menu.resume"),
+                settings.isEnabled ? "pause.circle" : "play.circle", #selector(menuToggleEnabled))
+        menu.addItem(.separator())
+
+        command(FlipAction.hide.title, "eye.slash", #selector(menuSelectHideMode)).state =
+            settings.flipAction == .hide ? .on : .off
+        command(FlipAction.minimize.title, "macwindow", #selector(menuSelectMinimizeMode)).state =
+            settings.flipAction == .minimize ? .on : .off
+        command(L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
+
+        menu.addItem(.separator())
+        command(L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), key: ",")
+        command(L10n.string("action.quit_app"), "power", #selector(menuQuit), key: "q")
+        return menu
+    }
+
+    @objc private func menuRetry() { retryMonitoring() }
 
     @objc private func menuOpenRules() {
         showSettingsWindow(selecting: .rules)

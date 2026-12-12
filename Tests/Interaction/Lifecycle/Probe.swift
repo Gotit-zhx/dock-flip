@@ -19,6 +19,42 @@ extension AppDelegate {
                 "M06 services and about")
     }
 
+    func verifyContextMenu() {
+        func matches(_ item: NSMenuItem?, _ title: String, _ symbol: String, _ action: Selector, _ key: String = "") -> Bool {
+            guard let item, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.tiffRepresentation
+            else { return false }
+            return item.target === self && item.action == action && item.title == title && item.image?.tiffRepresentation == image
+                && item.keyEquivalent == key && (key.isEmpty || item.keyEquivalentModifierMask == .command)
+        }
+        let grant = makeContextMenu().items
+        compare(matches(grant.first, L10n.string("menu.grant_accessibility"), "lock.open", #selector(menuOpenAccessibility))
+                && !grant.contains { $0.action == #selector(menuRetry) }, "M07 missing permission takes priority over retry")
+        isAccessibilityTrusted = true
+        compare(matches(makeContextMenu().items.first, L10n.string("action.retry"), "arrow.clockwise", #selector(menuRetry)),
+                "M08 retry is first when monitoring has stopped")
+        isEventTapRunning = true
+        let items = makeContextMenu().items
+        compare(items.count == 8 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
+                && items[1].isSeparatorItem && matches(items[2], FlipAction.hide.title, "eye.slash", #selector(menuSelectHideMode))
+                && matches(items[3], FlipAction.minimize.title, "macwindow", #selector(menuSelectMinimizeMode))
+                && matches(items[4], L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
+                && items[5].isSeparatorItem
+                && matches(items[6], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
+                && matches(items[7], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
+                "M09 context command order, symbols, labels, targets and shortcuts")
+        menuSelectMinimizeMode()
+        let changed = makeContextMenu().items
+        compare(items.count == 8 && changed.count == 8 && items[2].state == .on && items[3].state == .off
+                && changed[2].state == .off && changed[3].state == .on, "M10 mode checkmarks follow the default action")
+        menuSelectHideMode()
+        menuToggleEnabled()
+        isEventTapRunning = false
+        compare(matches(makeContextMenu().items.first, L10n.string("menu.resume"), "play.circle", #selector(menuToggleEnabled)),
+                "M11 intentional pause offers resume without retry")
+        menuToggleEnabled()
+        isAccessibilityTrusted = false
+    }
+
     func verifyLifecycle() {
         func wait(_ condition: () -> Bool, timeout: TimeInterval = 1.5) -> Bool {
             let end = Date().addingTimeInterval(timeout)
@@ -96,6 +132,7 @@ struct LifecycleProbe {
     @MainActor static func main() {
         let delegate = AppDelegate()
         delegate.verifyMenus()
+        delegate.verifyContextMenu()
         delegate.verifyLifecycle()
         UserDefaults.standard.removePersistentDomain(forName: testSuite)
         finish()

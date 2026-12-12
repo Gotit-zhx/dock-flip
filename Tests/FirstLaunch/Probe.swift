@@ -87,8 +87,8 @@ private extension AppDelegate {
         case "first":
             compare(L10n.string("onboarding.open_settings") == "Open System Settings"
                     && Trial.statusVisible && Trial.policy == .accessory, "Clean English defaults")
-            _ = applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: true)
-            compare(permissionOnboarding?.trialWindow === window, "Reopen reuses the guide")
+            showPermissionOnboarding()
+            compare(permissionOnboarding?.trialWindow === window, "Repeated permission requests reuse the guide")
             guide.trialModel.onOpenSystemSettings?()
             compare(Trial.opened.first?.absoluteString.hasSuffix("Privacy_Accessibility") == true
                     && Trial.opened.last?.lastPathComponent == "System Settings.app",
@@ -116,11 +116,27 @@ private extension AppDelegate {
             permission(false)
             compare(Trial.wait { MockTap.activeCount == 0 } && appState?.isAccessibilityTrusted == false
                     && !isEventTapRunning, "Revocation updates the open settings and disables taps")
+        case "silent-revoke":
+            permission(true)
+            compare(guide.trialModel.isAuthorized && permissionTimer == nil, "Success before silent revocation")
+            MockTap.trusted = false // No system notification during the success delay.
+            compare(Trial.wait { !self.isAccessibilityTrusted && MockTap.activeCount == 0 }
+                    && permissionTimer != nil && permissionOnboarding === guide && guide.trialWindow === window
+                    && !guide.trialModel.isAuthorized && pendingOpenSettingsAfterAuth && settingsWindow == nil,
+                    "Silent revocation keeps the guide open and restores polling")
+            MockTap.trusted = true
+            permissionTimer?.fire()
+            compare(Trial.wait { self.settingsWindow != nil } && permissionOnboarding == nil
+                    && !pendingOpenSettingsAfterAuth && Trial.windows == 2,
+                    "Retry after silent revocation opens the requested settings once")
         case "dismiss":
-            window.close()
-            compare(permissionOnboarding == nil && !pendingOpenSettingsAfterAuth,
+            guide.trialModel.onDismiss?()
+            compare(permissionOnboarding == nil && !pendingOpenSettingsAfterAuth && Trial.opened.isEmpty,
                     "Dismissing the guide cancels deferred settings")
             _ = applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false)
+            compare(settingsWindow != nil && permissionOnboarding == nil && !isEventTapRunning,
+                    "Reopening after Not Now allows configuration before authorization")
+            settingsWindow?.close()
             permission(true)
             compare(Trial.wait { self.permissionOnboarding == nil } && settingsWindow == nil,
                     "A later authorization does not resurrect a dismissed request")
@@ -135,8 +151,15 @@ private extension AppDelegate {
             Trial.hidden = true
             compare(Trial.wait { self.permissionOnboarding == nil } && settingsWindow == nil
                     && !pendingOpenSettingsAfterAuth, "Hiding during success does not reactivate settings")
+        case "configure":
+            guide.trialModel.onOpenSettings?()
+            compare(settingsWindow != nil && appState?.navigation.selectedTab == .behavior
+                    && permissionOnboarding == nil && !pendingOpenSettingsAfterAuth && Trial.opened.isEmpty
+                    && MockTap.activationCount == 0, "Open Behavior without prompting or listening")
         case "manual":
             showSettingsWindow()
+            compare(permissionOnboarding == nil && !pendingOpenSettingsAfterAuth,
+                    "Opening settings retires the guide")
             settingsWindow?.close()
             permission(true)
             compare(Trial.wait { self.permissionOnboarding == nil } && settingsWindow == nil,

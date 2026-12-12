@@ -29,8 +29,7 @@ final class Display: ObservableObject {
     @Published var profile = Profile.light
 }
 
-// SwiftUI exposes the public accessibility values as read-only. Override their backing
-// environment values in the test process only, without writing global display preferences.
+// Isolate the display profile without changing global macOS preferences.
 struct Preview<Content: View>: View {
     @ObservedObject var display: Display
     let content: Content
@@ -38,9 +37,9 @@ struct Preview<Content: View>: View {
     var body: some View {
         content
             .environment(\.controlActiveState, .key)
-            .environment(\._colorSchemeContrast, display.profile.contrast ? .increased : .standard)
-            .environment(\._accessibilityReduceTransparency, display.profile.opaque)
-            .environment(\._accessibilityReduceMotion, display.profile.opaque)
+            .environment(\.interfaceDisplay, InterfaceDisplay(highContrast: display.profile.contrast,
+                reduceTransparency: display.profile.opaque, reduceMotion: display.profile.opaque))
+            .transaction { $0.disablesAnimations = true }
     }
 }
 
@@ -50,40 +49,49 @@ private struct Failure: Error { let reason: String }
     guard AppIconLoader.loadSmallIcon(pointSize: 44) != nil else {
         throw Failure(reason: "Cannot load AppIcon.icns from preview bundle")
     }
+    var masks = Set<[UInt8]>()
     for status: MonitoringStatus in [.running, .paused, .stopped, .permissionNeeded] {
         guard let icon = AppIconLoader.menuBarIcon(for: status), icon.isTemplate,
-              icon.size.width > 0, icon.size.height > 0, icon.size.height <= NSStatusBar.system.thickness,
+              icon.size == NSSize(width: 22, height: 18), icon.size.height <= NSStatusBar.system.thickness,
               let cg = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             throw Failure(reason: "\(status) invalid menu bar template")
         }
         let bitmap = NSBitmapImageRep(cgImage: cg)
-        let hasInk = (0..<bitmap.pixelsWide).contains { x in
-            (0..<bitmap.pixelsHigh).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 }
+        var mask = [UInt8]()
+        for y in 0..<bitmap.pixelsHigh {
+            for x in 0..<bitmap.pixelsWide {
+                mask.append(UInt8((bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) * 255))
+            }
         }
-        guard hasInk else { throw Failure(reason: "\(status) blank menu bar template") }
+        guard mask.contains(where: { $0 > 200 }), masks.insert(mask).inserted else {
+            throw Failure(reason: "\(status) blank or duplicate menu bar template")
+        }
         print("PASS \(status) template \(icon.size.width)×\(icon.size.height) pt")
     }
 }
 
 // A synchronous resize during @Published.willSet can select the new toolbar item
 // while laying out the old form. Check the rendered controls as well as the title.
-@MainActor private func verifyPane(_ window: NSWindow, tab: SettingsTab, emptyRules: Bool = false) throws {
+@MainActor private func verifyPane(_ window: NSWindow, tab: SettingsTab, emptyRules: Bool = false, trusted: Bool = true) throws {
     func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
     guard let content = window.contentView, let toolbar = window.toolbar,
-          toolbar.items.count == 4, toolbar.items.allSatisfy({
-              $0.image != nil && SettingsTab(rawValue: $0.itemIdentifier.rawValue)?.title == $0.label
+          toolbar.items.map(\.itemIdentifier) == SettingsTab.allCases.map(\.identifier),
+          toolbar.items.allSatisfy({
+              $0.image?.accessibilityDescription == $0.label && $0.toolTip == $0.label &&
+                  SettingsTab(rawValue: $0.itemIdentifier.rawValue)?.title == $0.label
           }),
           toolbar.selectedItemIdentifier == tab.identifier, window.title == tab.title else {
         throw Failure(reason: "Missing or incorrect preferences toolbar for \(tab.rawValue)")
     }
     let controls = descendants(content)
     let switches = controls.filter { $0 is NSSwitch }.count
+    let master = trusted ? 1 : 0
     let matches: Bool
     switch tab {
     case .behavior: matches = controls.contains { $0 is NSSegmentedControl }
-    case .rules: matches = switches == 0 && controls.contains { $0 is NSScrollView } != emptyRules
-    case .shortcuts: matches = switches == 1
-    case .general: matches = switches >= 2
+    case .rules: matches = switches == master && controls.contains { $0 is NSScrollView } != emptyRules
+    case .shortcuts: matches = switches == master + 1
+    case .general: matches = switches == master + 3
     }
     if !matches { throw Failure(reason: "Stale content on \(tab.rawValue) pane") }
     if tab == .behavior, let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
@@ -101,7 +109,7 @@ private struct Failure: Error { let reason: String }
     let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: true)
     settings.appLanguage = language
     let login = LaunchAtLoginManager()
-    let state = AppState(settings: settings, launchAtLogin: login)
+    let state = AppState(settings: settings, launchAtLogin: login, navigationDefaults: defaults)
     state.isAccessibilityTrusted = true
     state.isEventTapRunning = true
     let display = Display.shared
@@ -134,16 +142,21 @@ private struct Failure: Error { let reason: String }
                 throw Failure(reason: "\(name) did not adopt \(appearance.name)")
             }
             surface.cacheDisplay(in: bounds, to: image)
-            let samples = (1...15).compactMap { index in
-                image.colorAt(x: image.pixelsWide * index / 16, y: image.pixelsHigh / 2)?
-                    .usingColorSpace(.sRGB)?.brightnessComponent
-            }
-            guard samples.count == 15, (samples.sorted()[7] < 0.55) == profile.dark else {
-                throw Failure(reason: "\(name) unexpected rendered brightness")
-            }
             if !output.isEmpty {
                 let file = URL(fileURLWithPath: output, isDirectory: true).appendingPathComponent(name + ".png")
                 try image.representation(using: .png, properties: [:])!.write(to: file)
+            }
+            // Sample multiple rows so a single line of text cannot decide the background color.
+            let samples = [1, 2, 3].flatMap { row in
+                (1...15).compactMap { column in
+                    image.colorAt(x: image.pixelsWide * column / 16, y: image.pixelsHigh * row / 4)?
+                        .usingColorSpace(.sRGB)?.brightnessComponent
+                }
+            }
+            guard samples.count == 45 else { throw Failure(reason: "\(name) incomplete color samples") }
+            let median = samples.sorted()[22]
+            guard (median < 0.55) == profile.dark else {
+                throw Failure(reason: "\(name) unexpected rendered brightness (median \(median))")
             }
         }
         let size = surface.bounds.size
@@ -238,7 +251,10 @@ private struct Failure: Error { let reason: String }
             state.navigation.selectedTab = tab
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
             try capture(tab.rawValue + suffix, window: window, surface: frame)
-            try verifyPane(window, tab: tab)
+            try verifyPane(window, tab: tab, trusted: !long)
+            guard SettingsNavigationState(defaults: defaults).selectedTab == tab else {
+                throw Failure(reason: "New window did not restore the selected pane")
+            }
         }
         let menu = StatusPopoverViewController(settings: settings, isTrusted: !long, isRunning: !long,
             onOpenSettings: {}, onOpenOnboarding: {}, onQuit: {})
@@ -247,14 +263,56 @@ private struct Failure: Error { let reason: String }
             try standalone("menu" + suffix, menu.view, size: menu.preferredContentSize, appKit: true)
         }
     }
+    guard window.styleMask.contains(.resizable) else { throw Failure(reason: "Cannot resize settings") }
+    window.setContentSize(NSSize(width: 730, height: 510))
+    window.rememberUserSize()
+    let manual = window.frame
+    state.navigation.selectedTab = .behavior
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+    guard window.frame == manual else { throw Failure(reason: "Pane switch discarded manual window size") }
+
     StubLoginService.mainApp.status = .notRegistered
     let onboarding = PermissionOnboardingViewModel()
-    let permission = NSHostingView(rootView: Preview(display: display,
-        content: PermissionSheetView(viewModel: onboarding)))
-    try standalone("permission", permission, size: permission.fittingSize)
+    // Capture the inactive window shown beside System Settings. Active glass relies on
+    // the WindowServer compositor and cannot be captured by cacheDisplay offscreen.
+    let host = NSHostingController(rootView: Preview(display: display,
+        content: PermissionSheetView(viewModel: onboarding)
+            .environment(\.controlActiveState, .inactive)
+            .background(Color(nsColor: .windowBackgroundColor))))
+    let size = host.view.fittingSize
+    guard size.width == PermissionSheetView.size.width, size.height >= PermissionSheetView.size.height else {
+        throw Failure(reason: "Unexpected permission guide dimensions")
+    }
+    let guide = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                         styleMask: [.titled, .closable], backing: .buffered, defer: false)
+    guide.isReleasedWhenClosed = false
+    guide.contentViewController = host
+    defer { guide.contentViewController = nil; guide.close() }
+    try capture("permission", window: guide, surface: host.view)
     onboarding.isAuthorized = true
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
-    try standalone("authorized", permission, size: permission.fittingSize)
+    try capture("authorized", window: guide, surface: host.view)
+
+    var authorize = 0, dismiss = 0
+    onboarding.isAuthorized = false
+    onboarding.onOpenSystemSettings = { authorize += 1 }
+    onboarding.onDismiss = { dismiss += 1 }
+    guide.contentViewController = NSHostingController(rootView: PermissionSheetView(viewModel: onboarding)
+        .environment(\.controlActiveState, .key))
+    guide.contentView?.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+    for (chars, code) in [("\r", UInt16(36)), ("\u{1b}", UInt16(53))] {
+        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: guide.windowNumber,
+            context: nil, characters: chars, charactersIgnoringModifiers: chars,
+            isARepeat: false, keyCode: code) else { throw Failure(reason: "Missing key event") }
+        _ = guide.performKeyEquivalent(with: key)
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+    }
+    guard authorize == 1 && dismiss == 1 else {
+        throw Failure(reason: "Guide Return/Escape dispatched \(authorize)/\(dismiss) times")
+    }
+    print("PASS \(language) permission guide Return and Escape")
 }
 
 MainActor.assumeIsolated {

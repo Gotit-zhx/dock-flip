@@ -4,7 +4,6 @@
 /* App & Common */
 "app.name" = "DockFlip";
 "window.settings.title" = "DockFlip Settings";
-"status_item.tooltip" = "DockFlip — Click active Dock icons to hide or minimize";
 
 /* Menus & Actions */
 "menu.settings" = "Settings…";
@@ -20,7 +19,6 @@
 "menu.copy" = "Copy";
 "menu.paste" = "Paste";
 "menu.select_all" = "Select All";
-"menu.open_settings" = "Open Settings…";
 "menu.window" = "Window";
 "menu.close_window" = "Close Window";
 "menu.minimize" = "Minimize";
@@ -32,6 +30,7 @@
 "action.quit" = "Quit";
 "action.retry" = "Retry";
 "action.authorize" = "Authorize";
+"action.edit_shortcuts" = "Edit Shortcuts";
 "action.grant_permission" = "Grant Permission";
 "action.reset_all_defaults" = "Reset Defaults";
 "action.reset_shortcut" = "Reset Shortcut";
@@ -71,6 +70,7 @@
 
 /* App Rules */
 "rules.default" = "Other apps use “%@”.";
+"rules.list" = "App Rules (%@)";
 "rules.add" = "Add App…";
 "rules.choose" = "Choose";
 "rules.browse" = "Choose Another App…";
@@ -125,40 +125,43 @@
 "general.section" = "General";
 "general.section.appearance" = "Menu Bar & Dock";
 "general.section.app" = "Application";
-"general.language.title" = "Interface Language";
+"general.language.title" = "Language";
 "general.language.system" = "Follow System";
-"general.language.subtitle.system" = "System default (%@)";
-"general.language.subtitle.manual" = "Custom language";
+"general.language.subtitle.system" = "System language is %@";
+"general.language.subtitle.manual" = "Changes take effect immediately";
 "general.launch_at_login.title" = "Launch at Login";
-"general.launch_at_login.subtitle" = "Start when signing in";
+"general.launch_at_login.subtitle" = "Start in the background when you sign in";
 "general.launch_at_login.pending" = "Approve in Login Items or turn off to cancel.";
 "general.launch_at_login.open" = "Open Login Items…";
-"general.launch_at_login.error" = "Failed to update Launch at Login: %@";
-"general.hide_menubar.title" = "Hide Menu Bar Icon";
-"general.hide_menubar.subtitle.hotkey" = "Press %@ to open Settings";
-"general.hide_menubar.subtitle.no_hotkey" = "Relaunch app to open Settings";
+"general.launch_at_login.error" = "Couldn’t update Login Items. Make sure DockFlip is in Applications. %@";
+"general.hide_menubar.subtitle.hotkey" = "When the icon is hidden, press %@ to open Settings.";
+"general.hide_menubar.subtitle.no_hotkey" = "When the icon is hidden, reopen DockFlip from Applications or Spotlight.";
+"general.hide_menubar.subtitle.dock" = "When the icon is hidden, open Settings from the Dock.";
+"general.hide_menubar.subtitle.occupied" = "Shortcut unavailable. Reopen DockFlip from Applications or Spotlight.";
 "general.show_dock.title" = "Show in Dock";
 "general.show_dock.subtitle" = "Also appears in ⌘+Tab";
 "general.quit.title" = "Quit DockFlip";
 "general.quit.subtitle" = "Stop running and quit";
+"general.version" = "Version %@";
 
 /* Global Shortcut */
-"general.section.shortcut" = "Global Shortcut";
+"shortcuts.section.global" = "Global Shortcut";
 "shortcuts.global_settings.title" = "Open Settings";
-"shortcuts.global_settings.subtitle" = "From any app";
+"shortcuts.global_settings.subtitle" = "Works even when the menu bar icon is hidden.";
+"shortcuts.global_settings.unset" = "Record a shortcut to use in any app.";
 "shortcuts.placeholder.not_set" = "Not Set";
 "shortcuts.recording.combo" = "Press shortcut…";
 "shortcuts.recording.label" = "Record settings shortcut";
-"shortcuts.clear.global_hotkey" = "Clear shortcut";
+"shortcuts.clear.global_hotkey" = "Clear global shortcut";
 "shortcuts.modifier.none_compact" = "None";
 "shortcuts.modifier.none_display" = "No Modifier";
 
 /* Shortcut Conflicts */
-"conflict.global_modifier_only" = "Include a regular key alongside modifiers (e.g. ⌃⌥⌘.)";
-"conflict.global_need_modifier" = "Global shortcut must include ⌘, ⌥, ⌃, or a Function key";
-"conflict.global_reserved" = "Reserved by macOS for %@";
-"conflict.global_system" = "Conflicts with macOS shortcut: %@";
-"conflict.global_occupied" = "%@ is already in use by another app or system shortcut";
+"conflict.global_modifier_only" = "Press a regular key along with the modifiers.";
+"conflict.global_need_modifier" = "Include ⌘, ⌥, or ⌃, or use a function key.";
+"conflict.global_reserved" = "macOS reserves this shortcut for “%@”.";
+"conflict.global_system" = "This conflicts with the macOS shortcut for “%@”.";
+"conflict.global_occupied" = "Another app or macOS is using %@. Choose a different shortcut.";
 "conflict.global_unknown_key" = "Choose another key. This key isn’t supported.";
 "conflict.global_unchanged" = "Couldn’t register %@. Your previous shortcut setting was kept.";
 "conflict.saved_ok" = "Shortcut saved";
@@ -198,11 +201,14 @@
 /* Permission Onboarding */
 "onboarding.system_settings_a11y" = "System Settings";
 "onboarding.authorized" = "Accessibility Enabled";
-"onboarding.drag_help" = "Drag DockFlip into Accessibility settings";
+"onboarding.drag_help" = "Drag DockFlip into the permission list in System Settings";
 "onboarding.title" = "Enable Accessibility for DockFlip";
-"onboarding.explanation" = "DockFlip uses Accessibility to identify Dock icons and minimize or restore windows.";
-"onboarding.recovery" = "In Privacy & Security → Accessibility, turn on DockFlip. If missing, drag the icon above into the list or use the + button to add the app.";
+"onboarding.purpose" = "DockFlip uses this access to detect Dock clicks and hide apps or minimize windows.";
+"onboarding.steps" = "In Privacy & Security → Accessibility, turn on DockFlip. If it’s missing, drag the app icon above into the list or click + to add it.";
+"onboarding.steps.device_access" = "In Device Control and Data Access, turn on DockFlip. If it’s missing, drag the app icon above into the list or click + to add it.";
 "onboarding.open_settings" = "Open System Settings";
+"action.later" = "Not Now";
+"onboarding.configure" = "Set up click behavior without granting access";
 "rules.inherit" = "Use Global";
 "rules.manage" = "Manage App Rules…";
 "rules.default.action" = "Default Dock Action";
@@ -211,5 +217,7 @@
 "settings.action.minimize" = "Click the active app’s Dock icon to minimize its windows to the Dock.";
 "settings.show_menubar" = "Show in Menu Bar";
 "settings.reset.title" = "Restore DockFlip’s default settings?";
-"settings.shortcut.hint" = "Use this shortcut to open DockFlip settings from any app.";
+"shortcuts.footer" = "Shortcuts are checked for conflicts. Press Esc to cancel recording.";
 "shortcuts.recording.cancel" = "Press Esc to cancel recording";
+"reset.shortcuts.title" = "Reset shortcut?";
+"reset.shortcuts.message" = "This restores and enables the default shortcut (%@) for opening Settings. Other settings stay the same.";

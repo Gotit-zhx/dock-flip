@@ -83,7 +83,7 @@ swiftc -module-cache-path "$SWIFT_MODULE_CACHE_PATH" -parse-as-library -I . -L .
 
 # Relaunch is a new process reading the random disposable bundle's defaults.
 failed=0
-for scenario in first grant dismiss hidden hide-success manual quit upgrade relaunch damaged conflict; do
+for scenario in first grant silent-revoke dismiss hidden hide-success configure manual quit upgrade relaunch damaged conflict; do
     case "$scenario" in
         first|hidden|relaunch) "$app/MacOS/Probe" "$scenario" || failed=1 ;;
         *) "$app/MacOS/Probe" "$scenario" --open-settings || failed=1 ;;
