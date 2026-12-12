@@ -70,6 +70,71 @@ private struct Failure: Error { let reason: String }
     }
 }
 
+// A grouped Form can hide its virtual accessibility children offscreen. Host the same
+// sections separately and intercept every SwiftUI Link before it reaches a browser.
+@MainActor private func verifyAbout(_ language: String) throws {
+    let profile = "/Gotit-zhx", project = profile + "/dock-flip"
+    let expected: [(AboutLink, String, String, String?)] = [
+        (.developer, "@Gotit-zhx", profile, nil),
+        (.project, L10n.string("about.project"), project, nil),
+        (.question, L10n.string("about.question"), project + "/issues/new", "question.md"),
+        (.feature, L10n.string("about.feature"), project + "/issues/new", "feature_request.md"),
+        (.bug, L10n.string("about.bug"), project + "/issues/new", "bug_report.md")
+    ]
+    let keys = ["menu.about", "tab.about", "about.summary", "about.developer", "about.project",
+                "about.feedback", "about.question", "about.feature", "about.bug", "about.public"]
+    guard let strings = L10n.stringsDictionary(forLocalization: language),
+          keys.allSatisfy({ strings[$0] == L10n.string($0) && !L10n.string($0).isEmpty }),
+          SettingsTab.allCases.last == .about, SettingsTab.about.symbol == "info.circle",
+          SettingsTab.about.title == (language == "en" ? "About" : "关于") else {
+        throw Failure(reason: "\(language) missing About labels or toolbar item")
+    }
+    var opened = [URL]()
+    let version = L10n.format("general.version", "1.2.3")
+    let view = VStack { AboutView(version: version) }.frame(width: 630)
+        .environment(\.accessibilityEnabled, true)
+        .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
+    let host = NSHostingController(rootView: view)
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.view.fittingSize),
+                          styleMask: .titled, backing: .buffered, defer: false)
+    window.contentViewController = host
+    defer { window.contentViewController = nil }
+    host.view.layoutSubtreeIfNeeded()
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+    var seen = Set<ObjectIdentifier>()
+    var links = [String: AnyObject]()
+    var labels = Set<String>()
+    func visit(_ node: AnyObject) {
+        guard seen.insert(ObjectIdentifier(node)).inserted else { return }
+        func text(_ selector: Selector) -> String? {
+            guard let object = node as? NSObject, object.responds(to: selector),
+                  let value = object.perform(selector)?.takeUnretainedValue() else { return nil }
+            return (value as? NSAttributedString)?.string ?? (value as? String)
+        }
+        let name = text(#selector(NSAccessibilityProtocol.accessibilityLabel))
+            ?? text(#selector(NSAccessibilityProtocol.accessibilityTitle)) ?? ""
+        if node.accessibilityRole?() == .link { links[name] = node }
+        labels.insert(name)
+        if let value = text(#selector(NSAccessibilityProtocol.accessibilityValue)) { labels.insert(value) }
+        for child in node.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
+    }
+    visit(host.view)
+    guard opened.isEmpty, links.count == expected.count, AboutLink.allCases.count == expected.count,
+          labels.contains(version), labels.contains(L10n.string("about.public")) else {
+        throw Failure(reason: "\(language) missing About version, public notice or links: \(labels)")
+    }
+    for (link, name, path, template) in expected {
+        guard links[name]?.accessibilityPerformPress?() == true, opened == [link.url],
+              let url = URLComponents(url: link.url, resolvingAgainstBaseURL: false),
+              url.scheme == "https", url.host == "github.com", url.path == path,
+              url.queryItems?.first(where: { $0.name == "template" })?.value == template else {
+            throw Failure(reason: "\(language) incorrect About destination for \(name): \(opened)")
+        }
+        opened.removeAll()
+    }
+    print("PASS \(language) About version, public notice and five links")
+}
+
 // A synchronous resize during @Published.willSet can select the new toolbar item
 // while laying out the old form. Check the rendered controls as well as the title.
 @MainActor private func verifyPane(_ window: NSWindow, tab: SettingsTab, emptyRules: Bool = false, trusted: Bool = true) throws {
@@ -92,6 +157,7 @@ private struct Failure: Error { let reason: String }
     case .rules: matches = switches == master && controls.contains { $0 is NSScrollView } != emptyRules
     case .shortcuts: matches = switches == master + 1
     case .general: matches = switches == master + 3
+    case .about: matches = switches == master && controls.contains { $0 is NSScrollView }
     }
     if !matches { throw Failure(reason: "Stale content on \(tab.rawValue) pane") }
     if tab == .behavior, let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
@@ -108,8 +174,10 @@ private struct Failure: Error { let reason: String }
     defer { defaults.removePersistentDomain(forName: suite) }
     let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: true)
     settings.appLanguage = language
+    try verifyAbout(language)
     let login = LaunchAtLoginManager()
     let state = AppState(settings: settings, launchAtLogin: login, navigationDefaults: defaults)
+    state.shortcutRecorder.attach(settings: settings, onSuspendGlobalHotKey: nil)
     state.isAccessibilityTrusted = true
     state.isEventTapRunning = true
     let display = Display.shared
@@ -213,8 +281,9 @@ private struct Failure: Error { let reason: String }
     }
     // Exercise real toolbar target/action delivery. Change several tabs before a single
     // run-loop turn, then verify the last selection against the actual hosted controls.
-    for end in SettingsTab.allCases {
-        for tab in [SettingsTab.general, .shortcuts, .behavior, .rules, end] {
+    let tabs = SettingsTab.allCases
+    for end in tabs {
+        for tab in tabs + [end] {
             guard let item = window.toolbar?.items.first(where: { $0.itemIdentifier == tab.identifier }),
                   let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
                 throw Failure(reason: "Toolbar did not handle \(tab.rawValue)")
@@ -223,7 +292,7 @@ private struct Failure: Error { let reason: String }
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
         try verifyPane(window, tab: end, emptyRules: true)
     }
-    print("PASS \(language) 20 rapid toolbar actions and live language changes")
+    print("PASS \(language) \(tabs.count * (tabs.count + 1)) rapid toolbar actions and live language changes")
     for paused in [true, false] {
         settings.isEnabled = !paused
         let menu = StatusPopoverViewController(settings: settings, isTrusted: true, isRunning: false,
@@ -254,6 +323,20 @@ private struct Failure: Error { let reason: String }
             try verifyPane(window, tab: tab, trusted: !long)
             guard SettingsNavigationState(defaults: defaults).selectedTab == tab else {
                 throw Failure(reason: "New window did not restore the selected pane")
+            }
+            if tab == .shortcuts && !long {
+                let saved = settings.settingsHotKey
+                state.shortcutRecorder.clearGlobalSettingsHotKey()
+                try capture("shortcut-unset", window: window, surface: frame)
+                state.shortcutRecorder.startRecording()
+                try capture("shortcut-recording", window: window, surface: frame)
+                settings.enableSettingsHotKey = false
+                guard !state.shortcutRecorder.isRecordingGlobalHotKey else {
+                    throw Failure(reason: "Disabling the shortcut left the recorder active")
+                }
+                try capture("shortcut-disabled", window: window, surface: frame)
+                settings.settingsHotKey = saved
+                settings.enableSettingsHotKey = true
             }
         }
         let menu = StatusPopoverViewController(settings: settings, isTrusted: !long, isRunning: !long,

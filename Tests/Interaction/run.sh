@@ -72,7 +72,7 @@ extension Bundle { static let module = Bundle.main }' > Bundle.swift
             "$ui/AppDelegate.swift" >> Delegate.swift
         cat "$here/Lifecycle/Probe.swift" >> Delegate.swift
         swiftc -parse-as-library -I . -L . -lDockFlipCore "$here/Report.swift" Delegate.swift \
-            "$ui"/{ApplicationRulesView,DesignComponents,GlobalHotKeyMonitor,LaunchAtLoginManager,PermissionOnboardingController,SettingsPopoverView,SettingsWindowView,ShortcutRecorderComponents}.swift -o probe
+            "$ui"/{AboutView,ApplicationRulesView,DesignComponents,GlobalHotKeyMonitor,LaunchAtLoginManager,PermissionOnboardingController,SettingsPopoverView,SettingsWindowView,ShortcutRecorderComponents}.swift -o probe
         ./probe
         ;;
     settings)

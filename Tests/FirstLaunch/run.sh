@@ -78,7 +78,7 @@ fi
 cat "$here/Probe.swift" >> Delegate.swift
 swiftc -module-cache-path "$SWIFT_MODULE_CACHE_PATH" -parse-as-library -I . -L . -lDockFlipCore Delegate.swift Login.swift HotKeys.swift \
     "$here"/../Interaction/{Report,Settings/ServiceStubs}.swift \
-    "$ui"/{ApplicationRulesView,DesignComponents,SettingsPopoverView,SettingsWindowView,ShortcutRecorderComponents}.swift \
+    "$ui"/{AboutView,ApplicationRulesView,DesignComponents,SettingsPopoverView,SettingsWindowView,ShortcutRecorderComponents}.swift \
     -o "$app/MacOS/Probe"
 
 # Relaunch is a new process reading the random disposable bundle's defaults.

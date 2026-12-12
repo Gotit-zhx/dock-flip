@@ -4,7 +4,7 @@ import DockFlipCore
 import SwiftUI
 
 enum SettingsTab: String, CaseIterable {
-    case general, behavior, shortcuts, rules
+    case general, behavior, shortcuts, rules, about
 
     var title: String { L10n.string("tab." + rawValue) }
     var identifier: NSToolbarItem.Identifier { .init(rawValue) }
@@ -14,6 +14,7 @@ enum SettingsTab: String, CaseIterable {
         case .rules: return "square.grid.2x2"
         case .shortcuts: return "keyboard"
         case .general: return "gearshape"
+        case .about: return "info.circle"
         }
     }
 }
@@ -204,11 +205,11 @@ struct SettingsWindowView: View {
         let height: CGFloat
         switch tab {
         case .behavior:
-            if settings.flipAction == .minimize { height = 460 }
-            else { height = usesMinimizeOptions ? 422 : 188 }
+            if settings.flipAction == .minimize { height = 426 }
+            else { height = usesMinimizeOptions ? 388 : 188 }
         case .rules: height = 460
-        case .shortcuts: height = 230
-        case .general: height = 460
+        case .shortcuts: height = 188
+        case .general, .about: height = 392
         }
         return NSSize(width: 680, height: height)
     }
@@ -221,6 +222,7 @@ struct SettingsWindowView: View {
                 case .rules: ApplicationRulesView(settings: settings)
                 case .shortcuts: Form { shortcuts }
                 case .general: Form { generalSection }
+                case .about: Form { AboutView(version: appVersionText) }
                 }
             }
             .id(navigation.selectedTab)
@@ -252,7 +254,7 @@ struct SettingsWindowView: View {
         Section {
             HStack(spacing: 10) {
                 SettingsRowIcon(symbol: SettingsTab.behavior.symbol)
-                Text(L10n.string("rules.default.action"))
+                Text(L10n.string("popover.mode.label"))
                 Spacer()
                 Picker(L10n.string("rules.default.action"), selection: $settings.flipAction) {
                     ForEach(FlipAction.allCases) { action in
@@ -265,14 +267,9 @@ struct SettingsWindowView: View {
             }
             .padding(.vertical, 2)
         } footer: {
-            HStack(alignment: .firstTextBaseline) {
-                Text(L10n.string(settings.flipAction == .hide ? "settings.action.hide" : "settings.action.minimize"))
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                Button(L10n.string("rules.manage")) { navigation.selectedTab = .rules }
-                    .buttonStyle(.link)
-                    .fixedSize()
-            }
+            Button(L10n.string("rules.manage")) { navigation.selectedTab = .rules }
+                .buttonStyle(.link)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         if usesMinimizeOptions {
             Section {
@@ -285,13 +282,13 @@ struct SettingsWindowView: View {
                     .pickerStyle(.menu)
                 }
                 settingsToggleRow(symbol: "square.stack", title: L10n.string("behavior.restore_all_minimized.title"),
-                                  subtitle: L10n.string("behavior.restore_all_minimized.subtitle"),
+                                  hint: L10n.string("behavior.restore_all_minimized.subtitle"),
                                   isOn: $settings.restoreAllMinimizedOnClick)
                 settingsToggleRow(symbol: "rectangle.split.3x1", title: L10n.string("behavior.current_space_only.title"),
                                   subtitle: L10n.string("behavior.current_space_only.subtitle"),
                                   isOn: $settings.currentSpaceOnly)
                 settingsToggleRow(symbol: "eye.slash", title: L10n.string("behavior.fallback_hide.title"),
-                                  subtitle: L10n.string("behavior.fallback_hide.subtitle"),
+                                  hint: L10n.string("behavior.fallback_hide.subtitle"),
                                   isOn: $settings.fallbackToHideOnNonMinimizable)
             } header: {
                 Label(L10n.string("behavior.section.minimize"), systemImage: "macwindow")
@@ -311,15 +308,7 @@ struct SettingsWindowView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     SettingsRowIcon(symbol: "keyboard")
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(L10n.string("shortcuts.global_settings.title"))
-                            .font(.body)
-                        Text(L10n.string(settings.settingsHotKey == nil && settings.enableSettingsHotKey
-                             ? "shortcuts.global_settings.unset" : "shortcuts.global_settings.subtitle"))
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    Text(L10n.string("shortcuts.global_settings.title"))
                     Spacer(minLength: 8)
                     ShortcutRecorderButton(
                         keys: settings.settingsHotKey?.keycapSymbols ?? [],
@@ -373,9 +362,11 @@ struct SettingsWindowView: View {
                 }
             }
         } footer: {
-            Text(L10n.string("shortcuts.footer"))
-                .font(.callout)
-                .foregroundStyle(.secondary)
+            if recorder.isRecordingGlobalHotKey {
+                Text(L10n.string("shortcuts.recording.cancel"))
+            } else if settings.enableSettingsHotKey && settings.settingsHotKey == nil {
+                Text(L10n.string("shortcuts.global_settings.unset"))
+            }
         }
     }
 
@@ -394,6 +385,7 @@ struct SettingsWindowView: View {
     }
 
     @ViewBuilder private var generalSection: some View {
+        let shortcutUnavailable = settings.enableSettingsHotKey && appState.hotKeyRegistrationError != nil
         Section {
             HStack(spacing: 10) {
                 AppBrandIconView(size: 48)
@@ -412,8 +404,8 @@ struct SettingsWindowView: View {
             settingsToggleRow(
                 symbol: "power",
                 title: L10n.string("general.launch_at_login.title"),
-                subtitle: launchAtLogin.lastErrorMessage ?? L10n.string(launchAtLogin.needsApproval
-                    ? "general.launch_at_login.pending" : "general.launch_at_login.subtitle"),
+                subtitle: launchAtLogin.lastErrorMessage ?? (launchAtLogin.needsApproval
+                    ? L10n.string("general.launch_at_login.pending") : nil),
                 subtitleIsError: launchAtLogin.lastErrorMessage != nil,
                 link: loginItemsLink,
                 isOn: launchAtLoginBinding
@@ -422,39 +414,26 @@ struct SettingsWindowView: View {
             settingsToggleRow(
                 symbol: "menubar.rectangle",
                 title: L10n.string("settings.show_menubar"),
-                subtitle: menuBarHint,
-                subtitleIsError: settings.enableSettingsHotKey && appState.hotKeyRegistrationError != nil,
-                link: settings.enableSettingsHotKey && appState.hotKeyRegistrationError != nil
-                    ? editShortcutsLink : nil,
+                subtitle: settings.hideStatusBarIcon || shortcutUnavailable ? menuBarHint : nil,
+                subtitleIsError: shortcutUnavailable,
+                hint: menuBarHint,
+                link: shortcutUnavailable ? editShortcutsLink : nil,
                 isOn: Binding(get: { !settings.hideStatusBarIcon }, set: { settings.hideStatusBarIcon = !$0 })
             )
 
             settingsToggleRow(
                 symbol: "dock.rectangle",
                 title: L10n.string("general.show_dock.title"),
-                subtitle: L10n.string("general.show_dock.subtitle"),
+                hint: L10n.string("general.show_dock.subtitle"),
                 isOn: $settings.showInDock
             )
         }
     }
 
     private var languageSelectorRow: some View {
-        let isSystem = settings.appLanguage == L10n.systemLanguageOption
-        let currentSystemName = L10n.nativeDisplayName(forLocalization: L10n.systemResolvedLanguageCode)
-        let subtitle = isSystem
-            ? L10n.format("general.language.subtitle.system", currentSystemName)
-            : L10n.string("general.language.subtitle.manual")
-
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             SettingsRowIcon(symbol: "globe")
-            VStack(alignment: .leading, spacing: 1) {
-                Text(L10n.string("general.language.title"))
-                    .font(.body)
-                Text(subtitle)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text(L10n.string("general.language.title"))
             Spacer(minLength: 10)
             Picker(L10n.string("general.language.title"), selection: $settings.appLanguage) {
                 Text(L10n.string("general.language.system"))
@@ -468,6 +447,9 @@ struct SettingsWindowView: View {
             .pickerStyle(.menu)
             .labelsHidden()
             .frame(width: 142)
+            .help(settings.appLanguage == L10n.systemLanguageOption
+                ? L10n.format("general.language.subtitle.system", L10n.nativeDisplayName(forLocalization: L10n.systemResolvedLanguageCode))
+                : L10n.string("general.language.subtitle.manual"))
         }
         .padding(.vertical, 2)
     }
@@ -524,15 +506,16 @@ struct SettingsWindowView: View {
         }
     }
 
-    private func settingsToggleRow(
+    @ViewBuilder private func settingsToggleRow(
         symbol: String,
         title: String,
-        subtitle: String?,
+        subtitle: String? = nil,
         subtitleIsError: Bool = false,
+        hint: String? = nil,
         link: RowLink? = nil,
         isOn: Binding<Bool>
     ) -> some View {
-        HStack(spacing: 10) {
+        let row = HStack(spacing: 10) {
             SettingsRowIcon(symbol: symbol)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -560,8 +543,10 @@ struct SettingsWindowView: View {
             Toggle(title, isOn: isOn)
                 .toggleStyle(.switch)
                 .labelsHidden()
-                .accessibilityHint(subtitle ?? "")
+                .accessibilityHint(subtitle ?? hint ?? "")
         }
         .padding(.vertical, 2)
+
+        if let hint { row.help(hint) } else { row }
     }
 }

@@ -156,6 +156,14 @@ private extension AppDelegate {
             compare(settingsWindow != nil && appState?.navigation.selectedTab == .behavior
                     && permissionOnboarding == nil && !pendingOpenSettingsAfterAuth && Trial.opened.isEmpty
                     && MockTap.activationCount == 0, "Open Behavior without prompting or listening")
+            let existingWindow = settingsWindow
+            let about = NSApp.mainMenu?.items.first?.submenu?.items.first
+            compare(about?.action == #selector(menuOpenAbout) && about?.target === self
+                    && NSApp.sendAction(#selector(menuOpenAbout), to: self, from: about)
+                    && Trial.wait { self.settingsWindow?.toolbar?.selectedItemIdentifier == SettingsTab.about.identifier }
+                    && existingWindow === settingsWindow && settingsWindow?.title == "关于"
+                    && Trial.opened.isEmpty && MockTap.activationCount == 0,
+                    "About reuses the settings window without requiring authorization")
         case "manual":
             showSettingsWindow()
             compare(permissionOnboarding == nil && !pendingOpenSettingsAfterAuth,

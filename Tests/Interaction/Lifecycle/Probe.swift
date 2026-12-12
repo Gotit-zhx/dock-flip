@@ -15,8 +15,10 @@ extension AppDelegate {
         compare(has("z", Selector(("undo:"))) && has("z", Selector(("redo:")), [.command, .shift]), "M04 undo and redo")
         compare(has("h", #selector(NSApplication.hide(_:)))
                 && has("h", #selector(NSApplication.hideOtherApplications(_:)), [.command, .option]), "M05 hide commands")
-        compare(application.servicesMenu != nil && items.contains { $0.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:)) },
-                "M06 services and about")
+        let about = application.mainMenu?.items.first?.submenu?.items.first
+        compare(application.servicesMenu != nil && about?.title == L10n.string("menu.about")
+                && about?.target === self && about?.action == #selector(menuOpenAbout),
+                "M06 services and application About command")
     }
 
     func verifyContextMenu() {
@@ -34,17 +36,18 @@ extension AppDelegate {
                 "M08 retry is first when monitoring has stopped")
         isEventTapRunning = true
         let items = makeContextMenu().items
-        compare(items.count == 8 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
+        compare(items.count == 9 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
                 && items[1].isSeparatorItem && matches(items[2], FlipAction.hide.title, "eye.slash", #selector(menuSelectHideMode))
                 && matches(items[3], FlipAction.minimize.title, "macwindow", #selector(menuSelectMinimizeMode))
                 && matches(items[4], L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
                 && items[5].isSeparatorItem
                 && matches(items[6], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
-                && matches(items[7], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
+                && matches(items[7], L10n.string("menu.about"), SettingsTab.about.symbol, #selector(menuOpenAbout))
+                && matches(items[8], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
                 "M09 context command order, symbols, labels, targets and shortcuts")
         menuSelectMinimizeMode()
         let changed = makeContextMenu().items
-        compare(items.count == 8 && changed.count == 8 && items[2].state == .on && items[3].state == .off
+        compare(items.count == 9 && changed.count == items.count && items[2].state == .on && items[3].state == .off
                 && changed[2].state == .off && changed[3].state == .on, "M10 mode checkmarks follow the default action")
         menuSelectHideMode()
         menuToggleEnabled()

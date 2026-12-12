@@ -73,7 +73,7 @@ struct ApplicationRulesView: View {
                         .accessibilityHidden(true)
                     Text(L10n.string("rules.empty.title"))
                         .font(.headline)
-                    Text(L10n.string("rules.empty.detail"))
+                    Text(L10n.format("rules.empty.detail", defaultBehavior.title))
                         .multilineTextAlignment(.center)
                         .font(.callout)
                         .foregroundStyle(.secondary)
@@ -113,13 +113,12 @@ struct ApplicationRulesView: View {
                         editor.revealPath = nil
                     }
                 }
+                Text(L10n.format("rules.default", defaultBehavior.title))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
             }
-            Text(L10n.format("rules.default", defaultBehavior.title) +
-                 (settings.applicationRules.isEmpty ? "" : " " + L10n.string("rules.help")))
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 10)
         }
         .padding(20)
         .task(id: settings.applicationRules.isEmpty) {

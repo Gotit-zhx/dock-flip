@@ -1,27 +1,59 @@
-# Homebrew 安装、升级与发版说明
+# DockFlip 的 Homebrew 安装与发版
 
-## 用户安装
+[项目主页](../README.md) · [使用指南](GUIDE.md) · [安全与隐私](SECURITY.md) · [贡献指南](CONTRIBUTING.md)
+
+## 安装
+
+DockFlip 支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。下面的命令从项目仓库安装 [dockflip Cask](../Casks/dockflip.rb)。先核对仓库地址，确认可信后[仅授权此 Cask](https://docs.brew.sh/Tap-Trust)。如果本机的 Homebrew 没有这条命令，跳过第二行。
 
 ```bash
 brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
-brew trust gotit-zhx/dock-flip
+brew trust --cask gotit-zhx/dock-flip/dockflip
 brew install --cask dockflip
 ```
 
+首次打开后可先点「无需授权，先设置点击行为」。要启用程序坞点击操作，点「打开系统设置」并为 DockFlip 开启辅助功能权限。之后也可从菜单栏卡片或设置窗口底部点「去授权」。
+
 ## 升级与卸载
 
-正式包沿用相同的应用标识和签名身份，方便系统保留已有授权。升级前请先退出旧版。如果系统要求再次授权，请在「隐私与安全性 → 辅助功能」中确认。普通卸载保留偏好，使用 --zap 会同时清除偏好和应用规则。
+可以从「设置 → 关于」查看已安装的版本。升级前请退出 DockFlip。正式版沿用项目的签名身份。若 macOS 再次要求授权，请确认系统设置中的应用是已安装的版本。
 
 ```bash
+brew update
 brew upgrade --cask dockflip
+```
+
+普通卸载保留本地偏好。仅在确定要同时移除快捷键和应用规则等设置时，才选择带 [`--zap`](https://docs.brew.sh/Manpage) 的命令。
+
+```bash
 brew uninstall --cask dockflip
-# 仅在需要同时清除偏好时，改用以下命令
+
+# 如需同时清除偏好，改用下面这条命令
 # brew uninstall --cask --zap dockflip
 ```
 
-## 维护者本地打包与更新 Cask
+## 安装包校验
+
+发布包使用项目自签名证书，未经 Apple 公证。手动下载时，从[同一版本的发布页](https://github.com/Gotit-zhx/dock-flip/releases)下载 DMG 和对应的 `.dmg.sha256`。在下载目录运行 `shasum -a 256 -c DockFlip-X.Y.Z.dmg.sha256`，将 `X.Y.Z` 换成实际版本号。
+
+校验值只能确认文件与发布记录是否一致。如果校验失败或系统提示应用已损坏，请停止安装，核对来源并重新下载。若系统提示无法验证开发者，请参阅 [Apple 关于安全打开应用的说明](https://support.apple.com/zh-cn/102445)。
+
+## 维护者发版
+
+1. 在 [Info.plist](../Resources/Info.plist) 中更新 `CFBundleShortVersionString` 并递增 `CFBundleVersion`，在[更新日志](CHANGELOG.md)中用 `## vX.Y.Z` 标记新版本。
+2. 确认目标提交已通过 [CI](../.github/workflows/ci.yml)，将对应的 `vX.Y.Z` 标签推到远端。[发布工作流](../.github/workflows/release.yml)会核对版本、运行核心测试、用项目签名证书构建双架构应用并验证 DMG。
+3. 工作流上传 `DockFlip-X.Y.Z.dmg` 和 `.sha256` 后，会把 Cask 的版本和校验值提交到 `main`。核对 [Cask](../Casks/dockflip.rb) 和实际发布文件，避免用本地重打包的校验值覆盖线上记录。
+
+### 本地检查
+
+从项目根目录运行。打包会替换 `build/release/` 下同版本的 DMG 和校验文件。安装验证要求签名绑定到持久化证书，临时签名无法通过。
 
 ```bash
-make release VERSION=1.0.0
-./scripts/update_cask.sh 1.0.0 <sha256>
+version="$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
+make release VERSION="$version"
+bash Tests/Distribution/run.sh "build/release/DockFlip-$version.dmg"
 ```
+
+若有上一版的 DMG 和同名校验文件，可将旧 DMG 路径作为验证脚本第二个参数，检查新应用是否沿用原签名要求且构建号递增。
+
+如需手动修复 Cask，请从**已发布的 DMG** 计算 SHA-256，再用 [`scripts/update_cask.sh`](../scripts/update_cask.sh) 更新本地文件。脚本参数依次为版本号和 64 位十六进制校验值。

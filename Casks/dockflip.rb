@@ -25,9 +25,10 @@ cask "dockflip" do
   caveats <<~EOS
     DockFlip is self-signed and has not been notarized by Apple.
     If macOS cannot verify the developer, check the source and SHA-256 first.
+    If macOS reports damage or malware, stop and check the download.
     See https://support.apple.com/en-us/102445 for Apple's guidance.
 
-    DockFlip needs Accessibility permission to identify Dock clicks and manage windows.
-    Open System Settings > Privacy & Security > Accessibility to enable DockFlip.
+    DockFlip uses Accessibility permission to recognize Dock clicks and manage windows.
+    Follow the setup window to open the correct pane in System Settings.
   EOS
 end

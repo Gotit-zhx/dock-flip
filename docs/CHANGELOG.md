@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.1.4
+
+- 从「设置 → 关于」、应用菜单或菜单栏图标的右键菜单进入「关于 DockFlip」。可查看开发者主页、项目源码，并在 GitHub 上提问、建议功能或报告问题。
+- 精简中英文设置与权限引导。快捷键录制和异常提示按需显示，保留隐藏菜单栏图标后重新打开设置的方法。
+- 应用规则为空时显示当前默认行为。最小化选项的补充说明可悬停查看。
+- 更新中英文项目介绍、使用指南和安装说明，增加浅色与深色界面预览。
+
+Open Settings → About to visit the developer’s profile, ask a question, suggest a feature or report a bug. Settings and permission prompts now show shorter, more relevant guidance.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.3
 
 - 菜单栏卡片与 TopSwitch 采用相同的布局。上方显示状态和总开关，中间保留点击行为和应用规则，底部可用 `⌘,` 打开设置或用 `⌘Q` 退出。右键菜单优先显示需要处理的授权或重试操作。
