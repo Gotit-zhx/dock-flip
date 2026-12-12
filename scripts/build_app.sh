@@ -19,6 +19,12 @@ VERSION_OVERRIDE="${DOCKFLIP_VERSION:-}"
 SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 MIN_SYSTEM="$(plutil -extract LSMinimumSystemVersion raw "$ROOT_DIR/Resources/Info.plist")"
+PLATFORM_FLAGS=()
+if [[ "$SDK_PATH" == */CommandLineTools/* ]]; then
+    # Xcode's universal builder uses clang, which derives these values from
+    # -target and -isysroot and rejects raw ld platform arguments.
+    PLATFORM_FLAGS=(-Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_SYSTEM" -Xlinker "$SDK_VERSION")
+fi
 
 # 若未通过环境变量显式指定签名配置，则自动加载本机持久化签名证书（跨更新保留辅助功能权限）
 LOCAL_SIGN_ENV="${DOCKFLIP_LOCAL_SIGN_ENV:-$HOME/.config/dockflip/signing.env}"
@@ -56,7 +62,7 @@ swift build -c release \
     --scratch-path "$ROOT_DIR/.build" \
     -Xswiftc -module-cache-path -Xswiftc "$SWIFT_MODULE_CACHE" \
     -Xswiftc -Osize \
-    -Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_SYSTEM" -Xlinker "$SDK_VERSION" \
+    ${PLATFORM_FLAGS[@]+"${PLATFORM_FLAGS[@]}"} \
     -Xlinker -dead_strip \
     --product "$APP_NAME"
 
