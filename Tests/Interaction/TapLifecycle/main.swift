@@ -83,6 +83,7 @@ precondition(eventually { service.activating })
 busy.resume.signal()
 compare(successAfterPause.wait(timeout: .now() + 2) == .success && MockTap.activeCount == 1,
         "resume overtaking pause removes stale drag listener")
+service.checkAfterRestore()
 service.checkInterruptions()
 compare(!service.hasHealthTimer, "failed tap stops periodic health checks during retry backoff")
 compare(service.start() && MockTap.activeCount == 1, "normal start recovers a rejected tap")

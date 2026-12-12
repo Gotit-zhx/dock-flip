@@ -36,6 +36,7 @@ func recordReplay(_ event: CGEvent, ordered: Bool) {
 final class FakeInspector: DockItemInspecting {
     var path: String?
     var minimized = false
+    var frontWhileMinimized = false
     var delay: Double = 0
     var replaceAfterPress = false
     var duringInspection: (() -> Void)?
@@ -48,7 +49,7 @@ final class FakeInspector: DockItemInspecting {
         hits += 1
         return .init(
             pid: replaceAfterPress && hits > 1 ? 321 : 9123,
-            isRunning: true, isFrontmost: !minimized, isHidden: false,
+            isRunning: true, isFrontmost: !minimized || frontWhileMinimized, isHidden: false,
             hasVisibleWindowOnCurrentSpace: !minimized, hasMinimizedWindowOnCurrentSpace: minimized,
             applicationPath: path)
     }
@@ -435,6 +436,153 @@ run("C06 queued restore keeps animation protection", expected: "restore-9123-tru
     t.probe(.leftMouseDown)
     t.probe(.leftMouseUp)
 }
+
+final class SlowDiscovery: FakeFlipper {
+    let started = DispatchSemaphore(value: 0)
+    let resume = DispatchSemaphore(value: 0)
+    var continued = false
+
+    override func prefetchMinimizedWindowsForRestore(
+        pid: pid_t, currentSpaceOnly: Bool, shouldContinue: () -> Bool
+    ) -> [AXUIElement]? {
+        started.signal()
+        continued = resume.wait(timeout: .now() + 2) == .success && shouldContinue()
+        return continued ? prefetchMinimizedWindows(pid: pid, shouldContinue: shouldContinue) : nil
+    }
+}
+for change in ["same", "switch", "pause", "space"] {
+    fakeFront = .init(processIdentifier: 9123)
+    let inspector = FakeInspector()
+    let flipper = SlowDiscovery()
+    let tap = DockEventTapService(settings: settings, inspector: inspector, flipper: flipper)
+    inspector.minimized = true
+    tap.probe(.leftMouseDown)
+    tap.probe(.leftMouseUp)
+    let started = flipper.started.wait(timeout: .now() + 1) == .success
+    switch change {
+    case "switch":
+        tap.recordApplicationActivated(pid: 321)
+        tap.recordApplicationActivated(pid: 9123)
+    case "pause": tap.setPaused(true)
+    case "space": tap.recordActiveSpaceChanged()
+    default:
+        tap.probe(.leftMouseDown)
+        tap.probe(.leftMouseUp)
+    }
+    flipper.resume.signal()
+    tap.drain()
+    compare(started && flipper.continued == (change == "same"), "C06 stale restore discovery: \(change)")
+    tap.stop()
+}
+
+// 在 AX 还原或聚焦尚未返回时，窗口可能已经可见。强制打乱先后次序，不依赖系统动画速度。
+final class SlowRestore: FakeFlipper {
+    let started = DispatchSemaphore(value: 0)
+    let finish = DispatchSemaphore(value: 0)
+    var completed = false
+    var minimized: [pid_t] = []
+
+    override func restoreMinimizedWindowsDetailed(
+        pid: pid_t, prefetchedWindows: [AXUIElement]?, restoreAll: Bool, currentSpaceOnly: Bool,
+        shouldContinue: () -> Bool
+    ) -> MinimizedRestoreResult {
+        started.signal()
+        let released = finish.wait(timeout: .now() + 3) == .success
+        completed = released && shouldContinue()
+        return .init(restoredAny: completed && !noWindows, expectedFrontWindow: nil, shouldReplayClick: false)
+    }
+
+    override func flip(pid: pid_t, action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool) -> Bool {
+        minimized.append(pid)
+        return true
+    }
+}
+
+func duringRestore(
+    _ label: String, offsets: [UInt64] = [375], expected: [pid_t] = [9123], completed: Bool = true,
+    settle: Bool = false, visible: Bool = true,
+    interrupt: (DockEventTapService, FakeInspector, SlowRestore) -> Void = { _, _, _ in }
+) {
+    timeline = []
+    fakeFront = .init(processIdentifier: 9123)
+    settings.flipAction = .minimize
+    let inspector = FakeInspector()
+    let flipper = SlowRestore()
+    let tap = DockEventTapService(settings: settings, inspector: inspector, flipper: flipper)
+    inspector.minimized = true
+    tap.probe(.leftMouseDown)
+    tap.probe(.leftMouseUp)
+    let restoring = flipper.started.wait(timeout: .now() + 1) == .success
+    inspector.minimized = !visible
+    inspector.frontWhileMinimized = true
+    let start = DispatchTime.now().uptimeNanoseconds
+    for offset in offsets {
+        let time = start + offset * 1_000_000
+        tap.probe(.leftMouseDown, at: time)
+        tap.probe(.leftMouseUp, at: time + 12_000_000)
+    }
+    interrupt(tap, inspector, flipper)
+    flipper.finish.signal()
+    if settle { Thread.sleep(forTimeInterval: 0.25) }
+    tap.drain()
+    compare(restoring && flipper.completed == completed && flipper.minimized == expected, "C06 \(label)",
+            "restored=\(flipper.completed) minimized=\(flipper.minimized) " + timeline.joined(separator: ", "))
+    tap.stop()
+}
+duringRestore("single tap while restore is finishing")
+duringRestore("no window visible yet during restore", visible: false)
+duringRestore("no window visible yet during protected click", offsets: [225], expected: [], visible: false)
+duringRestore("click during initial protection", offsets: [225], expected: [])
+duringRestore("repeated attempts merge", offsets: [375, 905, 1524])
+duringRestore("fast fourth tap does not discard third", offsets: [375, 485])
+duringRestore("later tap still works", offsets: [4000])
+duringRestore("same-app activation after repeated click", offsets: [375, 905]) { tap, _, _ in
+    tap.recordApplicationActivated(pid: 9123)
+}
+duringRestore("switch away and back", expected: [], completed: false) { tap, _, _ in
+    tap.recordApplicationActivated(pid: 321)
+    tap.recordApplicationActivated(pid: 9123)
+}
+duringRestore("click different Dock application", expected: [321], completed: false) { tap, inspector, _ in
+    fakeFront = .init(processIdentifier: 321)
+    inspector.replaceAfterPress = true
+    tap.probe(.leftMouseDown)
+    tap.probe(.leftMouseUp)
+}
+for changed in [false, true] {
+    duringRestore("restore completes while resolving new click, different app=\(changed)",
+                  expected: changed ? [321] : [9123], settle: true) { tap, inspector, flipper in
+        inspector.replaceAfterPress = changed
+        inspector.duringInspection = {
+            flipper.finish.signal()
+            tap.drain()
+        }
+        let start = DispatchTime.now().uptimeNanoseconds + 905_000_000
+        tap.probe(.leftMouseDown, at: start)
+        if changed { fakeFront = .init(processIdentifier: 321) }
+        tap.probe(.leftMouseUp, at: start + 80_000_000)
+        inspector.duringInspection = nil
+    }
+}
+duringRestore("drag next press cancels queued minimize", expected: [], completed: false) { tap, _, _ in
+    tap.probe(.leftMouseDown, at: DispatchTime.now().uptimeNanoseconds + 905_000_000)
+    tap.probe(.leftMouseDragged, 120)
+    tap.probe(.leftMouseUp, 120)
+}
+duringRestore("new desktop cancels deferred minimize", expected: [], completed: false) { tap, _, _ in
+    tap.recordActiveSpaceChanged()
+}
+duringRestore("pause cancels deferred minimize", expected: [], completed: false) { tap, _, _ in
+    tap.setPaused(true)
+}
+duringRestore("failed restore must not minimize other windows", expected: []) { _, _, flipper in
+    flipper.noWindows = true
+}
+duringRestore("changed rule cancels follow-up", expected: [], completed: false) { _, _, _ in
+    settings.flipAction = .hide
+}
+settings.flipAction = .minimize
+
 for switched in [false, true] {
     run("C07 delayed focus after keyboard switch=\(switched)", expected: "restore-9123-true",
         focusChecks: switched ? 0 : 1) { t, i, f in
@@ -585,7 +733,7 @@ final class BatchFlipper: FakeFlipper, BounceRecoverableAppFlipping {
 func retap(
     _ label: String, after milliseconds: UInt64, expected: [Int],
     inFlight: Bool = true, partialReceipt: Bool = false, all: Bool = true,
-    expectedWindows: Int = 3, secondClick: Bool = true, managed: Bool = false,
+    expectedWindows: Int = 3, secondClick: Bool = true, managed: Bool = false, thirdBeforeRestore: Bool = false,
     interrupt: (DockEventTapService) -> Void = { _ in }
 ) {
     timeline = []
@@ -617,19 +765,27 @@ func retap(
         tap.probe(.leftMouseDown, at: second)
         tap.probe(.leftMouseUp, at: second + 60_000_000)
     }
+    if thirdBeforeRestore {
+        inspector.minimized = true
+        inspector.frontWhileMinimized = true
+        tap.probe(.leftMouseDown, at: second + 400_000_000)
+        tap.probe(.leftMouseUp, at: second + 460_000_000)
+    }
     interrupt(tap)
     flipper.finishWriting.signal()
     _ = flipper.didRestore.wait(timeout: .now() + (expected.isEmpty ? 0.20 : 1))
     tap.drain()
     compare(
         issued && flipper.usedManagedAction == managed && flipper.writes == 1 && flipper.writtenWindows == expectedWindows && flipper.restored == expected
-            && flipper.checks == (expected.isEmpty ? 0 : 2) && !timeline.contains { $0.contains("replay-") },
+            && flipper.checks == (expected.isEmpty && !thirdBeforeRestore ? 0 : 2) && !timeline.contains { $0.contains("replay-") },
         "C05 \(label) \(milliseconds)ms",
         "batches=\(flipper.writes) windows=\(flipper.writtenWindows) checks=\(flipper.checks) restored=\(flipper.restored)")
     tap.stop()
 }
 
 retap("AX batch still writing", after: 340, expected: [3])
+retap("third click before first window reappears", after: 340, expected: [], thirdBeforeRestore: true)
+retap("managed third click before first window reappears", after: 340, expected: [], managed: true, thirdBeforeRestore: true)
 retap("AX delivered, animation not finished", after: 595, expected: [3], inFlight: false)
 retap("only restore front", after: 340, expected: [1], all: false)
 retap("inside cooldown", after: 299, expected: [])

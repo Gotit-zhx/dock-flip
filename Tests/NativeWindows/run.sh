@@ -72,7 +72,16 @@ run_case() {
     if [[ $result -eq 77 ]]; then exit 77; fi
     return "$result"
 }
-if [[ "${1:-}" == "--stress" ]]; then
+if [[ "${1:-}" == "--cycles" ]]; then
+    failed=0
+    run_case 1 0 slow-reply || failed=1
+    for count in 1 3 10; do
+        run_case "$count" 0 idle || failed=1
+        run_case "$count" 0 cycling || failed=1
+        run_case "$count" 340 cycling || failed=1
+    done
+    exit "$failed"
+elif [[ "${1:-}" == "--stress" ]]; then
     failed=0
     for round in 1 2 3; do
         echo "# Round $round"

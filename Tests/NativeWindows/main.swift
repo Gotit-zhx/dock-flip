@@ -49,6 +49,12 @@ enum Fixture {
     static var focus: [Int] = []
     static var requests: [String] = []
     static var baseTime = now()
+    // 只在 slow-reply 用例中延迟交回首个成功的还原回执，不阻塞子进程的原生动画。
+    static var holdFirstRestore = false
+    static let didRestore = DispatchSemaphore(value: 0)
+    static let releaseRestore = DispatchSemaphore(value: 0)
+    private static var issuedRestore = false
+    static var restoreStarted: Bool { lock.withLock { issuedRestore } }
     static var events: [Event] {
         let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
         return lines.split(separator: "\n").compactMap(Event.init)
@@ -70,10 +76,16 @@ enum Fixture {
             block()
             return .notImplemented
         }
-        let start = now()
-        let result = AXUIElementSetAttributeValue(element, key, value)
         let action = CFEqual(value, kCFBooleanTrue) ? "min" : "restore"
+        let start = now()
+        if action == "restore" { lock.withLock { issuedRestore = true } }
+        let result = AXUIElementSetAttributeValue(element, key, value)
         requests.append("+\(Int((start-baseTime)*1000))ms:\(action)[\(id)]=\(result.rawValue)/\(Int((now()-start)*1000))ms")
+        if holdFirstRestore, action == "restore", result == .success {
+            holdFirstRestore = false
+            didRestore.signal()
+            if releaseRestore.wait(timeout: .now() + 2) == .timedOut { block() }
+        }
         return result
     }
     static func recordReadback(id: CGWindowID?, start: UInt64) {
@@ -134,13 +146,19 @@ enum Fixture {
 }
 
 final class Inspector: DockItemInspecting {
+    var useLiveVisibility = false
+
     func inspectDockApp(at point: CGPoint) -> DockClickedAppSnapshot? {
         guard let app = Fixture.app else { return nil }
         let events = Fixture.events
         let count = events.filter { $0.name == "min" }.count - events.filter { $0.name == "restore" }.count
+        // 动画开始后，实际有可见窗口的时间可能早于 AppKit 完成通知。
+        let visible = useLiveVisibility
+            ? !SpaceWindowResolver.shared.onScreenWindowIDs(for: app.processIdentifier).isEmpty
+            : count < Fixture.windows.count
         return .init(
             pid: app.processIdentifier, isRunning: true, isFrontmost: true, isHidden: false,
-            hasVisibleWindowOnCurrentSpace: count < Fixture.windows.count,
+            hasVisibleWindowOnCurrentSpace: visible,
             hasMinimizedWindowOnCurrentSpace: count > 0, applicationPath: Fixture.appURL.path)
     }
 }
@@ -160,6 +178,10 @@ enum Mode: String {
     case managed
     case managedAll = "managed-all"
     case managedRetake = "managed-retake"
+    case idle, cycling, burst
+    case slowReply = "slow-reply"
+
+    var repeated: Bool { self == .idle || self == .cycling || self == .slowReply || self == .burst }
 }
 
 func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
@@ -206,7 +228,7 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
     ])
     let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
     var manual = [Int]()
-    if mode != .normal {
+    if mode != .normal && !mode.repeated {
         settings.setApplicationRule(for: Fixture.appURL, behavior: .managed)
         guard settings.configSnapshot().resolved(for: Fixture.appURL.path).managedOnly else {
             print("DIFF application rule is not active")
@@ -224,7 +246,10 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
         manual = [id]
         Fixture.requests.removeAll()
     }
-    let tap = DockEventTapService(settings: settings, inspector: Inspector(), flipper: SystemAppFlipper())
+    Fixture.holdFirstRestore = mode == .slowReply
+    let inspector = Inspector()
+    inspector.useLiveVisibility = mode.repeated
+    let tap = DockEventTapService(settings: settings, inspector: inspector, flipper: SystemAppFlipper())
     defer { tap.stop() }
     let notifications = DistributedNotificationCenter.default()
     let lock = notifications.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { _ in
@@ -240,6 +265,9 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
         let start = now()
         let interceptedUp = tap.inject(.leftMouseUp)
         if !interceptedDown || !interceptedUp { intercepted = false }
+        if mode.repeated {
+            print("Click +\(Int((start-Fixture.baseTime)*1000))ms down=\(interceptedDown) up=\(interceptedUp)")
+        }
         return start
     }
     Fixture.baseTime = now()
@@ -284,6 +312,85 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
     let pressed = now()
     let interval = Int((pressed - start) * 1000)
     let second = click()
+    if mode.repeated {
+        // 首批收起尚未结束时，两个相反请求可以合并。逐窗核对通知与最终 AX 状态，
+        // 既不要求播放无意义的中间动画，也不允许只完成一部分或先收起后弹回。
+        var coalesced = false
+        var extraClicks = 0
+        func settled(_ clickNumber: Int, minimized: Bool) -> Bool {
+            let expected = minimized ? Set(initial) : []
+            var firstBatchDone: Double?
+            let changed = wait(intercepted ? budget * 2 : budget) {
+                let events = Fixture.events
+                let restores = events.filter { $0.name == "restore" }.count
+                let balance = events.filter { $0.name == "min" }.count - restores
+                guard balance == expected.count else { return false }
+                if clickNumber != 3 || restores >= count { return true }
+                // 刚收完的瞬间，排队的第二击可能尚未开始。先留出一段稳定时间。
+                guard retap != 0, !Fixture.restoreStarted else { return false }
+                guard let since = firstBatchDone else { firstBatchDone = now(); return false }
+                return now() - since >= 0.65
+            }
+            tap.drain()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+            tap.drain()
+            var reported = Set<Int>()
+            let events = Fixture.events
+            var restores = [Int: Int]()
+            for event in events {
+                if event.name == "min", !reported.insert(event.id).inserted { return false }
+                if event.name == "restore" {
+                    guard reported.remove(event.id) != nil else { return false }
+                    restores[event.id, default: 0] += 1
+                }
+            }
+            if clickNumber == 3 { coalesced = retap != 0 && !Fixture.restoreStarted }
+            let cycles = clickNumber / 2 - (coalesced ? 1 : 0)
+            let actual = Fixture.minimizedIDs().map(Set.init)
+            print("After click \(clickNumber + extraClicks) minimized=\(reported.sorted()) AX=\(actual?.sorted() ?? [-1]) coalesced=\(coalesced)")
+            return changed && reported == expected && actual == expected && intercepted && !Fixture.refused
+                && initial.allSatisfy { restores[$0, default: 0] == cycles }
+                && (minimized || !Fixture.focus.isEmpty) && Fixture.focus.allSatisfy { $0 == initial.first }
+                && child.isRunning && !screenLocked() && !events.contains { $0.name.hasPrefix("unexpected") }
+        }
+        defer {
+            tap.drain()
+            print("AX", Fixture.requests.joined(separator: " "))
+        }
+        if mode == .idle {
+            guard settled(2, minimized: false) else { return false }
+        } else {
+            if mode == .slowReply, Fixture.didRestore.wait(timeout: .now() + 1) != .success { return false }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: max(0, second + 0.340 - now())))
+        }
+        let restored = Fixture.events.filter { $0.name == "restore" }.count
+        print("Before third +\(Int((now()-second)*1000))ms after second, restoreStarted=\(Fixture.restoreStarted) restored=\(restored)/\(count)")
+        _ = click()
+        if mode == .slowReply { Fixture.releaseRestore.signal() }
+        if mode == .burst {
+            for _ in 0..<2 {
+                RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.340))
+                let completed = Fixture.events.filter { $0.name == "restore" }.count
+                guard completed > 0, completed < count else {
+                    print("SKIP expected a partially completed restore, saw \(completed)/\(count)")
+                    return false
+                }
+                print("Repeat while restoring \(completed)/\(count)")
+                _ = click()
+                extraClicks += 1
+            }
+        }
+        guard settled(3, minimized: true) else {
+            print("DIFF did not return to fully minimized state after restore")
+            return false
+        }
+        _ = click()
+        guard settled(4, minimized: false) else { print("DIFF subsequent click did not restore all"); return false }
+        _ = click()
+        guard settled(5, minimized: true) else { print("DIFF subsequent click did not minimize all"); return false }
+        print("PASS count=\(count) mode=\(mode.rawValue) retap=\(retap) clicks=\(5 + extraClicks)")
+        return true
+    }
     wait(budget * 2) { Fixture.events.filter { $0.name == "restore" && $0.time >= second }.count >= count - manual.count }
     tap.drain()
     RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
@@ -320,8 +427,10 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
 let args = CommandLine.arguments
 guard (3...4).contains(args.count), let mode = Mode(rawValue: args.count == 4 ? args[3] : "normal"),
       let count = Int(args[1]), (([Mode.managed, .managedRetake].contains(mode) ? 2 : 1)...20).contains(count),
-      let retap = Int(args[2]), [0, 340, 595].contains(retap), mode != .managedRetake || retap == 0 else {
-    print("usage: bash Tests/NativeWindows/run.sh [1..20 0|340|595 [normal|managed-all|managed|managed-retake]]")
+      let retap = Int(args[2]), [0, 340, 595].contains(retap), mode != .managedRetake || retap == 0,
+      mode != .slowReply || (count == 1 && retap == 0),
+      mode != .burst || (count >= 10 && retap == 0) else {
+    print("usage: bash Tests/NativeWindows/run.sh [1..20 0|340|595 [normal|managed-all|managed|managed-retake|idle|cycling|slow-reply|burst]]")
     exit(2)
 }
 let passed = try probe(count: count, retap: retap, mode: mode)

@@ -62,6 +62,28 @@ extension DockEventTapService {
         precondition(done.wait(timeout: .now() + 2) == .success)
     }
 
+    func checkAfterRestore() {
+        onTapThread { [self] in
+            stateLock.lock()
+            pendingClick = PendingDockClick(
+                downLocation: .zero, downTime: 0, pid: 1, intent: .restoreFrontMinimized)
+            stateLock.unlock()
+            setDragTracking(true)
+        }
+        let baseline = MockTap.activationCount
+        verifyTapsAfterRestore()
+        onTapThread { [self] in
+            compare(pendingClick != nil && trackingDrag && MockTap.activeCount == 2
+                    && MockTap.activationCount == baseline, "restore preserves a healthy press and drag tap")
+        }
+        disableMainWithoutNotification()
+        verifyTapsAfterRestore()
+        onTapThread { [self] in
+            compare(pendingClick == nil && !trackingDrag && MockTap.activeCount == 1
+                    && MockTap.activationCount == baseline + 1, "restore recovers silent interruption and drops stale press")
+        }
+    }
+
     func checkInterruptions() {
         onTapThread { [self] in
             let main = eventTap!

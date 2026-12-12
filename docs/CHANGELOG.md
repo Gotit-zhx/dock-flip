@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.8
+
+- 修复窗口展开后，多次点按程序坞图标仍无法再次收起的问题。
+- 展开期间的多次收起请求会合并为一次。切换应用、切换桌面或暂停 DockFlip 时，取消待处理的收起请求。
+
+Fixes missed clicks after restoring windows. Repeated clicks during restoration now trigger a single minimize action. Switching apps or desktops, or pausing DockFlip, cancels the pending action.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.7
 
 - 等待辅助功能授权时逐步降低检查频率。锁屏或睡眠时暂停监听，解锁后复用正常监听。

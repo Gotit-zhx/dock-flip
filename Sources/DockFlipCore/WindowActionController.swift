@@ -72,6 +72,8 @@ public struct MinimizedRestoreResult {
     public let restoredAny: Bool
     public let expectedFrontWindow: AXUIElement?
     public let shouldReplayClick: Bool
+    // 只保留已成功写入的窗口编号，供紧接着的收起核对动画进度。
+    internal var restoredWindowIDs: Set<CGWindowID> = []
 
     public init(restoredAny: Bool, expectedFrontWindow: AXUIElement?, shouldReplayClick: Bool = true) {
         self.restoredAny = restoredAny
@@ -1355,6 +1357,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         var candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
 
         if candidates.isEmpty && listErr == .cannotComplete {
+            guard shouldContinue() else { return nil }
             usleep(35_000)
             guard shouldContinue() else { return nil }
             windowsRef = nil
@@ -1362,7 +1365,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
         }
 
-        guard !candidates.isEmpty else { return nil }
+        guard shouldContinue(), !candidates.isEmpty else { return nil }
 
         let activeSpaces = spaceResolver.activeSpaceIDs()
         guard !activeSpaces.isEmpty else { return nil }
@@ -1371,10 +1374,10 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
 
         for window in candidates {
             guard shouldContinue() else { return nil }
-            let status = inspectWindowEligibility(window)
+            let status = inspectWindowEligibility(window, shouldContinue: shouldContinue)
             // 只要存在未最小化的正常窗口或不能确认状态，交给原生 Dock。
             if status == .ignored { continue }
-            guard status == .minimized else { return nil }
+            guard status == .minimized, shouldContinue() else { return nil }
 
             let wid = spaceResolver.windowID(for: window)
             let liveSpaces = wid.map { spaceResolver.spaces(for: $0) } ?? []
@@ -1385,7 +1388,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             minimizedEntries.append((window: window, spaceID: resolvedSpace))
         }
 
-        guard !minimizedEntries.isEmpty else { return nil }
+        guard shouldContinue(), !minimizedEntries.isEmpty else { return nil }
 
         let timestamps = minimizedRegistry.lastMinimizedTimestamps(for: pid)
         guard let targetSpaceID = SpaceWindowResolver.selectMRUMinimizedSpace(
@@ -1509,29 +1512,31 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
               let windows = list as? [AXUIElement],
               !windows.contains(where: { CFEqual($0, app) }) else { return nil }
         // 下方逐窗复核实时桌面归属，这里只需核对窗口编号，不重复查所有离屏窗口的桌面。
-        guard spaceResolver.activeSpaceIDs() == activeSpaces else { return nil }
+        guard shouldContinue(), spaceResolver.activeSpaceIDs() == activeSpaces else { return nil }
         let onScreen = spaceResolver.onScreenWindowIDs(for: pid)
         let allIDs = spaceResolver.allLayerZeroWindowIDs(for: pid, fallback: onScreen)
         // 部分应用的保存表单只作为焦点对象出现，不在普通窗口列表中。
         func blocksAction(_ value: CFTypeRef?) -> Bool {
             guard let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
                   !windows.contains(where: { CFEqual($0, value) }) else { return false }
-            let status = inspectWindowEligibility(value as! AXUIElement)
+            let status = inspectWindowEligibility(value as! AXUIElement, shouldContinue: shouldContinue)
             return status == .modal || status == .uncertain
         }
+        guard shouldContinue() else { return nil }
         var focused: CFTypeRef?
         let focusResult = AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute as CFString, &focused)
-        if Self.isTransientError(focusResult) || blocksAction(focused) { return nil }
+        if !shouldContinue() || Self.isTransientError(focusResult) || blocksAction(focused) { return nil }
         // AXFocusedWindow 可能仍是文档本身。保存框内控件的 AXTopLevelUIElement 才是附着的 AXSheet。
+        guard shouldContinue() else { return nil }
         var control: CFTypeRef?
         let controlResult = AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &control)
-        if Self.isTransientError(controlResult) { return nil }
+        if !shouldContinue() || Self.isTransientError(controlResult) { return nil }
         if let control, CFGetTypeID(control) == AXUIElementGetTypeID() {
             let element = control as! AXUIElement
             AXUIElementSetMessagingTimeout(element, Self.windowActionTimeout)
             var top: CFTypeRef?
             let topResult = AXUIElementCopyAttributeValue(element, kAXTopLevelUIElementAttribute as CFString, &top)
-            if Self.isTransientError(topResult) || blocksAction(top) { return nil }
+            if !shouldContinue() || Self.isTransientError(topResult) || blocksAction(top) { return nil }
         }
         var seen = Set<CGWindowID>()
         var candidates: [CGWindowID: AXUIElement] = [:]
@@ -1543,7 +1548,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             if let wid { unverified.remove(wid) }
             let spaces = wid.map { spaceResolver.spaces(for: $0) } ?? []
             if !spaces.isEmpty && spaces.isDisjoint(with: activeSpaces) { continue }
-            let status = inspectWindowEligibility(window)
+            guard shouldContinue() else { return nil }
+            let status = inspectWindowEligibility(window, shouldContinue: shouldContinue)
             if status == .modal || status == .uncertain { return nil }
             if let wid, !seen.insert(wid).inserted {
                 candidates.removeValue(forKey: wid)
@@ -1718,7 +1724,9 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             )
         }
         let expectedFront = (mayFocus && !abortedOrTimedOut && restoredElements.count > 1) ? front : nil
-        return MinimizedRestoreResult(restoredAny: true, expectedFrontWindow: expectedFront)
+        var result = MinimizedRestoreResult(restoredAny: true, expectedFrontWindow: expectedFront)
+        result.restoredWindowIDs = restoredWindowIDs
+        return result
     }
 
     public func confirmRestoredFrontWindowIfDrifted(
@@ -1810,13 +1818,14 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         var windowsRef: CFTypeRef?
         var listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
         if listErr == .cannotComplete {
+            guard shouldContinue() else { return nil }
             usleep(35_000)
             guard shouldContinue() else { return nil }
             windowsRef = nil
             listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
         }
 
-        guard listErr == .success, let candidates = windowsRef as? [AXUIElement],
+        guard shouldContinue(), listErr == .success, let candidates = windowsRef as? [AXUIElement],
               !candidates.contains(where: { CFEqual($0, axApp) }) else { return nil }
         guard !candidates.isEmpty else { return [] }
 
@@ -1830,7 +1839,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         minimizedWindows.reserveCapacity(candidates.count)
         for window in candidates {
             guard shouldContinue() else { return nil }
-            guard let minimized = isWindowMinimized(window) else {
+            guard let minimized = isWindowMinimized(window, shouldContinue: shouldContinue) else {
                 uncertain = true
                 break
             }
@@ -1855,6 +1864,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             }
             minimizedWindows.append(window)
         }
+        guard shouldContinue() else { return nil }
         return uncertain && minimizedWindows.isEmpty ? nil : minimizedWindows
     }
 
@@ -1914,7 +1924,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         }
     }
 
-    private func isWindowMinimized(_ window: AXUIElement) -> Bool? {
+    private func isWindowMinimized(_ window: AXUIElement, shouldContinue: () -> Bool) -> Bool? {
         AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
 
         // 单属性极速判定：先仅查 kAXMinimizedAttribute（跳过无关的 AXFullScreen），仅命中最小化时校验 Role
@@ -1925,7 +1935,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         guard isMinimized else { return false }
 
         var roleRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &roleRef) == .success,
+        guard shouldContinue(), AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &roleRef) == .success,
               let role = roleRef as? String else { return nil }
         return role == kAXWindowRole
     }
@@ -2310,7 +2320,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 guard result == .success, let raw = value,
                       CFGetTypeID(raw) == AXUIElementGetTypeID() else { continue }
                 let win = raw as! AXUIElement
-                let status = inspectWindowEligibility(win)
+                guard shouldContinue() else { return snapshot([]) }
+                let status = inspectWindowEligibility(win, shouldContinue: shouldContinue)
                 if status == .minimized {
                     hasAlreadyMinimizedWindow = evaluateSpaceForMinimizedWindow(win)
                     continue
@@ -2326,12 +2337,15 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         }
 
         // 2. allWindows 极速路径（或 frontWindowOnly 回退）：先 1 次 IPC 拉取 kAXWindowsAttribute
+        guard shouldContinue() else { return snapshot([]) }
         var windowsRef: CFTypeRef?
         var listErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
         var candidates = (listErr == .success) ? (windowsRef as? [AXUIElement] ?? []) : []
 
+        // 每次 AX 读取都可能等到超时。用户已发起新操作时，不再串行追加兼容查询。
         func appendFocusedAndMainIfNeeded() {
             for attr in [kAXFocusedWindowAttribute as CFString, kAXMainWindowAttribute as CFString] {
+                guard shouldContinue() else { return }
                 var value: CFTypeRef?
                 if AXUIElementCopyAttributeValue(axApp, attr, &value) == .success,
                    let raw = value,
@@ -2350,6 +2364,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 appendFocusedAndMainIfNeeded()
             }
             if candidates.isEmpty && (listErr == .cannotComplete || listErr == .success) {
+                guard shouldContinue() else { return snapshot([]) }
                 usleep(35_000)
                 guard shouldContinue() else { return snapshot([]) }
                 windowsRef = nil
@@ -2367,7 +2382,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         eligible.reserveCapacity(candidates.count)
         for window in candidates {
             guard shouldContinue() else { break }
-            let status = inspectWindowEligibility(window)
+            let status = inspectWindowEligibility(window, shouldContinue: shouldContinue)
             if status == .modal {
                 // 已明确在其他桌面的对话框不影响本桌面。当前确认任务或无法判断的附属表单需要保留。
                 if currentSpaceOnly, let id = spaceResolver.windowID(for: window) {
@@ -2405,8 +2420,9 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         }
 
         // 多窗场景下将当前焦点/主窗口置顶到索引 0，兼容部分 Electron/Chromium/Qt 应用 kAXWindows 未严格按 Z 序返回的情况
-        if eligible.count > 1, shouldContinue() {
+        if eligible.count > 1 {
             for attr in [kAXFocusedWindowAttribute as CFString, kAXMainWindowAttribute as CFString] {
+                guard shouldContinue() else { return snapshot([]) }
                 var value: CFTypeRef?
                 if AXUIElementCopyAttributeValue(axApp, attr, &value) == .success,
                    let raw = value,
@@ -2435,7 +2451,9 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
     }
 
     /// 不支持批量查询时才逐项读取。超时或窗口已关闭时，不能将未知状态当成可写窗口。
-    private func inspectWindowEligibility(_ window: AXUIElement, requireMinimizedState: Bool = false) -> WindowEligibility {
+    private func inspectWindowEligibility(
+        _ window: AXUIElement, requireMinimizedState: Bool = false, shouldContinue: () -> Bool = { true }
+    ) -> WindowEligibility {
         AXUIElementSetMessagingTimeout(window, Self.windowActionTimeout)
         var valuesRef: CFArray?
         let result = AXUIElementCopyMultipleAttributeValues(window, Self.windowEligibilityAttributeNames, [], &valuesRef)
@@ -2455,12 +2473,13 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         var minimized: CFTypeRef?
         var role: CFTypeRef?
         var modal: CFTypeRef?
-        if Self.isTransientError(AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &fullScreen))
-            || Self.isTransientError(AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minimized))
-            || Self.isTransientError(AXUIElementCopyAttributeValue(window, kAXModalAttribute as CFString, &modal))
-            || Self.isTransientError(AXUIElementCopyAttributeValue(window, kAXRoleAttribute as CFString, &role)) {
-            return .uncertain
+        func read(_ attribute: CFString, _ value: inout CFTypeRef?) -> Bool {
+            shouldContinue() && !Self.isTransientError(AXUIElementCopyAttributeValue(window, attribute, &value))
         }
+        guard read("AXFullScreen" as CFString, &fullScreen),
+              read(kAXMinimizedAttribute as CFString, &minimized),
+              read(kAXModalAttribute as CFString, &modal),
+              read(kAXRoleAttribute as CFString, &role) else { return .uncertain }
         if (role as? String) == kAXApplicationRole { return .uncertain }
         if (role as? String) == kAXSheetRole || (modal as? NSNumber)?.boolValue == true { return .modal }
         if let role = role as? String, role != (kAXWindowRole as String) { return .ignored }

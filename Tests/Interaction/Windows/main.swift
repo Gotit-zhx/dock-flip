@@ -937,4 +937,59 @@ _ = flipper.restoreOtherSpaceMRUMinimizedWindows(pid: pid, prefetched: currentOt
 })
 check("W-S06 other-space restore never follows a member moved out of the selected group",
       s.calls == ["res(802)"] && s.minimized == [801] && s.focus.isEmpty)
+
+// Cancellation can arrive during any single synchronous AX request.
+for limit in 1...2 {
+    reset()
+    s.windowListTimeout = true
+    let stale = flipper.prefetchMinimizableWindows(
+        pid: pid, scope: .allWindows, currentSpaceOnly: true, shouldContinue: { s.reads.count < limit })
+    check("W-T01 cancelled list fallback stops at read \(limit)", stale == nil &&
+          s.reads == Array(["AXWindows", "AXFocusedWindow"].prefix(limit)) && s.calls.isEmpty, "\(s.reads)")
+}
+reset()
+let cancelledFront = flipper.prefetchMinimizableWindows(
+    pid: pid, scope: .frontWindowOnly, currentSpaceOnly: true, shouldContinue: { s.reads.isEmpty })
+check("W-T02 cancelled focused-window lookup skips eligibility", cancelledFront == nil &&
+      s.reads == ["AXFocusedWindow"], "\(s.reads)")
+reset()
+s.focused = 999
+let cancelledOrder = flipper.prefetchMinimizableWindows(
+    pid: pid, scope: .allWindows, currentSpaceOnly: true, shouldContinue: { !s.reads.contains("AXFocusedWindow") })
+check("W-T03 cancelled window ordering skips main-window query", cancelledOrder == nil &&
+      s.reads.last == "AXFocusedWindow", "\(s.reads)")
+reset()
+s.batchUnsupported = true
+let cancelledBatch = flipper.prefetchMinimizableWindows(
+    pid: pid, scope: .allWindows, currentSpaceOnly: true, shouldContinue: { !s.reads.contains("AXFullScreen") })
+check("W-T04 cancelled individual fallback stops before the next attribute", cancelledBatch == nil &&
+      s.reads == ["AXWindows", "batch", "AXFullScreen"], "\(s.reads)")
+reset()
+s.batchUnsupported = true
+minimize()
+check("W-T05 active individual fallback still minimizes in order", s.calls == ["min(502)", "min(501)", "min(503)"])
+reset()
+s.minimized = [501]
+let cancelledRestore = flipper.prefetchMinimizedWindowsForRestore(
+    pid: pid, currentSpaceOnly: true, shouldContinue: { s.reads.count < 2 })
+check("W-T06 cancelled minimized query skips role and cannot imply empty", cancelledRestore == nil &&
+      s.reads == ["AXWindows", "AXMinimized"], "\(s.reads)")
+reset()
+s.windows = []
+let cancelledEmpty = flipper.prefetchMinimizedWindowsForRestore(
+    pid: pid, currentSpaceOnly: true, shouldContinue: { s.reads.isEmpty })
+check("W-T07 cancelled empty list cannot imply native replay", cancelledEmpty == nil && s.reads == ["AXWindows"])
+reset()
+s.windows = [801]
+s.minimized = [801]
+let cancelledOther = flipper.prefetchOtherSpaceMRUMinimizedWindows(
+    pid: pid, shouldContinue: { s.reads.count < 2 })
+check("W-T08 cancelled other-space result is discarded", cancelledOther == nil && s.reads == ["AXWindows", "batch"])
+reset()
+_ = minimizeManaged()
+s.reads = []
+s.calls = []
+let cancelledManaged = flipper.restoreManagedWindows(pid: pid, shouldContinue: { s.reads.count < 2 })
+check("W-T09 cancelled managed discovery skips focused control", !cancelledManaged.restoredAny &&
+      s.calls.isEmpty && s.reads == ["AXWindows", "AXFocusedWindow"], "\(s.reads)")
 finish()

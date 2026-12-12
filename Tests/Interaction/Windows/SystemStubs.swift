@@ -49,6 +49,8 @@ struct State {
     var frontPID = pid
     var loseFocusWhenReading: String?
     var windowListTimeout = false
+    var reads: [String] = []
+    var batchUnsupported = false
 }
 var s = State()
 class StubApp {
@@ -79,6 +81,8 @@ func MockCopyMultipleAttributeValues(
     _ element: AXUIElement, _ attrs: CFArray, _ options: AXCopyMultipleAttributeOptions, _ result: inout CFArray?
 ) -> AXError {
     let w = id(element)
+    s.reads.append("batch")
+    if s.batchUnsupported { return .attributeUnsupported }
     if w == s.interruptedEligibility, s.calls.count >= 2 {
         s.interruptedReads += 1
         if s.interruptedReads == 1 { return .cannotComplete }
@@ -98,6 +102,7 @@ func MockCopyMultipleAttributeValues(
 }
 func MockCopyAttributeValue(_ element: AXUIElement, _ name: CFString, _ result: inout CFTypeRef?) -> AXError {
     let w = id(element)
+    s.reads.append(name as String)
     if name as String == s.loseFocusWhenReading { s.frontPID = pid - 1 }
     switch name as String {
     case kAXWindowsAttribute where s.windowListTimeout: return .cannotComplete
