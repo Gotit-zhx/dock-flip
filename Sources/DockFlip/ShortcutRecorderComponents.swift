@@ -13,6 +13,8 @@ final class ShortcutRecorderController: ObservableObject {
     private var eventMonitor: Any?
     private weak var settings: DockFlipSettings?
     private var onSuspendGlobalHotKey: ((Bool) -> Void)?
+    private var tryRegister: ((KeyCombo) -> Bool)?
+    private var enabledSubscription: AnyCancellable?
 
     deinit {
         if let monitor = eventMonitor {
@@ -20,9 +22,20 @@ final class ShortcutRecorderController: ObservableObject {
         }
     }
 
-    func attach(settings: DockFlipSettings, onSuspendGlobalHotKey: ((Bool) -> Void)?) {
+    func attach(
+        settings: DockFlipSettings,
+        onSuspendGlobalHotKey: ((Bool) -> Void)?,
+        tryRegister: ((KeyCombo) -> Bool)? = nil
+    ) {
         self.settings = settings
         self.onSuspendGlobalHotKey = onSuspendGlobalHotKey
+        self.tryRegister = tryRegister
+        enabledSubscription = settings.$enableSettingsHotKey.dropFirst().sink { [weak self] enabled in
+            guard !enabled else { return }
+            // 此时 @Published 尚未写回新值，不能按旧值重新注册。
+            self?.stopRecording(resumeHotKey: false)
+            self?.clearFeedback()
+        }
     }
 
     func toggleRecording() {
@@ -34,6 +47,7 @@ final class ShortcutRecorderController: ObservableObject {
     }
 
     func startRecording() {
+        guard settings?.enableSettingsHotKey == true else { return }
         stopRecording()
         isRecordingGlobalHotKey = true
         liveModifierPreview = []
@@ -46,7 +60,7 @@ final class ShortcutRecorderController: ObservableObject {
         }
     }
 
-    func stopRecording() {
+    func stopRecording(resumeHotKey: Bool = true) {
         if let monitor = eventMonitor {
             NSEvent.removeMonitor(monitor)
             eventMonitor = nil
@@ -54,7 +68,7 @@ final class ShortcutRecorderController: ObservableObject {
         if isRecordingGlobalHotKey {
             isRecordingGlobalHotKey = false
             liveModifierPreview = []
-            onSuspendGlobalHotKey?(false)
+            if resumeHotKey { onSuspendGlobalHotKey?(false) }
         }
     }
 
@@ -68,15 +82,31 @@ final class ShortcutRecorderController: ObservableObject {
         clearFeedback()
     }
 
-    func resetGlobalSettingsHotKey() {
+    @discardableResult
+    func resetGlobalSettingsHotKey() -> Bool {
         stopRecording()
-        clearFeedback()
-        settings?.settingsHotKey = .defaultSettingsHotKey
-        settings?.enableSettingsHotKey = true
+        return applyCandidate(.defaultSettingsHotKey)
+    }
+
+    private func applyCandidate(_ combo: KeyCombo) -> Bool {
+        guard let settings else { return false }
+        let check = ShortcutConflictDetector.validateGlobalSettingsHotKey(combo)
+        feedbackResult = check
+        guard check.severity != .blocking else { return false }
+        guard tryRegister?(combo) ?? true else {
+            feedbackResult = ShortcutConflictResult(
+                severity: .blocking,
+                message: L10n.format("conflict.global_unchanged", combo.displayString)
+            )
+            return false
+        }
+        settings.settingsHotKey = combo
+        if !settings.enableSettingsHotKey { settings.enableSettingsHotKey = true }
+        return true
     }
 
     private func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
-        guard isRecordingGlobalHotKey, let settings = settings else {
+        guard isRecordingGlobalHotKey, settings?.enableSettingsHotKey == true else {
             return event
         }
 
@@ -97,12 +127,8 @@ final class ShortcutRecorderController: ObservableObject {
                 return nil
             }
             let combo = KeyCombo(keyCode: code, modifiers: currentModifiers)
-            let check = ShortcutConflictDetector.validateGlobalSettingsHotKey(combo)
             stopRecording()
-            feedbackResult = check
-            if check.severity != .blocking {
-                settings.settingsHotKey = combo
-            }
+            _ = applyCandidate(combo)
             return nil
         }
 
@@ -119,81 +145,64 @@ final class ShortcutRecorderController: ObservableObject {
     }
 }
 
-/// 可点击录制的快捷键胶囊控件
+/// 使用原生按钮保持焦点环、键盘操作和禁用状态与设置表单一致。
 struct ShortcutRecorderButton: View {
     let keys: [String]
     let placeholder: String
     let isRecording: Bool
     let recordingHint: String
     let onTap: () -> Void
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    private var spokenValue: Text {
+        if isRecording { return Text(recordingHint).speechAlwaysIncludesPunctuation() }
+        if keys.isEmpty { return Text(placeholder) }
+        return Text(verbatim: keys.joined(separator: " ")).speechAlwaysIncludesPunctuation()
+    }
 
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 if isRecording {
-                    Circle()
-                        .fill(Color.accentColor)
-                        .frame(width: 6, height: 6)
                     Text(recordingHint)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(Color.accentColor)
+                    Image(systemName: "escape")
+                        .accessibilityHidden(true)
                 } else if keys.isEmpty {
                     Text(placeholder)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(.secondary)
                 } else {
                     KeycapComboBadge(keys: keys)
                 }
             }
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .frame(minWidth: 88, minHeight: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(isRecording ? Color.accentColor.opacity(0.10) : Color.primary.opacity(0.04))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(
-                                isRecording ? Color.accentColor : Color.primary.opacity(0.14),
-                                lineWidth: isRecording ? 1.2 : 0.75
-                            )
-                    )
-            )
-            .contentShape(Rectangle())
+            // 给两种语言的录制提示都留出空间，按下修饰键时不挪动旁边的控件。
+            .frame(minWidth: 120)
+            .fixedSize()
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+        .tint(isRecording && contrast != .increased ? Color.accentColor : nil)
+        .help(L10n.string(isRecording ? "shortcuts.recording.cancel" : "shortcuts.recording.label"))
+        .accessibilityLabel(L10n.string("shortcuts.recording.label"))
+        .accessibilityValue(spokenValue)
+        .accessibilityHint(isRecording ? L10n.string("shortcuts.recording.cancel") : "")
     }
 }
 
-/// 冲突/提示反馈横幅
+/// 图标区分提示类型，正文保持系统文字对比度。
 struct ShortcutFeedbackBanner: View {
     let result: ShortcutConflictResult
 
     var body: some View {
         if let message = result.message, result.severity != .none {
-            let tint: Color = result.severity == .blocking ? .red : .orange
-            let symbol = result.severity == .blocking ? "exclamationmark.triangle.fill" : "info.circle.fill"
-            HStack(alignment: .top, spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11))
-                    .foregroundStyle(tint)
-                    .padding(.top, 1)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: result.severity == .blocking ? "exclamationmark.triangle" : "info.circle")
+                    .accessibilityHidden(true)
                 Text(message)
-                    .font(.system(size: 11))
-                    .foregroundStyle(tint)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
+            .font(.callout)
+            .foregroundStyle(.primary)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(tint.opacity(0.09))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(tint.opacity(0.22), lineWidth: 0.6)
-                    )
-            )
+            .accessibilityElement(children: .combine)
         }
     }
 }

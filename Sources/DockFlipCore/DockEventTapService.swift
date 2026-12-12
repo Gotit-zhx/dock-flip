@@ -29,8 +29,8 @@ private func monotonicUptimeSeconds() -> TimeInterval {
 /// 全局鼠标左键 CGEventTap 服务（独立高优先级 HID 线程 + 抬起触发 + 拖拽/长按保护 + 极低唤醒）
 ///
 /// 交互与稳定性设计：
-/// - **完整保留图标拖拽与长按**：按下 `leftMouseDown` 时不吞并事件，让 macOS Dock 正常响应图标拖动排序或长按菜单；
-///   仅在鼠标原地抬起（移动 ≤ 14pt 且按住 ≤ 0.45s）后才执行隐藏或最小化
+/// - 仅在同一图标抬起（移动 ≤ 14pt 且按住 ≤ 0.45s）后执行隐藏或最小化。
+///   当前桌面模式下成对接管点击，检测到拖动或长按时向 Dock 重放按下。
 /// - **零竞态事件成对捕获**：常驻主 Tap 同时订阅 `leftMouseDown` 与 `leftMouseUp`，彻底消除动态启用第二个 Tap
 ///   在触控板轻点/快速点击时丢失 `leftMouseUp` 的竞态；无待确认状态时 `leftMouseUp` 仅需纳秒级直接放行
 /// - **按需零冗余拖动追踪**：`leftMouseDragged` 辅助 Tap 平时完全禁用（0 唤醒），仅在手指按在当前前台应用 Dock 图标上的短暂瞬间启用
@@ -113,10 +113,36 @@ public final class DockEventTapService {
 
     /// 每次新的 leftMouseDown 递增，用于在新点击到来时立刻取消尚未执行的延迟收起或回弹校验
     private var flipGeneration: UInt64 = 0
-    /// 批量还原生命周期代际号（仅在暂停、停止或发起新的收起动作时递增，避免用户双击打开最小化应用时误取消还原）
+    /// 从识别图标到收起任务开始前，曾经切走又切回也应取消。已提交的同目标激活不算切走。
+    private var foregroundGeneration: UInt64 = 0
+    private var queuedFlipPID: pid_t?
+    /// 连点同一图标不打断已提交的还原，转向其他目标、切桌面或暂停则作废。
     private var restoreLifecycleGeneration: UInt64 = 0
+    private var restoreTargetPID: pid_t?
+    private var restoreFollowsDock = false
+
+    /// 仅跟踪由本服务发起的当前桌面多窗收起。窗口回执只在串行 actionQueue 读写。
+    private final class MinimizeBatch {
+        let pid: pid_t
+        let count: Int
+        let config: DockFlipConfig
+        let deadline: TimeInterval
+        var minimized: [AXUIElement] = []
+
+        init(pid: pid_t, count: Int, started: TimeInterval, config: DockFlipConfig) {
+            self.config = config
+            self.pid = pid
+            self.count = count
+            // 用时间限制陈旧请求的寿命，是否还原仍取决于每个窗口的实际状态。
+            self.deadline = started + min(8, max(1.2, Double(count) * 0.5))
+        }
+    }
+    // 同一应用的下一击可等待这一批写完。切走、暂停或换桌面会立即取消后续写入。
+    private var activeBatch: MinimizeBatch?
+    private var lastMinimizeBatch: MinimizeBatch?
+    private var pendingReverse: MinimizeBatch?
     /// 当前尚未抬起确认的预取容器（一旦抬起确认便移交所有权并置空，后续连点互不干扰）
-    private var pendingRestorePrefetch: PrefetchBox<[AXUIElement]>?
+    private var pendingRestorePrefetch: PrefetchBox<[AXUIElement]?>?
     private var pendingOtherSpaceRestorePrefetch: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
     private var pendingMinimizePrefetch: PrefetchBox<PrefetchedMinimizeSnapshot>?
     /// 正在执行中的单 PID 互斥集合，防止连点时对同一应用叠加重复 AX 收起操作
@@ -155,6 +181,8 @@ public final class DockEventTapService {
     private let actionQueue = DispatchQueue(label: "com.dockflip.action", qos: .userInteractive)
 
     public var onAccessibilityRevoked: (() -> Void)?
+    /// 系统禁用监听器或健康检查改变其可用状态时，在主线程通知界面。
+    public var onHealthChanged: ((Bool) -> Void)?
     public var onAppFlipped: ((pid_t, FlipAction) -> Void)?
 
     public var isRunning: Bool {
@@ -202,7 +230,29 @@ public final class DockEventTapService {
         guard pid > 0 else { return }
         let now = monotonicUptimeSeconds()
         stateLock.lock()
+        if queuedFlipPID != pid { foregroundGeneration &+= 1 }
         decisionEngine.recordApplicationActivated(pid: pid, at: now)
+        cancelUnrelatedActionsLocked(target: pid)
+        stateLock.unlock()
+    }
+
+    /// 明确由系统处理的跨桌面点击可继续。其余旧手势不能在新桌面重放或夺回焦点。
+    public func recordActiveSpaceChanged() {
+        stateLock.lock()
+        if pendingClick?.intent != .restoreOtherSpaceMRUMinimized {
+            flipGeneration &+= 1
+            queuedFlipPID = nil
+            pendingClick = nil
+            pendingReverse = nil
+            pendingRestorePrefetch?.cancel()
+            pendingMinimizePrefetch?.cancel()
+        }
+        activeBatch = nil
+        lastMinimizeBatch = nil
+        if !restoreFollowsDock {
+            restoreLifecycleGeneration &+= 1
+            restoreTargetPID = nil
+        }
         stateLock.unlock()
     }
 
@@ -217,87 +267,57 @@ public final class DockEventTapService {
 
     @discardableResult
     public func start() -> Bool {
-        guard Self.isAccessibilityTrusted() else {
+        guard settings.configSnapshot().isEnabled, Self.isAccessibilityTrusted() else {
+            setPaused(true)
             return false
         }
-
-        if isRunning {
+        tapLifecycleLock.lock()
+        isPausedState = false
+        let running = tapActive
+        tapLifecycleLock.unlock()
+        if running {
             ensureHealthy()
             return true
         }
 
-        guard let runLoop = ensureTapRunLoop() else {
-            return false
-        }
-
+        guard let runLoop = ensureTapRunLoop() else { return false }
         let semaphore = DispatchSemaphore(value: 0)
-        var started = false
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-            if let self = self {
-                started = self.installTaps(on: runLoop)
-            }
-            semaphore.signal()
+            defer { semaphore.signal() }
+            guard let self, self.currentTapRunLoop() === runLoop else { return }
+            self.activateTaps(on: runLoop)
         }
         CFRunLoopWakeUp(runLoop)
-        _ = semaphore.wait(timeout: .now() + 1.5)
-
-        if started {
-            startHealthTimer()
-        } else {
+        guard semaphore.wait(timeout: .now() + 1.5) == .success, isRunning else {
             stopTapRunLoopIfIdle()
+            return false
         }
-        return started
+        startHealthTimer()
+        return true
     }
 
     public func setPaused(_ paused: Bool) {
+        guard paused else {
+            _ = start()
+            return
+        }
         tapLifecycleLock.lock()
-        isPausedState = paused
+        let wasPaused = isPausedState
+        isPausedState = true
+        tapActive = false
         let runLoop = tapRunLoop
-        let active = tapActive
         tapLifecycleLock.unlock()
+        guard !wasPaused else { return }
 
-        if paused {
-            stopHealthTimer()
-            if let rl = runLoop {
-                CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-                    guard let self = self else { return }
-                    if let tap = self.eventTap { CGEvent.tapEnable(tap: tap, enable: false) }
-                    if let dragTap = self.dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
-                }
-                CFRunLoopWakeUp(rl)
+        cancelPendingActions()
+        stopHealthTimer()
+        if let runLoop {
+            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                guard let self, self.currentTapRunLoop() === runLoop, self.isPaused() else { return }
+                if let tap = self.eventTap { CGEvent.tapEnable(tap: tap, enable: false) }
+                if let dragTap = self.dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
             }
-            stateLock.lock()
-            flipGeneration &+= 1
-            restoreLifecycleGeneration &+= 1
-            let staleRestoreBox = pendingRestorePrefetch
-            let staleOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-            let staleMinimizeBox = pendingMinimizePrefetch
-            pendingRestorePrefetch = nil
-            pendingOtherSpaceRestorePrefetch = nil
-            pendingMinimizePrefetch = nil
-            pendingClick = nil
-            swallowedMouseDownLocation = nil
-            inFlightFlipPIDs.removeAll()
-            suppressSelfReopenUntil = 0
-            selfFlipCompleted = false
-            pendingSelfFlipGeneration = nil
-            decisionEngine.reset()
-            stateLock.unlock()
-            staleRestoreBox?.cancel()
-            staleOtherSpaceRestoreBox?.cancel()
-            staleMinimizeBox?.cancel()
-        } else {
-            if active, let rl = runLoop {
-                CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-                    guard let self = self else { return }
-                    if let tap = self.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
-                    if let dragTap = self.dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
-                }
-                CFRunLoopWakeUp(rl)
-                startHealthTimer()
-            } else {
-                _ = start()
-            }
+            CFRunLoopWakeUp(runLoop)
         }
     }
 
@@ -310,10 +330,12 @@ public final class DockEventTapService {
     }
 
     public func stop() {
+        cancelPendingActions()
         stopHealthTimer()
 
         let existingRunLoop: CFRunLoop?
         tapLifecycleLock.lock()
+        isPausedState = true
         existingRunLoop = tapRunLoop
         tapRunLoop = nil
         tapThread = nil
@@ -330,10 +352,19 @@ public final class DockEventTapService {
             CFRunLoopWakeUp(runLoop)
             _ = semaphore.wait(timeout: .now() + 1.0)
         }
+    }
 
+    /// 暂停、休眠或切换登录会话后，不应执行旧手势排队的窗口操作。
+    public func cancelPendingActions() {
         stateLock.lock()
         flipGeneration &+= 1
+        queuedFlipPID = nil
         restoreLifecycleGeneration &+= 1
+        restoreTargetPID = nil
+        restoreFollowsDock = false
+        activeBatch = nil
+        lastMinimizeBatch = nil
+        pendingReverse = nil
         let staleRestoreBox = pendingRestorePrefetch
         let staleOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
         let staleMinimizeBox = pendingMinimizePrefetch
@@ -341,7 +372,7 @@ public final class DockEventTapService {
         pendingOtherSpaceRestorePrefetch = nil
         pendingMinimizePrefetch = nil
         pendingClick = nil
-        swallowedMouseDownLocation = nil
+        // 已吞掉的按下仍需配对丢弃在途的抬起。若系统直接停掉监听，新按下会清除该标记。
         inFlightFlipPIDs.removeAll()
         suppressSelfReopenUntil = 0
         selfFlipCompleted = false
@@ -430,7 +461,7 @@ public final class DockEventTapService {
 
     private func setTapActive(_ active: Bool) {
         tapLifecycleLock.lock()
-        tapActive = active
+        tapActive = active && !isPausedState && tapRunLoop != nil
         tapLifecycleLock.unlock()
     }
 
@@ -439,6 +470,20 @@ public final class DockEventTapService {
         let paused = isPausedState
         tapLifecycleLock.unlock()
         return paused
+    }
+
+    private func activateTaps(on runLoop: CFRunLoop, forceReinstall: Bool = false) {
+        guard settings.configSnapshot().isEnabled, !isPaused() else { return }
+        if !forceReinstall, let tap = eventTap, CFMachPortIsValid(tap) {
+            if !CGEvent.tapIsEnabled(tap: tap) {
+                CGEvent.tapEnable(tap: tap, enable: true)
+            }
+            if CGEvent.tapIsEnabled(tap: tap) {
+                setTapActive(true)
+                return
+            }
+        }
+        _ = installTaps(on: runLoop)
     }
 
     private func installTaps(on runLoop: CFRunLoop) -> Bool {
@@ -504,6 +549,10 @@ public final class DockEventTapService {
         let shouldEnableNow = settings.configSnapshot().isEnabled && !isPaused()
         CFRunLoopAddSource(runLoop, source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: shouldEnableNow)
+        guard shouldEnableNow, CGEvent.tapIsEnabled(tap: tap) else {
+            teardownTaps(on: runLoop)
+            return false
+        }
 
         // 2. 按需拖动追踪 Tap：仅监听 leftMouseDragged，平时完全禁用（0 唤醒），仅在按下当前前台应用 Dock 图标期间短暂启用
         let dragMask = CGEventMask(1 << UInt64(CGEventType.leftMouseDragged.rawValue))
@@ -585,51 +634,35 @@ public final class DockEventTapService {
         }
     }
 
+    private func reportHealthChange() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isPaused() else { return }
+            self.onHealthChanged?(self.isRunning)
+        }
+    }
+
     private func performHealthCheckOnHealthQueue(forceReinstall: Bool) {
+        guard settings.configSnapshot().isEnabled, !isPaused(), let runLoop = currentTapRunLoop() else { return }
         let now = monotonicUptimeSeconds()
-        if !forceReinstall && (now - lastHealthCheckTimestamp) < minHealthCheckInterval {
+        if !forceReinstall && isRunning && (now - lastHealthCheckTimestamp) < minHealthCheckInterval {
             return
         }
         lastHealthCheckTimestamp = now
 
-        guard settings.configSnapshot().isEnabled && !isPaused() else { return }
-
-        if !Self.isAccessibilityTrusted() {
-            if isRunning {
-                healthTimer?.cancel()
-                healthTimer = nil
-                if let runLoop = currentTapRunLoop() {
-                    CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-                        self?.teardownTaps(on: runLoop)
-                    }
-                    CFRunLoopWakeUp(runLoop)
-                } else {
-                    setTapActive(false)
-                }
-                DispatchQueue.main.async { [weak self] in
-                    self?.onAccessibilityRevoked?()
-                }
+        guard Self.isAccessibilityTrusted() else {
+            setPaused(true)
+            DispatchQueue.main.async { [weak self] in
+                self?.onAccessibilityRevoked?()
             }
             return
         }
-
-        guard let runLoop = currentTapRunLoop(), isRunning else {
-            return
-        }
-
         CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-            guard let self = self else { return }
-            if forceReinstall || self.eventTap == nil {
-                self.teardownTaps(on: runLoop)
-                guard Self.isAccessibilityTrusted() else { return }
-                _ = self.installTaps(on: runLoop)
-                return
+            guard let self, self.currentTapRunLoop() === runLoop, !self.isPaused() else { return }
+            let previouslyRunning = self.isRunning
+            self.activateTaps(on: runLoop, forceReinstall: forceReinstall)
+            if previouslyRunning != self.isRunning {
+                self.reportHealthChange()
             }
-
-            if let tap = self.eventTap, !CGEvent.tapIsEnabled(tap: tap) {
-                CGEvent.tapEnable(tap: tap, enable: true)
-            }
-
             self.stateLock.lock()
             let hasPending = (self.pendingClick != nil)
             self.stateLock.unlock()
@@ -654,7 +687,27 @@ public final class DockEventTapService {
         return gen
     }
 
-    private func postSyntheticMouseEvent(type: CGEventType, at location: CGPoint) {
+    private func cancelUnrelatedActionsLocked(target: pid_t?) {
+        if restoreTargetPID != nil && restoreTargetPID != target {
+            restoreLifecycleGeneration &+= 1
+            restoreTargetPID = nil
+        }
+        if activeBatch?.pid != target {
+            activeBatch = nil
+        }
+        if lastMinimizeBatch?.pid != target {
+            lastMinimizeBatch = nil
+        }
+        if let pending = pendingClick, pending.pid != target {
+            pendingClick = nil
+            pendingReverse = nil
+            pendingRestorePrefetch?.cancel()
+            pendingOtherSpaceRestorePrefetch?.cancel()
+            pendingMinimizePrefetch?.cancel()
+        }
+    }
+
+    private func postSyntheticMouseEvent(type: CGEventType, at location: CGPoint, flags: CGEventFlags = []) {
         stateLock.lock()
         let tapLoc = activeTapLocation
         stateLock.unlock()
@@ -666,18 +719,38 @@ public final class DockEventTapService {
         ) else {
             return
         }
+        synthetic.flags = flags
         synthetic.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagicTag)
         synthetic.post(tap: tapLoc)
     }
 
-    private func disableDragTrackTapAsync() {
-        guard let rl = currentTapRunLoop() else { return }
-        CFRunLoopPerformBlock(rl, CFRunLoopMode.commonModes.rawValue) { [weak self] in
-            if let dragTap = self?.dragTrackTap {
-                CGEvent.tapEnable(tap: dragTap, enable: false)
+    private func scheduleLongPress(generation: UInt64, downTime: TimeInterval) {
+        let delay = downTime + DockClickDecisionEngine.defaultMaxClickDurationSeconds - monotonicUptimeSeconds()
+        // 窗口查询可以阻塞 actionQueue；长按判定只依赖鼠标时间，须能独立交还 Dock。
+        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
+            guard let self = self else { return }
+            if let runLoop = self.currentTapRunLoop() {
+                CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                    self?.releaseLongPress(generation: generation)
+                }
+                CFRunLoopWakeUp(runLoop)
+            } else {
+                self.releaseLongPress(generation: generation)
             }
         }
-        CFRunLoopWakeUp(rl)
+    }
+
+    private func releaseLongPress(generation: UInt64) {
+        stateLock.lock()
+        guard flipGeneration == generation, pendingClick != nil, let downLoc = swallowedMouseDownLocation else {
+            stateLock.unlock()
+            return
+        }
+        swallowedMouseDownLocation = nil
+        cancelUnrelatedActionsLocked(target: nil)
+        stateLock.unlock()
+        if let dragTap = dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
+        postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
     }
 
     // MARK: - 按下记录 + 抬起触发（保序零竞态 + 完整支持拖动与长按）
@@ -686,6 +759,10 @@ public final class DockEventTapService {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             if let tap = eventTap, settings.configSnapshot().isEnabled && !isPaused() {
                 CGEvent.tapEnable(tap: tap, enable: true)
+                if !CGEvent.tapIsEnabled(tap: tap) {
+                    setTapActive(false)
+                    reportHealthChange()
+                }
             }
             return Unmanaged.passUnretained(event)
         }
@@ -705,13 +782,21 @@ public final class DockEventTapService {
         return Unmanaged.passUnretained(event)
     }
 
+    // 真实输入使用硬件时间戳，时间戳为空的合成事件在任何 AX 查询前取时。
+    private func eventTime(_ event: CGEvent) -> TimeInterval {
+        event.timestamp == 0 ? monotonicUptimeSeconds() : Double(event.timestamp) / 1_000_000_000
+    }
+
     private func handleLeftMouseDownEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         let location = event.location
+        let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
 
         // 单次加锁同时推进代际号（取消未执行的延迟操作/回弹校验）、清理残留态、完成 O(1) Dock 边缘预过滤
         stateLock.lock()
         flipGeneration &+= 1
         let downGeneration = flipGeneration
+        queuedFlipPID = nil
+        let foregroundAtPress = foregroundGeneration
         let abandonedRestoreBox = pendingRestorePrefetch
         let abandonedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
         let abandonedMinimizeBox = pendingMinimizePrefetch
@@ -726,10 +811,10 @@ public final class DockEventTapService {
             pendingSelfFlipGeneration = nil
         }
         let hadPending = (pendingClick != nil)
-        if hadPending {
-            pendingClick = nil
-        }
+        pendingClick = nil
+        pendingReverse = nil
         let inDockZone = dockZones.isEmpty || DockHitZoneTester.contains(point: location, in: dockZones)
+        if modified || !inDockZone { cancelUnrelatedActionsLocked(target: nil) }
         stateLock.unlock()
 
         abandonedRestoreBox?.cancel()
@@ -740,41 +825,26 @@ public final class DockEventTapService {
             CGEvent.tapEnable(tap: dragTap, enable: false)
         }
 
-        // 第 1 层（纯寄存器，零锁零分配）：修饰键点击直接放行（不再因 clickCount > 1 封杀连续翻转切换）
-        if !event.flags.intersection(Self.relevantModifiersMask).isEmpty {
-            return Unmanaged.passUnretained(event)
-        }
+        guard !modified, inDockZone else { return Unmanaged.passUnretained(event) }
+        let global = settings.configSnapshot()
+        guard global.isEnabled, !isPaused() else { return Unmanaged.passUnretained(event) }
+        let now = eventTime(event)
         let clickCount = event.getIntegerValueField(.mouseEventClickState)
 
-        // 第 2 层：99%+ 非 Dock 区域点击直接放行
-        if !inDockZone {
-            return Unmanaged.passUnretained(event)
-        }
-
-        // 第 3 层：检查总开关
-        let config = settings.configSnapshot()
-        guard config.isEnabled else {
-            return Unmanaged.passUnretained(event)
-        }
-
-        // 第 4 层：按下阶段评估目标状态。
+        // 按下阶段评估目标状态。
         // - 当开启「仅操作当前桌面窗口」且处于「最小化」模式并确认由 DockFlip 接管本次点击时，
         //   成对拦截 leftMouseDown/leftMouseUp 以彻底阻断系统 Dock 触发跨桌面 auto-swoosh 或延迟 reopen；
         //   若随后检测到拖动（> 14pt）或长按（> 0.45s），立即重放带标记的 leftMouseDown，完整保留拖拽排序与长按菜单。
-        let shouldResolveNonFrontmost = (config.flipAction == .minimize && (config.restoreAllMinimizedOnClick || config.currentSpaceOnly))
-        let checkMinimizedOnCurrentSpace = (config.flipAction == .minimize && config.currentSpaceOnly)
         var shouldSwallowDown = false
-
         autoreleasepool {
-            guard let clickedApp = inspector.inspectDockApp(
-                at: location,
-                resolveNonFrontmost: shouldResolveNonFrontmost,
-                checkMinimizedOnCurrentSpace: checkMinimizedOnCurrentSpace
-            ) else {
+            guard let clickedApp = inspector.inspectDockApp(at: location, configuration: global) else {
+                stateLock.lock()
+                cancelUnrelatedActionsLocked(target: nil)
+                stateLock.unlock()
                 return
             }
 
-            let now = monotonicUptimeSeconds()
+            let config = global.resolved(for: clickedApp.applicationPath)
             let clickSnapshot = DockClickEventSnapshot(
                 modifiers: [],
                 clickCount: clickCount,
@@ -782,22 +852,36 @@ public final class DockEventTapService {
             )
 
             stateLock.lock()
+            guard flipGeneration == downGeneration, foregroundGeneration == foregroundAtPress else {
+                stateLock.unlock()
+                return
+            }
+            cancelUnrelatedActionsLocked(target: config.isEnabled ? clickedApp.pid : nil)
             let candidatePending = decisionEngine.evaluatePress(
                 event: clickSnapshot,
                 downLocation: location,
                 clickedApp: clickedApp,
                 config: config
             )
-            // 仅对重复收起（.flip）做按下态在途互斥；不阻断还原意图，
-            // 避免第 2 击撞上第 1 击最小化收尾的 1ms 瞬间而被吞掉导致回落到系统原生行为
-            let pending: PendingDockClick?
-            if let candidate = candidatePending,
-               case .flip = candidate.intent,
-               inFlightFlipPIDs.contains(clickedApp.pid) {
-                pending = nil
-            } else {
-                pending = candidatePending
+            // 多窗分批动画时 WindowServer 仍报告部分可见。只接受通过冷却检查、
+            // 命中同一前台应用的第二击；松手后再根据原批次的真实回执确认。
+            var pending = candidatePending
+            if let candidate = candidatePending, case .flip = candidate.intent {
+                if let batch = lastMinimizeBatch,
+                   batch.pid == clickedApp.pid, batch.config == config, now < batch.deadline,
+                   config.currentSpaceOnly, config.flipAction == .minimize, config.minimizeScope == .allWindows {
+                    pendingReverse = batch
+                    pending = PendingDockClick(
+                        downLocation: location, downTime: now, pid: clickedApp.pid,
+                        intent: config.restoreAllMinimizedOnClick ? .restoreAllMinimized : .restoreFrontMinimized,
+                        currentSpaceOnly: true
+                    )
+                } else if inFlightFlipPIDs.contains(clickedApp.pid) {
+                    pending = nil
+                }
             }
+            pending?.applicationPath = clickedApp.applicationPath
+            pending?.effectiveConfig = config
             pendingClick = pending
 
             // 仅对留在当前桌面的操作（.flip / 当前桌面最小化还原）成对拦截点击；
@@ -814,15 +898,15 @@ public final class DockEventTapService {
                 }
             }
 
-            var newRestoreBox: PrefetchBox<[AXUIElement]>?
+            var newRestoreBox: PrefetchBox<[AXUIElement]?>?
             var newOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
             var newMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
-            if let pending = pending,
+            if let pending = pending, pendingReverse == nil,
                pending.pid != ProcessInfo.processInfo.processIdentifier {
                 switch pending.intent {
                 case .restoreAllMinimized, .restoreFrontMinimized:
-                    if self.flipper is MinimizedWindowRestoring {
-                        let box = PrefetchBox<[AXUIElement]>()
+                    if !config.managedOnly, self.flipper is MinimizedWindowRestoring {
+                        let box = PrefetchBox<[AXUIElement]?>()
                         pendingRestorePrefetch = box
                         newRestoreBox = box
                     }
@@ -848,32 +932,8 @@ public final class DockEventTapService {
                 CGEvent.tapEnable(tap: dragTap, enable: true)
             }
 
-            // 长按超过 0.45s 自动重放被拦截的 leftMouseDown，确保长按呼出 Dock 图标菜单完全不受影响
             if shouldSwallowDown {
-                actionQueue.asyncAfter(deadline: .now() + DockClickDecisionEngine.defaultMaxClickDurationSeconds) { [weak self] in
-                    guard let self = self else { return }
-                    self.stateLock.lock()
-                    guard self.flipGeneration == downGeneration,
-                          let downLoc = self.swallowedMouseDownLocation else {
-                        self.stateLock.unlock()
-                        return
-                    }
-                    self.swallowedMouseDownLocation = nil
-                    self.pendingClick = nil
-                    let cancelledRestore = self.pendingRestorePrefetch
-                    let cancelledOtherSpace = self.pendingOtherSpaceRestorePrefetch
-                    let cancelledMinimize = self.pendingMinimizePrefetch
-                    self.pendingRestorePrefetch = nil
-                    self.pendingOtherSpaceRestorePrefetch = nil
-                    self.pendingMinimizePrefetch = nil
-                    self.stateLock.unlock()
-
-                    cancelledRestore?.cancel()
-                    cancelledOtherSpace?.cancel()
-                    cancelledMinimize?.cancel()
-                    self.disableDragTrackTapAsync()
-                    self.postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
-                }
+                scheduleLongPress(generation: downGeneration, downTime: now)
             }
 
             // 按下瞬间在后台串行队列只读预取目标窗口句柄（零副作用），消除抬起后的 AX 发现延迟：
@@ -888,7 +948,7 @@ public final class DockEventTapService {
                     actionQueue.async {
                         autoreleasepool {
                             guard !box.isCancelled else { return }
-                            let windows = restorer.prefetchMinimizedWindows(
+                            let windows = restorer.prefetchMinimizedWindowsForRestore(
                                 pid: targetPID,
                                 currentSpaceOnly: currentSpaceOnly
                             ) {
@@ -931,6 +991,66 @@ public final class DockEventTapService {
         return shouldSwallowDown ? nil : Unmanaged.passUnretained(event)
     }
 
+    private func ruleIsCurrent(_ pending: PendingDockClick) -> Bool {
+        settings.configSnapshot().resolved(for: pending.applicationPath) == pending.effectiveConfig
+    }
+
+    /// 收起回执可能先于 AppKit 动画完成。只在用户明确再次点击时复查，
+    /// 且所有原窗口都已在当前桌面最小化才允许执行一次还原。
+    private func whenBatchMinimized(
+        _ batch: MinimizeBatch, pending: PendingDockClick,
+        restorer: MinimizedWindowRestoring, restoreGeneration: UInt64,
+        perform: @escaping ([AXUIElement]?) -> Void
+    ) {
+        let stillWanted = { [weak self] in
+            guard let self = self,
+                  self.currentRestoreLifecycleGeneration() == restoreGeneration else { return false }
+            return self.ruleIsCurrent(pending)
+        }
+        guard batch.minimized.count == batch.count, stillWanted(),
+              monotonicUptimeSeconds() < batch.deadline,
+              let app = NSWorkspace.shared.frontmostApplication,
+              app.processIdentifier == batch.pid, !app.isHidden else { return }
+
+        let windows = restorer.prefetchMinimizedWindows(
+            pid: batch.pid, currentSpaceOnly: true, shouldContinue: stillWanted
+        )
+        guard stillWanted(), monotonicUptimeSeconds() < batch.deadline,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == batch.pid else { return }
+        if batch.minimized.allSatisfy({ target in windows.contains { CFEqual($0, target) } }) {
+            perform(windows)
+        } else {
+            // 不阻塞串行队列，用户切走时下一轮直接失效。
+            actionQueue.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                self?.whenBatchMinimized(
+                    batch, pending: pending, restorer: restorer, restoreGeneration: restoreGeneration, perform: perform
+                )
+            }
+        }
+    }
+
+    private func confirmRestoredFront(
+        _ result: MinimizedRestoreResult, restorer: MinimizedWindowRestoring,
+        pending: PendingDockClick, generation: UInt64, restoreGeneration: UInt64
+    ) {
+        guard result.restoredAny, let window = result.expectedFrontWindow else { return }
+        actionQueue.asyncAfter(deadline: .now() + Self.restoreFrontConfirmDelay) { [weak self] in
+            autoreleasepool {
+                let stillWanted = { [weak self] in
+                    guard let self else { return false }
+                    return self.currentFlipGeneration() == generation
+                        && self.currentRestoreLifecycleGeneration() == restoreGeneration
+                        && self.ruleIsCurrent(pending)
+                }
+                guard stillWanted() else { return }
+                restorer.confirmRestoredFrontWindowIfDrifted(
+                    pid: pending.pid, expectedFrontWindow: window,
+                    currentSpaceOnly: pending.currentSpaceOnly, shouldContinue: stillWanted
+                )
+            }
+        }
+    }
+
     private func handleLeftMouseUpEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
         // 极速快路径：99.9% 非待确认点击直接放行，零坐标读取与零分配
         stateLock.lock()
@@ -938,15 +1058,14 @@ public final class DockEventTapService {
         swallowedMouseDownLocation = nil
         guard let pending = pendingClick else {
             stateLock.unlock()
-            if let downLoc = swallowedDownLoc {
-                let upLoc = event.location
-                postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
-                postSyntheticMouseEvent(type: .leftMouseUp, at: upLoc)
+            // 按住期间切走或换桌面，不能在新目标上重放旧坐标。
+            if swallowedDownLoc != nil {
+                if let dragTap = dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
                 return nil
             }
             return Unmanaged.passUnretained(event)
         }
-        pendingClick = nil
+        let generation = flipGeneration
         stateLock.unlock()
 
         if let dragTap = dragTrackTap {
@@ -954,69 +1073,52 @@ public final class DockEventTapService {
         }
 
         let upLocation = event.location
-        let now = monotonicUptimeSeconds()
+        let now = eventTime(event)
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let currentSpaceOnly = pending.currentSpaceOnly
+        let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
+        let moved = upLocation != pending.downLocation
+        let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: upLocation)
+        // 中途加修饰键也只能在原图标重放。按下已由 Dock 接收时，带键抬起直接放行。
+        let verifyTarget = moved && !dragged && (!modified || swallowedDownLoc != nil)
+        let leftTarget = !ruleIsCurrent(pending) || (verifyTarget && inspector.inspectDockApp(
+            at: upLocation, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
+        )?.pid != pending.pid)
 
         stateLock.lock()
-        let decision = decisionEngine.evaluateRelease(
+        // 复核图标期间用户可能已切换桌面或应用，过期操作不能重新提交。
+        guard flipGeneration == generation, pendingClick == pending else {
+            stateLock.unlock()
+            return swallowedDownLoc != nil ? nil : Unmanaged.passUnretained(event)
+        }
+        let decision: DockClickDecision = (modified || leftTarget) ? .passThrough : decisionEngine.evaluateRelease(
             pending: pending,
             upLocation: upLocation,
             upTime: now
         )
-        let generation = flipGeneration
-        let committedRestoreBox: PrefetchBox<[AXUIElement]>?
-        let committedOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
-        let committedMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
-        let unusedRestoreBox: PrefetchBox<[AXUIElement]>?
-        let unusedOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
-        let unusedMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
+        // 每次按下至多创建一个预取容器，统一移交给这次松手，避免旧任务影响下一击。
+        let committedRestoreBox = pendingRestorePrefetch
+        let committedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
+        let committedMinimizeBox = pendingMinimizePrefetch
+        let reverse = pendingReverse
+        pendingClick = nil
+        pendingReverse = nil
+        lastMinimizeBatch = nil
+        pendingRestorePrefetch = nil
+        pendingOtherSpaceRestorePrefetch = nil
+        pendingMinimizePrefetch = nil
+        restoreLifecycleGeneration &+= 1
+        restoreTargetPID = nil
+        restoreFollowsDock = false
 
         switch decision {
         case .passThrough:
-            committedRestoreBox = nil
-            committedOtherSpaceRestoreBox = nil
-            committedMinimizeBox = nil
-            unusedRestoreBox = pendingRestorePrefetch
-            unusedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-            unusedMinimizeBox = pendingMinimizePrefetch
-            pendingRestorePrefetch = nil
-            pendingOtherSpaceRestorePrefetch = nil
-            pendingMinimizePrefetch = nil
-
-        case .restoreAllMinimized, .restoreFrontMinimized:
-            committedRestoreBox = pendingRestorePrefetch
-            committedOtherSpaceRestoreBox = nil
-            committedMinimizeBox = nil
-            unusedRestoreBox = nil
-            unusedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-            unusedMinimizeBox = pendingMinimizePrefetch
-            pendingRestorePrefetch = nil
-            pendingOtherSpaceRestorePrefetch = nil
-            pendingMinimizePrefetch = nil
-
-        case .restoreOtherSpaceMRUMinimized:
-            committedRestoreBox = nil
-            committedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-            committedMinimizeBox = nil
-            unusedRestoreBox = pendingRestorePrefetch
-            unusedOtherSpaceRestoreBox = nil
-            unusedMinimizeBox = pendingMinimizePrefetch
-            pendingRestorePrefetch = nil
-            pendingOtherSpaceRestorePrefetch = nil
-            pendingMinimizePrefetch = nil
-
-        case let .flip(pid, action, _, _):
-            restoreLifecycleGeneration &+= 1
-            committedRestoreBox = nil
-            committedOtherSpaceRestoreBox = nil
-            committedMinimizeBox = (action == .minimize) ? pendingMinimizePrefetch : nil
-            unusedRestoreBox = pendingRestorePrefetch
-            unusedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-            unusedMinimizeBox = (action == .minimize) ? nil : pendingMinimizePrefetch
-            pendingRestorePrefetch = nil
-            pendingOtherSpaceRestorePrefetch = nil
-            pendingMinimizePrefetch = nil
+            break
+        case .restoreAllMinimized, .restoreFrontMinimized, .restoreOtherSpaceMRUMinimized:
+            restoreTargetPID = pending.pid
+            restoreFollowsDock = pending.intent == .restoreOtherSpaceMRUMinimized
+        case let .flip(pid, _, _, _):
+            queuedFlipPID = pid
             if pid == selfPID {
                 suppressSelfReopenUntil = now + Self.selfReopenSuppressionWindow
                 selfFlipCompleted = false
@@ -1024,60 +1126,41 @@ public final class DockEventTapService {
             }
         }
         let restoreGeneration = restoreLifecycleGeneration
+        let foregroundAtRelease = foregroundGeneration
         stateLock.unlock()
-
-        unusedRestoreBox?.cancel()
-        unusedOtherSpaceRestoreBox?.cancel()
-        unusedMinimizeBox?.cancel()
 
         switch decision {
         case .passThrough:
+            committedRestoreBox?.cancel()
+            committedOtherSpaceRestoreBox?.cancel()
+            committedMinimizeBox?.cancel()
             if let downLoc = swallowedDownLoc {
-                postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
-                postSyntheticMouseEvent(type: .leftMouseUp, at: upLocation)
+                guard !leftTarget else { return nil }
+                postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc, flags: event.flags)
+                postSyntheticMouseEvent(type: .leftMouseUp, at: upLocation, flags: event.flags)
                 return nil
             }
             return Unmanaged.passUnretained(event)
 
         case let .restoreAllMinimized(pid), let .restoreFrontMinimized(pid):
-            let restoreAll: Bool
-            if case .restoreAllMinimized = decision {
-                restoreAll = true
-            } else {
-                restoreAll = false
-            }
-
-            // 若在按住期间后台预取已完成且确认当前桌面实际已无任何最小化窗口（如刚关闭），
-            // 则立即重放点击交给系统 Dock（Choice A：自然切去有窗口的其他桌面）。
-            if let downLoc = swallowedDownLoc,
-               let completedWindows = committedRestoreBox?.peekValue(),
-               completedWindows.isEmpty {
-                postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
-                postSyntheticMouseEvent(type: .leftMouseUp, at: upLocation)
-                return nil
-            }
+            let restoreAll = pending.intent == .restoreAllMinimized
 
             if let restorer = self.flipper as? MinimizedWindowRestoring {
-                // 零延迟立即在串行 actionQueue 执行：所有权已移交给 committedRestoreBox，
-                // 即使紧接着发生快速连点也不会清空或打断本次预取结果，目标最小化窗口同帧同步展开
-                actionQueue.async { [weak self] in
+                let performRestore: ([AXUIElement]?) -> Void = { [weak self] cachedWindows in
                     autoreleasepool {
                         guard let self = self else { return }
-
-                        let cachedWindows = committedRestoreBox?.takeValue()
 
                         guard self.currentRestoreLifecycleGeneration() == restoreGeneration else {
                             return
                         }
-                        let currentConfig = self.settings.configSnapshot()
-                        guard currentConfig.isEnabled,
-                              currentConfig.flipAction == .minimize,
-                              (currentConfig.restoreAllMinimizedOnClick || currentConfig.currentSpaceOnly) else {
-                            return
-                        }
+                        guard self.ruleIsCurrent(pending) else { return }
 
                         self.stateLock.lock()
-                        let inserted = self.inFlightFlipPIDs.insert(pid).inserted
+                        let inserted = self.restoreLifecycleGeneration == restoreGeneration
+                            && self.inFlightFlipPIDs.insert(pid).inserted
+                        if inserted {
+                            self.decisionEngine.recordWindowAction(pid: pid, at: monotonicUptimeSeconds())
+                        }
                         self.stateLock.unlock()
                         guard inserted else {
                             return
@@ -1090,44 +1173,51 @@ public final class DockEventTapService {
 
                         let shouldContinue: () -> Bool = { [weak self] in
                             guard let self = self else { return false }
-                            return self.currentRestoreLifecycleGeneration() == restoreGeneration
+                            return self.currentRestoreLifecycleGeneration() == restoreGeneration && self.ruleIsCurrent(pending)
                         }
 
-                        let restoreResult = restorer.restoreMinimizedWindowsDetailed(
-                            pid: pid,
-                            prefetchedWindows: cachedWindows,
-                            restoreAll: restoreAll,
-                            currentSpaceOnly: currentSpaceOnly,
-                            shouldContinue: shouldContinue
-                        )
+                        let restoreResult: MinimizedRestoreResult
+                        if pending.effectiveConfig?.managedOnly == true {
+                            restoreResult = restorer.restoreManagedWindows(pid: pid, shouldContinue: shouldContinue)
+                        } else {
+                            restoreResult = restorer.restoreMinimizedWindowsDetailed(
+                                pid: pid, prefetchedWindows: cachedWindows, restoreAll: restoreAll,
+                                currentSpaceOnly: currentSpaceOnly, shouldContinue: shouldContinue
+                            )
+                        }
 
                         // 若极速轻点时抬起瞬间预取尚未结束，事后确认当前桌面实际已无任何最小化窗口，
                         // 且期间无新点击，则把本次点击重放给系统 Dock（Choice A：自然切去有窗口的其他桌面）。
-                        if !restoreResult.restoredAny,
-                           let downLoc = swallowedDownLoc,
-                           self.currentFlipGeneration() == generation {
+                        if !restoreResult.restoredAny, restoreResult.shouldReplayClick, reverse == nil,
+                           pending.effectiveConfig?.managedOnly != true,
+                           let downLoc = swallowedDownLoc, shouldContinue(),
+                           self.currentFlipGeneration() == generation,
+                           self.inspector.inspectDockApp(
+                               at: downLoc, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
+                           )?.pid == pid,
+                           shouldContinue(), self.currentFlipGeneration() == generation {
                             self.postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
                             self.postSyntheticMouseEvent(type: .leftMouseUp, at: upLocation)
                             return
                         }
 
                         // 多窗还原动画落定后（380ms）兜底校验：仅当期间未发生任何新点击时才修正偶发的跨窗完成态漂移
-                        if let frontWindow = restoreResult.expectedFrontWindow {
-                            self.actionQueue.asyncAfter(deadline: .now() + Self.restoreFrontConfirmDelay) { [weak self] in
-                                autoreleasepool {
-                                    guard let self = self else { return }
-                                    guard self.currentFlipGeneration() == generation else { return }
-                                    restorer.confirmRestoredFrontWindowIfDrifted(
-                                        pid: pid,
-                                        expectedFrontWindow: frontWindow,
-                                        currentSpaceOnly: currentSpaceOnly
-                                    ) { [weak self] in
-                                        guard let self = self else { return false }
-                                        return self.currentFlipGeneration() == generation
-                                    }
-                                }
-                            }
-                        }
+                        self.confirmRestoredFront(
+                            restoreResult, restorer: restorer, pending: pending,
+                            generation: generation, restoreGeneration: restoreGeneration
+                        )
+                    }
+                }
+                actionQueue.async { [weak self] in
+                    if let reverse {
+                        self?.whenBatchMinimized(
+                            reverse, pending: pending, restorer: restorer, restoreGeneration: restoreGeneration, perform: performRestore
+                        )
+                    } else {
+                        let result = committedRestoreBox?.takeValue()
+                        // 查询失败不能等同于“已确认没有窗口”，否则会误触发跨桌面点击。
+                        if case .some(nil) = result { return }
+                        performRestore(result ?? nil)
                     }
                 }
             }
@@ -1155,13 +1245,7 @@ public final class DockEventTapService {
                         guard self.currentRestoreLifecycleGeneration() == restoreGeneration else {
                             return
                         }
-                        let currentConfig = self.settings.configSnapshot()
-                        guard currentConfig.isEnabled,
-                              currentConfig.flipAction == .minimize,
-                              currentConfig.currentSpaceOnly,
-                              currentConfig.restoreAllMinimizedOnClick else {
-                            return
-                        }
+                        guard self.ruleIsCurrent(pending) else { return }
 
                         self.stateLock.lock()
                         let inserted = self.inFlightFlipPIDs.insert(pid).inserted
@@ -1177,31 +1261,27 @@ public final class DockEventTapService {
 
                         let shouldContinue: () -> Bool = { [weak self] in
                             guard let self = self else { return false }
-                            return self.currentRestoreLifecycleGeneration() == restoreGeneration
+                            return self.currentRestoreLifecycleGeneration() == restoreGeneration && self.ruleIsCurrent(pending)
                         }
 
+                        let startTime = monotonicUptimeSeconds()
                         let restoreResult = restorer.restoreOtherSpaceMRUMinimizedWindows(
                             pid: pid,
                             prefetched: prefetchedResult ?? nil,
                             shouldContinue: shouldContinue
                         )
 
-                        if let frontWindow = restoreResult.expectedFrontWindow {
-                            self.actionQueue.asyncAfter(deadline: .now() + Self.restoreFrontConfirmDelay) { [weak self] in
-                                autoreleasepool {
-                                    guard let self = self else { return }
-                                    guard self.currentFlipGeneration() == generation else { return }
-                                    restorer.confirmRestoredFrontWindowIfDrifted(
-                                        pid: pid,
-                                        expectedFrontWindow: frontWindow,
-                                        currentSpaceOnly: true
-                                    ) { [weak self] in
-                                        guard let self = self else { return false }
-                                        return self.currentFlipGeneration() == generation
-                                    }
-                                }
+                        if restoreResult.restoredAny {
+                            self.stateLock.lock()
+                            if self.restoreLifecycleGeneration == restoreGeneration {
+                                self.decisionEngine.recordWindowAction(pid: pid, at: startTime)
                             }
+                            self.stateLock.unlock()
                         }
+                        self.confirmRestoredFront(
+                            restoreResult, restorer: restorer, pending: pending,
+                            generation: generation, restoreGeneration: restoreGeneration
+                        )
                     }
                 }
             }
@@ -1213,10 +1293,10 @@ public final class DockEventTapService {
             let executeFlip: () -> Void = { [weak self] in
                 autoreleasepool {
                     guard let self = self else { return }
-                    let clearSelfSuppressionIfMatching: () -> Void = {
-                        guard pid == selfPID else { return }
+                    let cancelQueuedFlip: () -> Void = {
                         self.stateLock.lock()
-                        if self.pendingSelfFlipGeneration == generation {
+                        if self.flipGeneration == generation { self.queuedFlipPID = nil }
+                        if pid == selfPID, self.pendingSelfFlipGeneration == generation {
                             self.suppressSelfReopenUntil = 0
                             self.selfFlipCompleted = false
                             self.pendingSelfFlipGeneration = nil
@@ -1224,23 +1304,27 @@ public final class DockEventTapService {
                         self.stateLock.unlock()
                     }
 
-                    guard self.currentFlipGeneration() == generation else {
-                        clearSelfSuppressionIfMatching()
+                    guard self.currentFlipGeneration() == generation, let config = pending.effectiveConfig,
+                          self.ruleIsCurrent(pending) else {
+                        cancelQueuedFlip()
                         return
                     }
                     guard let frontmost = NSWorkspace.shared.frontmostApplication,
                           frontmost.processIdentifier == pid,
                           !frontmost.isHidden else {
-                        clearSelfSuppressionIfMatching()
+                        cancelQueuedFlip()
                         return
                     }
 
                     // 单 PID 在途互斥守卫：避免同一应用连点叠加执行
                     self.stateLock.lock()
-                    let inserted = self.inFlightFlipPIDs.insert(pid).inserted
+                    let inserted = self.flipGeneration == generation
+                        && self.foregroundGeneration == foregroundAtRelease
+                        && self.inFlightFlipPIDs.insert(pid).inserted
+                    if self.flipGeneration == generation { self.queuedFlipPID = nil }
                     self.stateLock.unlock()
                     guard inserted else {
-                        clearSelfSuppressionIfMatching()
+                        cancelQueuedFlip()
                         return
                     }
                     defer {
@@ -1251,7 +1335,7 @@ public final class DockEventTapService {
 
                     let shouldContinue: () -> Bool = { [weak self] in
                         guard let self = self else { return false }
-                        return self.currentFlipGeneration() == generation
+                        return self.currentFlipGeneration() == generation && self.ruleIsCurrent(pending)
                     }
 
                     let performed: Bool
@@ -1267,19 +1351,61 @@ public final class DockEventTapService {
                             return snapshot
                         }()
 
-                        receipt = recoverable.flipWithReceipt(
-                            pid: pid,
-                            action: action,
-                            minimizeScope: minimizeScope,
-                            fallbackToHide: fallbackToHide,
-                            currentSpaceOnly: currentSpaceOnly,
-                            prefetchedMinimize: cachedMinimize,
-                            shouldContinue: shouldContinue
-                        )
+                        let batch: MinimizeBatch?
+                        if let snapshot = cachedMinimize, minimizeScope == .allWindows,
+                           snapshot.eligibleWindows.count > 1 {
+                            batch = MinimizeBatch(pid: pid, count: snapshot.eligibleWindows.count, started: now, config: config)
+                            self.stateLock.lock()
+                            if self.flipGeneration == generation {
+                                self.activeBatch = batch
+                                if currentSpaceOnly, !snapshot.isUncertain, !snapshot.hasFullScreenWindow {
+                                    self.lastMinimizeBatch = batch
+                                }
+                            }
+                            self.stateLock.unlock()
+                        } else {
+                            batch = nil
+                        }
+                        defer {
+                            if let batch {
+                                self.stateLock.lock()
+                                if self.activeBatch === batch { self.activeBatch = nil }
+                                self.stateLock.unlock()
+                            }
+                        }
+
+                        let mayMinimize = {
+                            guard let batch else { return shouldContinue() }
+                            self.stateLock.lock()
+                            let active = self.activeBatch === batch
+                            self.stateLock.unlock()
+                            return active && self.ruleIsCurrent(pending)
+                        }
+                        if config.managedOnly {
+                            receipt = recoverable.minimizeManagedWindows(
+                                pid: pid, prefetchedMinimize: cachedMinimize, shouldContinue: mayMinimize
+                            )
+                        } else {
+                            receipt = recoverable.flipWithReceipt(
+                                pid: pid, action: action, minimizeScope: minimizeScope, fallbackToHide: fallbackToHide,
+                                currentSpaceOnly: currentSpaceOnly, prefetchedMinimize: cachedMinimize,
+                                shouldContinue: mayMinimize
+                            )
+                        }
+                        if let batch {
+                            if let receipt, receipt.appliedAction == .minimize,
+                               receipt.minimizedAXWindows.count == batch.count {
+                                batch.minimized = receipt.minimizedAXWindows
+                            } else {
+                                self.stateLock.lock()
+                                if self.lastMinimizeBatch === batch { self.lastMinimizeBatch = nil }
+                                self.stateLock.unlock()
+                            }
+                        }
                         performed = (receipt != nil)
                     } else {
                         receipt = nil
-                        performed = shouldContinue() && self.flipper.flip(
+                        performed = !config.managedOnly && shouldContinue() && self.flipper.flip(
                             pid: pid,
                             action: action,
                             minimizeScope: minimizeScope,
@@ -1373,13 +1499,15 @@ public final class DockEventTapService {
             return Unmanaged.passUnretained(event)
         }
         let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: loc)
-        var cancelledRestoreBox: PrefetchBox<[AXUIElement]>?
+        var cancelledRestoreBox: PrefetchBox<[AXUIElement]?>?
         var cancelledOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
         var cancelledMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
         var replayDownLoc: CGPoint?
         let hasSwallowedDown = (swallowedMouseDownLocation != nil)
         if dragged {
             pendingClick = nil
+            pendingReverse = nil
+            cancelUnrelatedActionsLocked(target: nil)
             replayDownLoc = swallowedMouseDownLocation
             swallowedMouseDownLocation = nil
             cancelledRestoreBox = pendingRestorePrefetch

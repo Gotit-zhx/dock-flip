@@ -76,6 +76,59 @@ public enum MinimizeScope: String, CaseIterable, Identifiable, Equatable, Sendab
     }
 }
 
+/// 指定应用独享的点击行为。移除规则即恢复全局偏好。
+public enum ApplicationBehavior: String, CaseIterable, Identifiable, Codable, Sendable {
+    case system, hide, minimizeAll, minimizeFront, managed
+
+    public var id: String { rawValue }
+    public var title: String { L10n.string("rules.mode.\(rawValue).title") }
+    public var subtitle: String { L10n.string("rules.mode.\(rawValue).subtitle") }
+}
+
+public struct ApplicationRule: Identifiable, Equatable, Codable, Sendable {
+    public let path: String
+    public var behavior: ApplicationBehavior
+    public var id: String { path }
+    public var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
+
+    // 载入偏好时只做格式检查，不访问可能离线的卷。
+    private static func validPath(_ path: String) -> Bool {
+        path.hasPrefix("/") && !path.contains("\0") && !path.contains("/../")
+            && !path.contains("/./") && !path.contains("//")
+            && path.lowercased().hasSuffix(".app")
+    }
+
+    // Foundation 返回 /var 或 /tmp，而进程有时报告带 /private 的同一条路径。
+    // 这里不做磁盘 I/O，避免慢卷阻塞鼠标监听线程。
+    static func lookupPath(_ path: String) -> String {
+        guard path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") else { return path }
+        return String(path.dropFirst("/private".count))
+    }
+
+    static func isLocal(_ url: URL) -> Bool {
+        let host = url.host ?? ""
+        return url.isFileURL && (host.isEmpty || host.lowercased() == "localhost")
+    }
+
+    static func selectedPath(_ url: URL) -> String? {
+        guard isLocal(url) else { return nil }
+        let path = url.resolvingSymlinksInPath().path
+        return validPath(path) ? lookupPath(path) : nil
+    }
+
+    static func load(_ values: [Any]) -> [Self] {
+        var seen = Set<String>()
+        return values.compactMap {
+            guard let value = $0 as? [String: String],
+                  let savedPath = value["path"], validPath(savedPath),
+                  let raw = value["behavior"], let behavior = ApplicationBehavior(rawValue: raw) else { return nil }
+            let path = lookupPath(savedPath)
+            guard seen.insert(path).inserted else { return nil }
+            return Self(path: path, behavior: behavior)
+        }
+    }
+}
+
 /// 不可变配置快照，供 CGEventTap 专用线程无锁/极短锁安全读取
 public struct DockFlipConfig: Equatable, Sendable {
     public var isEnabled: Bool
@@ -84,6 +137,42 @@ public struct DockFlipConfig: Equatable, Sendable {
     public var fallbackToHideOnNonMinimizable: Bool
     public var restoreAllMinimizedOnClick: Bool
     public var currentSpaceOnly: Bool
+    public private(set) var managedOnly = false
+    private var behaviors: [String: ApplicationBehavior] = [:]
+    private(set) var hasMinimizeOverrides = false
+    var hasRules: Bool { !behaviors.isEmpty }
+    var needsBackgroundInspection: Bool {
+        hasMinimizeOverrides || (flipAction == .minimize && (restoreAllMinimizedOnClick || currentSpaceOnly))
+    }
+
+    /// 只将当前目标的生效偏好交给异步操作，既可复核改动，也不必保留整个规则表。
+    public func resolved(for applicationPath: String?) -> Self {
+        guard !behaviors.isEmpty else { return self }
+        var config = self
+        config.behaviors = [:]
+        config.hasMinimizeOverrides = false
+        guard let path = applicationPath else {
+            config.isEnabled = false
+            return config
+        }
+        let behavior = behaviors[ApplicationRule.lookupPath(path)]
+        switch behavior {
+        case .system: config.isEnabled = false
+        case .hide: config.flipAction = .hide
+        case .minimizeAll, .minimizeFront:
+            config.flipAction = .minimize
+            config.minimizeScope = behavior == .minimizeAll ? .allWindows : .frontWindowOnly
+        case .managed:
+            config.flipAction = .minimize
+            config.minimizeScope = .allWindows
+            config.fallbackToHideOnNonMinimizable = false
+            config.currentSpaceOnly = true
+            config.restoreAllMinimizedOnClick = true
+            config.managedOnly = true
+        case .none: break
+        }
+        return config
+    }
 
     public init(
         isEnabled: Bool = true,
@@ -91,7 +180,8 @@ public struct DockFlipConfig: Equatable, Sendable {
         minimizeScope: MinimizeScope = .allWindows,
         fallbackToHideOnNonMinimizable: Bool = true,
         restoreAllMinimizedOnClick: Bool = true,
-        currentSpaceOnly: Bool = true
+        currentSpaceOnly: Bool = true,
+        applicationRules: [ApplicationRule] = []
     ) {
         self.isEnabled = isEnabled
         self.flipAction = flipAction
@@ -99,12 +189,15 @@ public struct DockFlipConfig: Equatable, Sendable {
         self.fallbackToHideOnNonMinimizable = fallbackToHideOnNonMinimizable
         self.restoreAllMinimizedOnClick = restoreAllMinimizedOnClick
         self.currentSpaceOnly = currentSpaceOnly
+        for rule in applicationRules { behaviors[ApplicationRule.lookupPath(rule.path)] = rule.behavior }
+        hasMinimizeOverrides = behaviors.values.contains { $0 != .system && $0 != .hide }
     }
 }
 
 /// 持久化设置与线程安全快照容器
 public final class DockFlipSettings: ObservableObject {
     private enum Keys {
+        static let applicationRules = "dockflip.applicationRules"
         static let isEnabled = "dockflip.isEnabled"
         static let flipAction = "dockflip.flipAction"
         static let minimizeScope = "dockflip.minimizeScope"
@@ -123,6 +216,36 @@ public final class DockFlipSettings: ObservableObject {
     private let syncsGlobalLanguage: Bool
     private var snapshotLock = os_unfair_lock_s()
     private var cachedConfig: DockFlipConfig
+
+    @Published public private(set) var applicationRules: [ApplicationRule] {
+        didSet {
+            defaults.set(applicationRules.map { ["path": $0.path, "behavior": $0.behavior.rawValue] },
+                         forKey: Keys.applicationRules)
+            syncSnapshot()
+        }
+    }
+
+    public func applicationRule(for url: URL) -> ApplicationRule? {
+        guard ApplicationRule.isLocal(url) else { return nil }
+        let directPath = ApplicationRule.lookupPath(url.path)
+        if let match = applicationRules.first(where: { $0.path == directPath }) { return match }
+        guard !applicationRules.isEmpty, let path = ApplicationRule.selectedPath(url) else { return nil }
+        return applicationRules.first { $0.path == path }
+    }
+
+    public func setApplicationRule(for url: URL, behavior: ApplicationBehavior) {
+        guard let path = ApplicationRule.selectedPath(url) else { return }
+        if let index = applicationRules.firstIndex(where: { $0.path == path }) {
+            if applicationRules[index].behavior != behavior { applicationRules[index].behavior = behavior }
+        } else {
+            applicationRules.append(ApplicationRule(path: path, behavior: behavior))
+        }
+    }
+
+    public func removeApplicationRule(for url: URL) {
+        guard let path = applicationRule(for: url)?.path else { return }
+        applicationRules.removeAll { $0.path == path }
+    }
 
     @Published public var isEnabled: Bool {
         didSet {
@@ -237,26 +360,21 @@ public final class DockFlipSettings: ObservableObject {
         }
         let initialEnableSettingsHotKey = userDefaults.object(forKey: Keys.enableSettingsHotKey) as? Bool ?? true
 
-        let initialSettingsHotKey: KeyCombo? = {
-            if let codeRaw = userDefaults.object(forKey: Keys.settingsHotKeyKeyCode) as? Int {
-                guard codeRaw >= 0 else { return nil }
-                let modRaw = userDefaults.object(forKey: Keys.settingsHotKeyModifiersRaw) as? Int ?? 0
-                let mods = ModifierKeyMask(rawValue: UInt32(bitPattern: Int32(truncatingIfNeeded: modRaw)))
-                return KeyCombo(keyCode: UInt32(codeRaw), modifiers: mods)
-            }
-            return .defaultSettingsHotKey
-        }()
+        let initialSettingsHotKey = Self.loadSettingsHotKey(from: userDefaults)
 
+        let initialRules = ApplicationRule.load(userDefaults.array(forKey: Keys.applicationRules) ?? [])
         let initialConfig = DockFlipConfig(
             isEnabled: initialEnabled,
             flipAction: initialAction,
             minimizeScope: initialScope,
             fallbackToHideOnNonMinimizable: initialFallback,
             restoreAllMinimizedOnClick: initialRestoreAllMinimized,
-            currentSpaceOnly: initialCurrentSpaceOnly
+            currentSpaceOnly: initialCurrentSpaceOnly,
+            applicationRules: initialRules
         )
 
         self.cachedConfig = initialConfig
+        self.applicationRules = initialRules
         self.isEnabled = initialConfig.isEnabled
         self.flipAction = initialConfig.flipAction
         self.minimizeScope = initialConfig.minimizeScope
@@ -278,8 +396,30 @@ public final class DockFlipSettings: ObservableObject {
         return snapshot
     }
 
-    public func resetToDefaults() {
+    private static func loadSettingsHotKey(from defaults: UserDefaults) -> KeyCombo? {
+        func storedInteger(_ key: String) -> Int? {
+            guard let value = defaults.object(forKey: key) as? NSNumber,
+                  CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }
+            return value as? Int
+        }
+
+        let savedCode = storedInteger(Keys.settingsHotKeyKeyCode)
+        if savedCode == -1 { return nil } // 用户主动清空，不恢复默认键。
+        guard let rawCode = savedCode, let code = UInt32(exactly: rawCode),
+              let rawMask = storedInteger(Keys.settingsHotKeyModifiersRaw),
+              let mask = UInt32(exactly: rawMask) else { return .defaultSettingsHotKey }
+
+        let combo = KeyCombo(keyCode: code, modifiers: ModifierKeyMask(rawValue: mask))
+        // 不把损坏的掩码裁剪成另一个组合。临时占用由注册时处理，不改写用户偏好。
+        guard combo.modifiers.rawValue == mask,
+              ShortcutConflictDetector.validateGlobalSettingsHotKey(combo, systemHotKeys: []).severity != .blocking
+        else { return .defaultSettingsHotKey }
+        return combo
+    }
+
+    public func resetToDefaults(resetHotKey: Bool = true) {
         let defaultsConfig = DockFlipConfig()
+        if !applicationRules.isEmpty { applicationRules = [] }
         isEnabled = defaultsConfig.isEnabled
         flipAction = defaultsConfig.flipAction
         minimizeScope = defaultsConfig.minimizeScope
@@ -289,8 +429,10 @@ public final class DockFlipSettings: ObservableObject {
         hideStatusBarIcon = false
         showInDock = false
         appLanguage = L10n.systemLanguageOption
-        enableSettingsHotKey = true
-        settingsHotKey = .defaultSettingsHotKey
+        if resetHotKey {
+            settingsHotKey = .defaultSettingsHotKey
+            enableSettingsHotKey = true
+        }
     }
 
     private func syncSnapshot() {
@@ -300,7 +442,8 @@ public final class DockFlipSettings: ObservableObject {
             minimizeScope: minimizeScope,
             fallbackToHideOnNonMinimizable: fallbackToHideOnNonMinimizable,
             restoreAllMinimizedOnClick: restoreAllMinimizedOnClick,
-            currentSpaceOnly: currentSpaceOnly
+            currentSpaceOnly: currentSpaceOnly,
+            applicationRules: applicationRules
         )
         os_unfair_lock_lock(&snapshotLock)
         cachedConfig = next

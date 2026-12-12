@@ -23,12 +23,11 @@ cask "dockflip" do
   ]
 
   caveats <<~EOS
-    DockFlip is signed with a persistent self-signed certificate (open-source without an Apple Developer ID),
-    so upgrading via Homebrew preserves your granted Accessibility permission across updates.
-    If macOS Gatekeeper reports that DockFlip is damaged or cannot be verified on first install, run:
-      xattr -cr /Applications/DockFlip.app
+    DockFlip is self-signed and has not been notarized by Apple.
+    If macOS cannot verify the developer, check the source and SHA-256 first.
+    See https://support.apple.com/en-us/102445 for Apple's guidance.
 
-    DockFlip requires Accessibility permission to detect Dock icon clicks and minimize windows.
-    On first launch, click "打开系统设置" and enable DockFlip (or drag its icon into the list).
+    DockFlip needs Accessibility permission to identify Dock clicks and manage windows.
+    Open System Settings > Privacy & Security > Accessibility to enable DockFlip.
   EOS
 end

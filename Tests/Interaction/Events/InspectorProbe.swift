@@ -1,0 +1,89 @@
+import AppKit
+
+// Stub only the inspector's reads of the Dock, app list and window server.
+struct ProbeApplication {
+    let processIdentifier: pid_t
+    let bundleURL: URL?
+    var isHidden = false
+    var isTerminated = false
+    var activationPolicy = NSApplication.ActivationPolicy.regular
+
+    static func runningApplications(withBundleIdentifier id: String) -> [Self] {
+        id == "com.apple.dock" ? [Self(processIdentifier: getpid(), bundleURL: nil)] : []
+    }
+}
+
+final class ProbeWorkspace {
+    static let shared = ProbeWorkspace()
+    var frontmostApplication: ProbeApplication?
+    var runningApplications: [ProbeApplication] = []
+    var iconURL: Any = NSNull()
+    var canReadWindows = true
+
+    static func hit(_ app: AXUIElement, _ x: Float, _ y: Float, _ out: inout AXUIElement?) -> AXError {
+        out = app
+        return .success
+    }
+
+    static func attributes(
+        _ item: AXUIElement, _ keys: CFArray, _ options: AXCopyMultipleAttributeOptions, _ out: inout CFArray?
+    ) -> AXError {
+        let attributes: [String: Any] = [
+            "AXRole": "AXDockItem", "AXSubrole": "AXApplicationDockItem", "AXTitle": "Twins",
+            "AXIsApplicationRunning": true, "AXURL": shared.iconURL,
+        ]
+        out = (keys as! [String]).map { attributes[$0] ?? NSNull() } as CFArray
+        return .success
+    }
+
+    static func windows(_ options: CGWindowListOption, _ id: CGWindowID) -> CFArray? {
+        guard shared.canReadWindows else { return nil }
+        return shared.runningApplications.map { app -> [String: Any] in
+            [
+                kCGWindowOwnerPID as String: app.processIdentifier, kCGWindowLayer as String: 0,
+                kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 500, height: 400).dictionaryRepresentation,
+            ]
+        } as CFArray
+    }
+}
+
+func verifyInspector(first: URL, second: URL) {
+    let inspector = SystemDockItemInspector()
+    let workspace = ProbeWorkspace.shared
+    let a = ProbeApplication(processIdentifier: 301, bundleURL: first)
+    let b = ProbeApplication(processIdentifier: 302, bundleURL: second)
+    workspace.frontmostApplication = a
+    workspace.runningApplications = [a, b]
+    workspace.iconURL = second
+    func inspect(_ resolveBackground: Bool) -> DockClickedAppSnapshot? {
+        inspector.inspectDockApp(at: .zero, resolveNonFrontmost: resolveBackground)
+    }
+    compare(inspect(false) == nil, "B02 click B never hides same-name A")
+    let target = inspect(true)
+    compare(target?.pid == 302 && target?.isFrontmost == false, "B02 B resolves to background B")
+    let decision = DockClickDecisionEngine().evaluate(
+        event: .init(modifiers: [], clickCount: 1, timestamp: 1),
+        clickedApp: target, config: DockFlipConfig(flipAction: .minimize))
+    compare(decision == .passThrough, "B02 native activation for visible B")
+    let native = ApplicationRule(path: second.path, behavior: .system)
+    let minimize = ApplicationRule(path: second.path, behavior: .minimizeFront)
+    let nativeConfig = DockFlipConfig(flipAction: .minimize, applicationRules: [native])
+    compare(inspector.inspectDockApp(at: .zero, configuration: nativeConfig) == nil, "R08 native override bypasses controller")
+    let config = DockFlipConfig(flipAction: .hide, applicationRules: [minimize])
+    compare(inspector.inspectDockApp(at: .zero, configuration: config)?.applicationPath == second.resolvingSymlinksInPath().path,
+            "R09 local override resolves background app despite global hide")
+    workspace.runningApplications.append(ProbeApplication(processIdentifier: 303, bundleURL: second))
+    compare(inspect(true) == nil, "B02 ambiguous background processes")
+    let alias = ProbeApplication(processIdentifier: 304, bundleURL: URL(fileURLWithPath: "/private/var/tmp/Example.app", isDirectory: true))
+    workspace.runningApplications = [a, alias]
+    workspace.iconURL = URL(fileURLWithPath: "/var/tmp/Example.app", isDirectory: true)
+    compare(inspect(true)?.pid == 304, "R10 aliases resolve to the same background process")
+    workspace.iconURL = URL(string: "file://other.invalid/var/tmp/Example.app")!
+    compare(inspect(true) == nil, "R11 a remote URL never targets a local app")
+    workspace.iconURL = NSNull()
+    compare(inspect(true) == nil, "B02 missing identity passes through")
+    workspace.iconURL = first.path
+    compare(inspect(false)?.isFrontmost == true, "B02 raw path identifies front application")
+    workspace.canReadWindows = false
+    compare(inspect(true) == nil, "B02 unavailable window list cannot imply minimized")
+}

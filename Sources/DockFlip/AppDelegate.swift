@@ -20,6 +20,7 @@ final class AppState: ObservableObject {
     var onOpenPermissionOnboarding: (() -> Void)?
     var onSuspendGlobalHotKey: ((Bool) -> Void)?
     var onQuit: (() -> Void)?
+    var onRetry: (() -> Void)?
 
     init(settings: DockFlipSettings, launchAtLogin: LaunchAtLoginManager) {
         self.settings = settings
@@ -56,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var popover: NSPopover?
     private var popoverOutsideClickMonitor: Any?
     private var lastPopoverCloseTime: TimeInterval = 0
-    private var settingsWindow: NSWindow?
+    private var settingsWindow: SettingsWindow?
 
     private var isAccessibilityTrusted: Bool = false
     private var isEventTapRunning: Bool = false
@@ -64,7 +65,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var hotKeyMonitor: GlobalHotKeyMonitor?
     private var permissionTimer: Timer?
     private var pendingOpenSettingsAfterAuth: Bool = false
-    private var wakeRecoveryWorkItems: [DispatchWorkItem] = []
+    private var wakeRecoveryWorkItem: DispatchWorkItem?
+    private var tapRetryWorkItem: DispatchWorkItem?
+    private var tapRetryAttempt = 0
     private var memoryReclaimWorkItem: DispatchWorkItem?
     private var cancellables = Set<AnyCancellable>()
     private var screenObserver: NSObjectProtocol?
@@ -73,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     private var terminatedAsDuplicate: Bool = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 单实例硬守卫：禁止同时运行多个 DockFlip（避免重复拦截或互相重置 TCC 权限）
+        // 单实例硬守卫：禁止同时运行多个 DockFlip（避免重复拦截）
         let bundleID = Bundle.main.bundleIdentifier ?? "com.dockflip.app"
         let currentPID = ProcessInfo.processInfo.processIdentifier
         let existingInstances = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
@@ -98,9 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         syncGlobalHotKey(enabled: settings.enableSettingsHotKey, hotKey: settings.settingsHotKey)
         observeSystemChanges()
 
-        refreshDockZones()
-        let trusted = startEventTapOrPollPermissions()
-        updateStatusIconAppearance()
+        let trusted = pollAccessibilityStatus()
 
         let requestedSettings = CommandLine.arguments.contains("--open-settings")
         if !trusted {
@@ -131,7 +132,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         if terminatedAsDuplicate {
             return
         }
-        cancelWakeRecoveryWorkItems()
+        wakeRecoveryWorkItem?.cancel()
+        cancelTapRetry()
         memoryReclaimWorkItem?.cancel()
         memoryReclaimWorkItem = nil
         permissionTimer?.invalidate()
@@ -143,6 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         hotKeyMonitor?.stop()
         hotKeyMonitor = nil
         eventTapService.stop()
+        MinimizedWindowSpaceRegistry.shared.clearManagedWindows()
 
         if let screenObserver = screenObserver {
             NotificationCenter.default.removeObserver(screenObserver)
@@ -163,6 +166,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu()
+        appMenu.addItem(withTitle: L10n.string("menu.about"),
+                        action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(.separator())
         appMenu.addItem(
             NSMenuItem(
                 title: L10n.string("menu.settings"),
@@ -170,6 +176,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 keyEquivalent: ","
             )
         )
+        appMenu.addItem(.separator())
+        let services = NSMenu(title: L10n.string("menu.services"))
+        appMenu.addItem(withTitle: services.title, action: nil, keyEquivalent: "").submenu = services
+        NSApp.servicesMenu = services
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: L10n.string("menu.hide"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthers = appMenu.addItem(withTitle: L10n.string("menu.hide_others"),
+                                         action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
+        hideOthers.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(withTitle: L10n.string("menu.show_all"),
+                        action: #selector(NSApplication.unhideAllApplications(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         appMenu.addItem(
             NSMenuItem(
@@ -180,6 +197,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         )
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
+
+        // Route editing shortcuts through the responder chain, including the search field editor.
+        let edit = NSMenu(title: L10n.string("menu.edit"))
+        edit.addItem(withTitle: L10n.string("menu.undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: L10n.string("menu.redo"), action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: L10n.string("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L10n.string("menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L10n.string("menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: L10n.string("menu.select_all"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editMenuItem = NSMenuItem()
+        editMenuItem.submenu = edit
+        mainMenu.addItem(editMenuItem)
 
         let windowMenuItem = NSMenuItem()
         let windowMenu = NSMenu(title: L10n.string("menu.window"))
@@ -201,6 +232,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         mainMenu.addItem(windowMenuItem)
 
         NSApp.mainMenu = mainMenu
+        NSApp.windowsMenu = windowMenu
     }
 
     private func ensureUIContext() -> (AppState, LaunchAtLoginManager) {
@@ -230,12 +262,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                     self.syncGlobalHotKey(enabled: self.settings.enableSettingsHotKey, hotKey: self.settings.settingsHotKey)
                 }
             }
+            created.onRetry = { [weak self] in self?.retryMonitoring() }
             created.onQuit = {
                 NSApp.terminate(nil)
             }
             created.shortcutRecorder.attach(
                 settings: settings,
-                onSuspendGlobalHotKey: created.onSuspendGlobalHotKey
+                onSuspendGlobalHotKey: created.onSuspendGlobalHotKey,
+                tryRegister: { [weak self] combo in
+                    self?.ensureHotKeyMonitor().start(hotKey: combo) ?? false
+                }
             )
             appState = created
             return created
@@ -271,12 +307,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             let created = PermissionOnboardingController()
             created.onCompletedAuthorization = { [weak self] in
                 guard let self = self else { return }
-                if self.pendingOpenSettingsAfterAuth {
-                    self.pendingOpenSettingsAfterAuth = false
-                    self.showSettingsWindow()
-                }
+                if self.pendingOpenSettingsAfterAuth { self.showSettingsWindow() }
             }
             created.onDidClose = { [weak self] in
+                self?.pendingOpenSettingsAfterAuth = false
                 self?.permissionOnboarding = nil
                 self?.releaseUIContextIfIdle()
             }
@@ -288,24 +322,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     private func configureCallbacks() {
         eventTapService.onAccessibilityRevoked = { [weak self] in
-            Task { @MainActor in
-                guard let self = self else { return }
-                self.setStatusFlags(trusted: false, running: false)
-                self.ensurePermissionPollingTimer()
-                self.updateStatusIconAppearance()
-            }
+            self?.pollAccessibilityStatus()
+        }
+        eventTapService.onHealthChanged = { [weak self] running in
+            guard let self, self.settings.isEnabled, self.isAccessibilityTrusted else { return }
+            self.updateRunningStatus(running)
         }
 
         settings.$isEnabled
+            .removeDuplicates()
             .dropFirst()
             .sink { [weak self] enabled in
-                guard let self = self else { return }
-                self.eventTapService.setPaused(!enabled)
-                self.setStatusFlags(
-                    trusted: self.isAccessibilityTrusted,
-                    running: enabled && self.eventTapService.isRunning
-                )
-                self.updateStatusIconAppearance()
+                guard let self else { return }
+                // @Published 在 didSet 更新配置快照前发送。暂停立即取消动作，恢复须等快照写入。
+                if !enabled {
+                    self.cancelTapRetry()
+                    self.eventTapService.setPaused(true)
+                }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.settings.isEnabled == enabled else { return }
+                    self.pollAccessibilityStatus()
+                }
+            }
+            .store(in: &cancellables)
+
+        settings.$applicationRules
+            .dropFirst()
+            .sink { [weak self] rules in
+                guard let self else { return }
+                let previous = self.settings.applicationRules.filter { $0.behavior == .managed }
+                let retained = Set(rules.filter { $0.behavior == .managed }.map(\.path))
+                let removed = Set(previous.map(\.path)).subtracting(retained)
+                guard !removed.isEmpty else { return }
+                for app in NSWorkspace.shared.runningApplications {
+                    guard MinimizedWindowSpaceRegistry.shared.hasManagedActivity(pid: app.processIdentifier) else { continue }
+                    if let url = app.bundleURL, let oldRule = self.settings.applicationRule(for: url),
+                       removed.contains(oldRule.path) {
+                        MinimizedWindowSpaceRegistry.shared.clearManagedWindows(pid: app.processIdentifier)
+                    }
+                }
             }
             .store(in: &cancellables)
 
@@ -334,13 +389,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         settings.$settingsHotKey
             .dropFirst()
             .sink { [weak self] combo in
-                guard let self = self else { return }
-                self.syncGlobalHotKey(enabled: self.settings.enableSettingsHotKey, hotKey: combo)
+                guard let self, self.settings.enableSettingsHotKey else { return }
+                self.syncGlobalHotKey(enabled: true, hotKey: combo)
             }
             .store(in: &cancellables)
 
         settings.$appLanguage
             .dropFirst()
+            .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.refreshLocalizedChrome()
             }
@@ -349,8 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     private func refreshLocalizedChrome() {
         setupMainMenu()
-        settingsWindow?.title = L10n.string("window.settings.title")
-        statusItem?.button?.toolTip = L10n.string("status_item.tooltip")
+        updateStatusIconAppearance()
         appState?.shortcutRecorder.clearFeedback()
         if hotKeyRegistrationError != nil, let hotKey = settings.settingsHotKey {
             let errorMessage = L10n.format("conflict.global_occupied", hotKey.displayString)
@@ -364,6 +419,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         isEventTapRunning = running
         appState?.isAccessibilityTrusted = trusted
         appState?.isEventTapRunning = running
+        (popover?.contentViewController as? StatusPopoverViewController)?
+            .updateStatus(isTrusted: trusted, isRunning: running)
+        updateStatusIconAppearance()
     }
 
     private func syncDockIconVisibility(showInDock: Bool) {
@@ -372,9 +430,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
         let settingsWasVisible = settingsWindow?.isVisible ?? false
         NSApp.setActivationPolicy(targetPolicy)
-        if showInDock, let appIcon = NSImage(named: NSImage.applicationIconName) {
-            NSApp.applicationIconImage = appIcon
-        }
         if settingsWasVisible, let window = settingsWindow {
             NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
@@ -396,16 +451,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         }
     }
 
-    private func syncGlobalHotKey(enabled: Bool, hotKey: KeyCombo?) {
-        if enabled, let hotKey = hotKey {
-            if hotKeyMonitor == nil {
-                hotKeyMonitor = GlobalHotKeyMonitor { [weak self] in
-                    Task { @MainActor in
-                        self?.showSettingsWindow()
-                    }
-                }
+    private func ensureHotKeyMonitor() -> GlobalHotKeyMonitor {
+        if let hotKeyMonitor { return hotKeyMonitor }
+        let monitor = GlobalHotKeyMonitor { [weak self] in
+            Task { @MainActor in
+                self?.showSettingsWindow()
             }
-            let registered = hotKeyMonitor?.start(hotKey: hotKey) ?? false
+        }
+        hotKeyMonitor = monitor
+        return monitor
+    }
+
+    private func syncGlobalHotKey(enabled: Bool, hotKey: KeyCombo?) {
+        if enabled, let hotKey {
+            let registered = ensureHotKeyMonitor().start(hotKey: hotKey)
             let errorMessage = registered ? nil : L10n.format("conflict.global_occupied", hotKey.displayString)
             hotKeyRegistrationError = errorMessage
             appState?.hotKeyRegistrationError = errorMessage
@@ -417,11 +476,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
     }
 
     private func setupStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = makeStatusBarTemplateIcon()
             button.imagePosition = .imageOnly
-            button.toolTip = L10n.string("status_item.tooltip")
             button.target = self
             button.action = #selector(handleStatusItemClick(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -429,106 +486,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         self.statusItem = item
     }
 
-    /// 矢量绘制 macOS 18×18 pt 标准模板状态栏图标（自动适配浅色/深色菜单栏）
-    /// 造型：圆角窗口带标题栏线 + 从窗口内优雅翻出并垂直指向下方的弧形箭头 + 底部程序坞横线
-    private func makeStatusBarTemplateIcon() -> NSImage {
-        let size = NSSize(width: 18, height: 18)
-        let image = NSImage(size: size, flipped: false) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else {
-                return false
-            }
-
-            ctx.setStrokeColor(NSColor.black.cgColor)
-            ctx.setLineCap(.round)
-            ctx.setLineJoin(.round)
-
-            // 1. 顶部窗口圆角框（底边中部留白，右侧平滑汇入弧形箭头起笔）
-            let winLeft: CGFloat = 2.0
-            let winRight: CGFloat = 16.0
-            let winBottom: CGFloat = 7.7
-            let winTop: CGFloat = 16.3
-            let r: CGFloat = 1.9
-            let gapLeft: CGFloat = 6.9
-            let archRightX: CGFloat = 12.5
-
-            ctx.setLineWidth(1.48)
-            let winPath = CGMutablePath()
-            winPath.move(to: CGPoint(x: gapLeft, y: winBottom))
-            winPath.addLine(to: CGPoint(x: winLeft + r, y: winBottom))
-            winPath.addArc(
-                tangent1End: CGPoint(x: winLeft, y: winBottom),
-                tangent2End: CGPoint(x: winLeft, y: winBottom + r),
-                radius: r
-            )
-            winPath.addLine(to: CGPoint(x: winLeft, y: winTop - r))
-            winPath.addArc(
-                tangent1End: CGPoint(x: winLeft, y: winTop),
-                tangent2End: CGPoint(x: winLeft + r, y: winTop),
-                radius: r
-            )
-            winPath.addLine(to: CGPoint(x: winRight - r, y: winTop))
-            winPath.addArc(
-                tangent1End: CGPoint(x: winRight, y: winTop),
-                tangent2End: CGPoint(x: winRight, y: winTop - r),
-                radius: r
-            )
-            winPath.addLine(to: CGPoint(x: winRight, y: winBottom + r))
-            winPath.addArc(
-                tangent1End: CGPoint(x: winRight, y: winBottom),
-                tangent2End: CGPoint(x: winRight - r, y: winBottom),
-                radius: r
-            )
-            winPath.addLine(to: CGPoint(x: archRightX, y: winBottom))
-            ctx.addPath(winPath)
-            ctx.strokePath()
-
-            // 2. 窗口顶部标题栏横线
-            let titleBarY: CGFloat = 13.9
-            ctx.setLineWidth(1.32)
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: winLeft + 0.4, y: titleBarY))
-            ctx.addLine(to: CGPoint(x: winRight - 0.4, y: titleBarY))
-            ctx.strokePath()
-
-            // 3. 弧形向下收起箭头
-            ctx.setLineWidth(1.48)
-            let arrowShaft = CGMutablePath()
-            arrowShaft.move(to: CGPoint(x: archRightX, y: winBottom))
-            arrowShaft.addCurve(
-                to: CGPoint(x: 9.0, y: 9.5),
-                control1: CGPoint(x: archRightX, y: 11.7),
-                control2: CGPoint(x: 9.0, y: 11.7)
-            )
-            arrowShaft.addLine(to: CGPoint(x: 9.0, y: 4.0))
-            ctx.addPath(arrowShaft)
-            ctx.strokePath()
-
-            // 向下箭头尖端 ∨
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: 6.7, y: 6.2))
-            ctx.addLine(to: CGPoint(x: 9.0, y: 3.8))
-            ctx.addLine(to: CGPoint(x: 11.3, y: 6.2))
-            ctx.strokePath()
-
-            // 4. 底部程序坞横线
-            ctx.setLineWidth(1.55)
-            ctx.beginPath()
-            ctx.move(to: CGPoint(x: 3.6, y: 1.5))
-            ctx.addLine(to: CGPoint(x: 14.4, y: 1.5))
-            ctx.strokePath()
-
-            return true
-        }
-        image.isTemplate = true
-        return image
-    }
-
     private func makePopover() -> NSPopover {
         let pop = NSPopover()
         pop.behavior = .transient
-        pop.animates = true
+        pop.animates = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         pop.delegate = self
-        pop.contentViewController = StatusPopoverViewController(
+        let controller = StatusPopoverViewController(
             settings: settings,
             isTrusted: isAccessibilityTrusted,
             isRunning: isEventTapRunning,
@@ -544,6 +507,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
                 NSApp.terminate(nil)
             }
         )
+        controller.onRetry = { [weak self] in self?.retryMonitoring() }
+        // 弹窗成为关键窗口前固定目标。之后打开菜单或切换焦点不会把规则设给另一个应用。
+        if let app = NSWorkspace.shared.frontmostApplication,
+           app.processIdentifier != ProcessInfo.processInfo.processIdentifier, !app.isTerminated,
+           let url = app.bundleURL, url.pathExtension.lowercased() == "app" {
+            controller.ruleTarget = (url, app.localizedName ?? url.deletingPathExtension().lastPathComponent)
+        }
+        controller.onManageRules = { [weak self] in self?.showSettingsWindow(selecting: .rules) }
+        pop.contentViewController = controller
         return pop
     }
 
@@ -596,6 +568,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         releaseUIContextIfIdle()
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        launchAtLogin?.refreshStatus()
+        pollAccessibilityStatus()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        appState?.shortcutRecorder.stopRecording()
+    }
+
+    func windowWillMiniaturize(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        appState?.shortcutRecorder.stopRecording()
+    }
+
     func windowWillClose(_ notification: Notification) {
         guard let closedWindow = notification.object as? NSWindow, closedWindow === settingsWindow else {
             return
@@ -607,36 +595,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         releaseUIContextIfIdle()
     }
 
-    func showSettingsWindow() {
+    func showSettingsWindow(selecting tab: SettingsTab? = nil) {
+        // 用户可能已通过菜单或快捷键打开设置，无须在授权完成后再次唤起。
+        pendingOpenSettingsAfterAuth = false
         closeAndReleasePopover()
 
-        refreshDockZones()
         pollAccessibilityStatus()
         let (state, loginManager) = ensureUIContext()
+        if let tab { state.navigation.selectedTab = tab }
         loginManager.refreshStatus()
 
         if settingsWindow == nil {
-            let hostingController = NSHostingController(
-                rootView: SettingsWindowView(
-                    appState: state,
-                    settings: settings,
-                    launchAtLogin: loginManager,
-                    navigation: state.navigation,
-                    recorder: state.shortcutRecorder
-                )
+            let view = SettingsWindowView(
+                appState: state, settings: settings, launchAtLogin: loginManager,
+                navigation: state.navigation, recorder: state.shortcutRecorder
             )
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 620, height: 490),
-                styleMask: [.titled, .closable, .miniaturizable],
-                backing: .buffered,
-                defer: false
-            )
-            window.title = L10n.string("window.settings.title")
-            window.titlebarSeparatorStyle = .automatic
-            window.isMovableByWindowBackground = false
-            window.isReleasedWhenClosed = false
+            let window = SettingsWindow(view: view)
             window.delegate = self
-            window.contentViewController = hostingController
             window.center()
             self.settingsWindow = window
         }
@@ -672,12 +647,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         )
 
         workspaceObservers.append(
+            wsCenter.addObserver(forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main) {
+                notification in
+                guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+                else { return }
+                MinimizedWindowSpaceRegistry.shared.clear(pid: app.processIdentifier)
+            }
+        )
+
+        workspaceObservers.append(
             wsCenter.addObserver(
                 forName: NSWorkspace.activeSpaceDidChangeNotification,
                 object: nil,
                 queue: .main
             ) { [weak self] _ in
-                Task { @MainActor in
+                MainActor.assumeIsolated {
+                    self?.eventTapService.recordActiveSpaceChanged()
                     self?.refreshDockZones()
                 }
             }
@@ -724,6 +709,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             }
         )
 
+        // 单独锁屏时，辅助功能对象可能先于显示器休眠失效。旧手势不能带到解锁后。
+        distributedObservers.append(
+            dnc.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancelSessionActions() }
+            }
+        )
+        distributedObservers.append(
+            dnc.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.handleSystemWakeOrSessionActive() }
+            }
+        )
+
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.screensDidSleepNotification,
+                     NSWorkspace.sessionDidResignActiveNotification] {
+            workspaceObservers.append(
+                wsCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.cancelSessionActions() }
+                }
+            )
+        }
+
         let wakeNotifications: [Notification.Name] = [
             NSWorkspace.didWakeNotification,
             NSWorkspace.screensDidWakeNotification,
@@ -747,103 +753,108 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         eventTapService.recordApplicationActivated(pid: app.processIdentifier)
     }
 
-    private func cancelWakeRecoveryWorkItems() {
-        for item in wakeRecoveryWorkItems {
-            item.cancel()
-        }
-        wakeRecoveryWorkItems.removeAll()
+    private func cancelSessionActions() {
+        wakeRecoveryWorkItem?.cancel()
+        wakeRecoveryWorkItem = nil
+        cancelTapRetry()
+        eventTapService.cancelPendingActions()
     }
 
     private func handleSystemWakeOrSessionActive() {
-        cancelWakeRecoveryWorkItems()
+        wakeRecoveryWorkItem?.cancel()
+        cancelTapRetry()
         refreshDockZones()
-
-        let firstCheck = DispatchWorkItem { [weak self] in
-            Task { @MainActor in
-                self?.refreshDockZones()
-                self?.eventTapService.ensureHealthy(forceReinstall: true)
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.wakeRecoveryWorkItem = nil
+            if self.settings.isEnabled && self.eventTapService.isRunning {
+                self.eventTapService.ensureHealthy(forceReinstall: true)
+            } else {
+                self.pollAccessibilityStatus()
             }
         }
-        let secondCheck = DispatchWorkItem { [weak self] in
-            Task { @MainActor in
-                self?.eventTapService.ensureHealthy(forceReinstall: false)
-            }
-        }
-        wakeRecoveryWorkItems = [firstCheck, secondCheck]
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: firstCheck)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: secondCheck)
+        wakeRecoveryWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: item)
     }
 
     private func refreshDockZones() {
-        let zones = DockHitZoneTester.currentDockZones()
-        eventTapService.updateDockZones(zones)
+        eventTapService.updateDockZones(DockHitZoneTester.currentDockZones())
+    }
+
+    private func cancelTapRetry() {
+        tapRetryWorkItem?.cancel()
+        tapRetryWorkItem = nil
+        tapRetryAttempt = 0
+    }
+
+    private func retryMonitoring() {
+        cancelTapRetry()
+        pollAccessibilityStatus()
+    }
+
+    private func updateRunningStatus(_ running: Bool) {
+        setStatusFlags(trusted: true, running: running)
+        guard !running, settings.isEnabled else {
+            cancelTapRetry()
+            return
+        }
+        // 唤醒或刚授权时系统服务可能尚未就绪。失败时退避，避免在后台持续轮询。
+        let delays: [TimeInterval] = [1, 3, 10]
+        guard tapRetryWorkItem == nil, tapRetryAttempt < delays.count else { return }
+        let delay = delays[tapRetryAttempt]
+        tapRetryAttempt += 1
+        let retry = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.tapRetryWorkItem = nil
+            self.pollAccessibilityStatus()
+        }
+        tapRetryWorkItem = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: retry)
     }
 
     @discardableResult
-    private func startEventTapOrPollPermissions() -> Bool {
+    private func pollAccessibilityStatus() -> Bool {
         let trusted = DockEventTapService.isAccessibilityTrusted()
-
-        if trusted {
-            if settings.isEnabled {
-                let started = eventTapService.start()
-                setStatusFlags(trusted: true, running: started)
-                if started {
-                    permissionTimer?.invalidate()
-                    permissionTimer = nil
-                } else {
-                    ensurePermissionPollingTimer()
+        guard trusted else {
+            cancelTapRetry()
+            eventTapService.setPaused(true)
+            if isAccessibilityTrusted {
+                MinimizedWindowSpaceRegistry.shared.clearManagedWindows()
+                permissionOnboarding?.handleAuthorizationRevoked()
+            }
+            setStatusFlags(trusted: false, running: false)
+            if permissionTimer == nil {
+                permissionTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                    guard DockEventTapService.isAccessibilityTrusted() else { return }
+                    Task { @MainActor in
+                        self?.pollAccessibilityStatus()
+                    }
                 }
-            } else {
-                eventTapService.setPaused(true)
-                setStatusFlags(trusted: true, running: false)
-                permissionTimer?.invalidate()
-                permissionTimer = nil
+                permissionTimer?.tolerance = 0.2
             }
+            return false
+        }
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        refreshDockZones()
+        if settings.isEnabled {
+            updateRunningStatus(eventTapService.start())
         } else {
-            setStatusFlags(trusted: false, running: false)
-            ensurePermissionPollingTimer()
+            eventTapService.setPaused(true)
+            updateRunningStatus(false)
         }
-
-        updateStatusIconAppearance()
-        return trusted
-    }
-
-    private func ensurePermissionPollingTimer() {
-        guard permissionTimer == nil else { return }
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.pollAccessibilityStatus()
-            }
-        }
-    }
-
-    private func pollAccessibilityStatus() {
-        let trusted = DockEventTapService.isAccessibilityTrusted()
-        if trusted {
-            refreshDockZones()
-            let running: Bool
-            if settings.isEnabled {
-                running = eventTapService.start()
-            } else {
-                eventTapService.setPaused(true)
-                running = false
-            }
-            setStatusFlags(trusted: true, running: running)
-            if running || !settings.isEnabled {
-                permissionTimer?.invalidate()
-                permissionTimer = nil
-            }
-            permissionOnboarding?.handleAuthorizationGranted()
-        } else {
-            setStatusFlags(trusted: false, running: false)
-        }
-        updateStatusIconAppearance()
+        permissionOnboarding?.handleAuthorizationGranted()
+        return true
     }
 
     private func updateStatusIconAppearance() {
         guard let button = statusItem?.button else { return }
-        let active = isAccessibilityTrusted && settings.isEnabled && isEventTapRunning
-        button.appearsDisabled = !active
+        let status = MonitoringStatus(
+            isTrusted: isAccessibilityTrusted, isEnabled: settings.isEnabled, isRunning: isEventTapRunning
+        )
+        button.image = AppIconLoader.menuBarIcon(for: status)
+        button.setAccessibilityLabel("DockFlip · " + status.title)
+        button.toolTip = status == .running ? L10n.string("status_item.tooltip") : "DockFlip · " + status.title
     }
 
     @objc private func handleStatusItemClick(_ sender: AnyObject?) {
@@ -870,7 +881,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             return
         }
 
-        refreshDockZones()
         pollAccessibilityStatus()
         let pop = makePopover()
         self.popover = pop
@@ -886,6 +896,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
 
     private func showContextMenu() {
         guard let item = statusItem, let button = item.button else { return }
+        pollAccessibilityStatus()
         let menu = NSMenu()
 
         // 1. 若尚未授权，置顶显示授权入口
@@ -917,6 +928,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         minimizeModeItem.state = (settings.flipAction == .minimize) ? .on : .off
         menu.addItem(minimizeModeItem)
 
+        let rules = NSMenuItem(title: L10n.string("rules.manage"), action: #selector(menuOpenRules), keyEquivalent: "")
+        rules.target = self
+        menu.addItem(rules)
+
         menu.addItem(.separator())
 
         // 4. 设置与退出（遵循 macOS HIG：设置靠下、退出始终置底）
@@ -933,6 +948,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         item.menu = menu
         button.performClick(nil)
         item.menu = nil
+    }
+
+    @objc private func menuOpenRules() {
+        showSettingsWindow(selecting: .rules)
     }
 
     @objc private func menuOpenSettingsWindow() {

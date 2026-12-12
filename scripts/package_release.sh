@@ -7,6 +7,10 @@ if [[ -z "$RAW_VERSION" ]]; then
     RAW_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT_DIR/Resources/Info.plist")"
 fi
 VERSION="${RAW_VERSION#v}"
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "无效的发布版本号" >&2
+    exit 1
+fi
 
 RELEASE_DIR="$ROOT_DIR/build/release"
 STAGING_DIR="$RELEASE_DIR/dmg-staging"

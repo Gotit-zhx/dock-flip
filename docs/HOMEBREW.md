@@ -10,11 +10,13 @@ brew install --cask dockflip
 
 ## 升级与卸载
 
-官方安装包均使用同一张持久化签名证书（固定 Bundle ID + 证书指纹约束），通过 Homebrew 升级或本地重新安装时会自动保留之前授予的「辅助功能」权限，无需重新授权：
+正式包沿用相同的应用标识和签名身份，方便系统保留已有授权。升级前请先退出旧版。如果系统要求再次授权，请在「隐私与安全性 → 辅助功能」中确认。普通卸载保留偏好，使用 --zap 会同时清除偏好和应用规则。
 
 ```bash
 brew upgrade --cask dockflip
-brew uninstall --cask --zap dockflip
+brew uninstall --cask dockflip
+# 仅在需要同时清除偏好时，改用以下命令
+# brew uninstall --cask --zap dockflip
 ```
 
 ## 维护者本地打包与更新 Cask

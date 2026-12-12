@@ -1,4 +1,4 @@
-.PHONY: build test run install release clean
+.PHONY: build test test-interactions test-first-launch test-rules-ui test-appearance test-native-windows run install release clean
 
 SWIFT_MODULE_CACHE := $(CURDIR)/.build/swift-module-cache
 CLANG_MODULE_CACHE := $(CURDIR)/.build/clang-cache
@@ -13,6 +13,23 @@ test:
 	swift run --disable-sandbox --scratch-path .build \
 		-Xswiftc -module-cache-path -Xswiftc "$(SWIFT_MODULE_CACHE)" \
 		DockFlipTests
+
+test-interactions:
+	@set -e; for group in events windows settings lifecycle; do \
+		bash Tests/Interaction/run.sh "$$group"; \
+	done
+
+test-rules-ui:
+	@bash Tests/RulesUI/run.sh
+
+test-first-launch:
+	@bash Tests/FirstLaunch/run.sh
+
+test-appearance:
+	@bash Tests/Appearance/run.sh "$(CURDIR)/build/appearance"
+
+test-native-windows:
+	@bash Tests/NativeWindows/run.sh
 
 run: build
 	@open build/DockFlip.app

@@ -14,6 +14,11 @@ SWIFT_MODULE_CACHE="$ROOT_DIR/.build/swift-module-cache"
 CLANG_MODULE_CACHE="$ROOT_DIR/.build/clang-cache"
 UNIVERSAL="${DOCKFLIP_UNIVERSAL:-0}"
 VERSION_OVERRIDE="${DOCKFLIP_VERSION:-}"
+# Swift Build 在部分 Command Line Tools 上会把部署下限同时写成链接 SDK。
+# AppKit 通过链接 SDK 选择界面代际，故使用编译所用的实际 SDK 版本。
+SDK_PATH="$(xcrun --sdk macosx --show-sdk-path)"
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+MIN_SYSTEM="$(plutil -extract LSMinimumSystemVersion raw "$ROOT_DIR/Resources/Info.plist")"
 
 # 若未通过环境变量显式指定签名配置，则自动加载本机持久化签名证书（跨更新保留辅助功能权限）
 LOCAL_SIGN_ENV="${DOCKFLIP_LOCAL_SIGN_ENV:-$HOME/.config/dockflip/signing.env}"
@@ -45,11 +50,13 @@ fi
 CLANG_MODULE_CACHE_PATH="$CLANG_MODULE_CACHE" \
 swift build -c release \
     ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} \
+    --sdk "$SDK_PATH" \
     --package-path "$ROOT_DIR" \
     --disable-sandbox \
     --scratch-path "$ROOT_DIR/.build" \
     -Xswiftc -module-cache-path -Xswiftc "$SWIFT_MODULE_CACHE" \
     -Xswiftc -Osize \
+    -Xlinker -platform_version -Xlinker macos -Xlinker "$MIN_SYSTEM" -Xlinker "$SDK_VERSION" \
     -Xlinker -dead_strip \
     --product "$APP_NAME"
 
@@ -57,6 +64,7 @@ BIN_DIR="$(
     CLANG_MODULE_CACHE_PATH="$CLANG_MODULE_CACHE" \
     swift build -c release \
         ${ARCH_ARGS[@]+"${ARCH_ARGS[@]}"} \
+        --sdk "$SDK_PATH" \
         --package-path "$ROOT_DIR" \
         --disable-sandbox \
         --scratch-path "$ROOT_DIR/.build" \
@@ -69,7 +77,19 @@ if [[ ! -f "$BINARY_PATH" ]]; then
     exit 1
 fi
 
-echo "==> [2/4] 使用 ImageIO 生成多分辨率应用图标 AppIcon.icns..."
+# 检查所有架构的实际链接结果，防止发布时回退到旧版系统界面。
+if ! xcrun otool -arch all -l "$BINARY_PATH" | awk -v sdk="$SDK_VERSION" -v minimum="$MIN_SYSTEM" '
+    $1 == "cmd" && $2 == "LC_BUILD_VERSION" { builds++ }
+    $1 == "minos" && $2 == minimum { targets++ }
+    $1 == "sdk" && $2 == sdk { versions++ }
+    END { exit !(builds && targets == builds && versions == builds) }
+'; then
+    echo "链接版本不符，期望 macOS SDK ${SDK_VERSION}，最低 macOS ${MIN_SYSTEM}。" >&2
+    exit 1
+fi
+echo "   已核对 macOS SDK ${SDK_VERSION}，最低 macOS ${MIN_SYSTEM}"
+
+echo "==> [2/4] 使用 ImageIO 和 iconutil 生成多分辨率应用图标 AppIcon.icns..."
 rm -f "$TMP_ICNS"
 CLANG_MODULE_CACHE_PATH="$CLANG_MODULE_CACHE" \
 swift -module-cache-path "$SWIFT_MODULE_CACHE" \

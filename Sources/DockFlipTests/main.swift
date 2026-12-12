@@ -487,11 +487,19 @@ runTest("SpaceWindowResolver & MinimizedWindowSpaceRegistry - Multi-Space Isolat
         "Window on secondary display active Space (9 in {5, 9}) must be included"
     )
     expect(
-        SpaceWindowResolver.isVisibleWindowOnActiveSpaces(windowID: nil, onScreenWindowIDs: [], windowSpaces: [], activeSpaces: [5]) == true,
-        "Unresolvable windowID should conservatively pass visible check"
+        SpaceWindowResolver.isVisibleWindowOnActiveSpaces(windowID: nil, onScreenWindowIDs: [], windowSpaces: [], activeSpaces: [5]) == false,
+        "An unidentified window must not be treated as a safe current-Space target"
     )
 
     // 2. Minimized window filtering
+    expect(
+        !SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [8], activeSpaces: [5], recordedSpace: 5, hasWindowOnOtherSpace: true),
+        "A window manually moved away must not follow the stale cached Space"
+    )
+    expect(
+        !SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [8], activeSpaces: [], recordedSpace: 8, hasWindowOnOtherSpace: false),
+        "Unavailable active Space information must not expand the operation to all Spaces"
+    )
     expect(
         SpaceWindowResolver.isMinimizedWindowOnActiveSpaces(windowSpaces: [], activeSpaces: [5], recordedSpace: 5, hasWindowOnOtherSpace: true) == true,
         "Minimized window recorded in active Space 5 must be included even if SkyLight returns empty spaces"
@@ -693,6 +701,16 @@ runTest("L10n - Bilingual Key Parity & Resolution") {
     expect(enKeys == zhKeys, "en and zh-Hans must have identical key sets (missing in zh: \(enKeys.subtracting(zhKeys)), extra in zh: \(zhKeys.subtracting(enKeys)))")
     expect(enDict.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "No empty en strings")
     expect(zhDict.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "No empty zh-Hans strings")
+}
+
+runTest("Per-app rules - precedence, isolation, persistence and recovery") {
+    checkApplicationRules { passed, message in expect(passed, message) }
+}
+
+runTest("Interaction scenarios - state matrix, gesture boundaries, displays and preferences") {
+    runInteractionScenarios { passed, message in
+        expect(passed, message)
+    }
 }
 
 print("\n===============================")

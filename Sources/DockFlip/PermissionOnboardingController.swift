@@ -10,7 +10,8 @@ private final class DraggableAppIconNSView: NSView, NSDraggingSource {
     private let appIcon: NSImage
 
     override init(frame frameRect: NSRect) {
-        self.appIcon = NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
+        self.appIcon = AppIconLoader.loadSmallIcon(pointSize: frameRect.width)
+            ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
         super.init(frame: frameRect)
         wantsLayer = true
     }
@@ -59,26 +60,6 @@ struct DraggableAppBundleIconView: NSViewRepresentable {
     }
 }
 
-/// 原生窗口毛玻璃背景（NSVisualEffectView）
-struct VisualEffectSurfaceView: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
-        nsView.state = .active
-    }
-}
-
 @MainActor
 final class PermissionOnboardingViewModel: ObservableObject {
     @Published var isAuthorized: Bool = false
@@ -97,74 +78,98 @@ final class PermissionOnboardingViewModel: ObservableObject {
     var onOpenSystemSettings: (() -> Void)?
 }
 
-/// 极简 Apple 原生风格单一授权窗口（与同系列 TopSwitch 保持一致体验）
+/// 聚焦授权所需的一个动作。图标本身也能拖到系统设置中。
 struct PermissionSheetView: View {
     @ObservedObject var viewModel: PermissionOnboardingViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    static let size = NSSize(width: 400, height: 324)
+    private let iconSize: CGFloat = 64
 
     var body: some View {
-        ZStack {
-            VisualEffectSurfaceView(material: .underWindowBackground, blendingMode: .behindWindow)
-
+        Group {
             if viewModel.isAuthorized {
-                VStack(spacing: 10) {
+                VStack(spacing: 14) {
                     Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 40, weight: .regular))
-                        .foregroundStyle(.green)
+                        .font(.system(size: 48))
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
                     Text(L10n.string("onboarding.authorized"))
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .font(.title2.weight(.semibold))
                 }
-                .transition(.opacity)
             } else {
-                VStack(spacing: 18) {
-                    Spacer(minLength: 6)
-
-                    HStack(spacing: 20) {
-                        DraggableAppBundleIconView(size: 60)
-                            .frame(width: 60, height: 60)
-                            .help(L10n.string("onboarding.drag_help"))
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.tertiary)
-
-                        Image(nsImage: viewModel.systemSettingsIcon)
-                            .resizable()
-                            .interpolation(.high)
-                            .aspectRatio(contentMode: .fit)
-                            .frame(width: 60, height: 60)
-                    }
-
-                    Text(L10n.string("onboarding.title"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.primary)
-
-                    Button(L10n.string("onboarding.open_settings")) {
-                        viewModel.onOpenSystemSettings?()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.regular)
-
-                    Spacer(minLength: 4)
-                }
-                .padding(.horizontal, 28)
-                .padding(.top, 18)
-                .padding(.bottom, 16)
-                .transition(.opacity)
+                instructions
             }
         }
-        .frame(width: 340, height: 220)
-        .animation(.easeInOut(duration: 0.2), value: viewModel.isAuthorized)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 32)
+        .padding(.vertical, 20)
+        .frame(width: Self.size.width)
+        .frame(minHeight: Self.size.height)
+        .background(Color(nsColor: .windowBackgroundColor).ignoresSafeArea())
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: viewModel.isAuthorized)
+    }
+
+    private var instructions: some View {
+        VStack(spacing: 16) {
+            HStack(spacing: 14) {
+                DraggableAppBundleIconView(size: iconSize)
+                    .frame(width: iconSize, height: iconSize)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(L10n.string("app.name"))
+                    .accessibilityHint(L10n.string("onboarding.drag_help"))
+                    .accessibilityAddTraits(.isImage)
+                    .help(L10n.string("onboarding.drag_help"))
+
+                Image(systemName: "arrow.right")
+                    .font(.title3.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                Image(nsImage: viewModel.systemSettingsIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: iconSize, height: iconSize)
+                    .accessibilityLabel(L10n.string("onboarding.system_settings_a11y"))
+            }
+
+            VStack(spacing: 8) {
+                Text(L10n.string("onboarding.title"))
+                    .font(.title2.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilitySortPriority(1)
+
+                Text(L10n.string("onboarding.explanation"))
+                    .font(.body)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+
+            Button {
+                viewModel.onOpenSystemSettings?()
+            } label: {
+                Text(L10n.string("onboarding.open_settings"))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+
+            Text(L10n.string("onboarding.recovery"))
+                .font(.callout)
+                .foregroundStyle(contrast == .increased ? Color.primary : Color.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 
-/// 单一极简原生授权窗口控制器（自动清理旧 TCC 失效签名，直拖或开关一步生效）
+/// 授权只由用户在系统设置中管理。
 @MainActor
 final class PermissionOnboardingController: NSObject, NSWindowDelegate {
     private let viewModel = PermissionOnboardingViewModel()
     private var permissionWindow: NSWindow?
     private var autoCloseWorkItem: DispatchWorkItem?
-    private var hasCleanedStaleTCC: Bool = false
 
     var onCompletedAuthorization: (() -> Void)?
     var onDidClose: (() -> Void)?
@@ -182,8 +187,13 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
 
     func showWelcome() {
         autoCloseWorkItem?.cancel()
-        let trusted = DockEventTapService.isAccessibilityTrusted()
-        viewModel.isAuthorized = trusted
+        if DockEventTapService.isAccessibilityTrusted() {
+            closeAll()
+            onCompletedAuthorization?()
+            onDidClose?()
+            return
+        }
+        viewModel.isAuthorized = false
 
         ensureWindow()
         guard let window = permissionWindow else { return }
@@ -198,17 +208,38 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
         guard !viewModel.isAuthorized else { return }
         viewModel.isAuthorized = true
 
-        guard isShowingAnyUI else { return }
+        guard isShowingAnyUI else {
+            closeAll()
+            onDidClose?()
+            return
+        }
+        // 成功状态会自动关闭，主动通知 VoiceOver，以免错过短暂的文字反馈。
+        NSAccessibility.post(
+            element: NSApplication.shared,
+            notification: .announcementRequested,
+            userInfo: [
+                .announcement: L10n.string("onboarding.authorized"),
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ]
+        )
 
         autoCloseWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
+            // 用户在成功提示期间隐藏应用时，不要再次把设置带到前台。
+            let shouldContinue = self.isShowingAnyUI
             self.releaseWindow()
-            self.onCompletedAuthorization?()
+            if shouldContinue { self.onCompletedAuthorization?() }
             self.onDidClose?()
         }
         autoCloseWorkItem = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: work)
+    }
+
+    func handleAuthorizationRevoked() {
+        autoCloseWorkItem?.cancel()
+        autoCloseWorkItem = nil
+        viewModel.isAuthorized = false
     }
 
     func closeAll() {
@@ -239,12 +270,12 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
         guard permissionWindow == nil else { return }
         let hosting = NSHostingController(rootView: PermissionSheetView(viewModel: viewModel))
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 220),
+            contentRect: NSRect(origin: .zero, size: PermissionSheetView.size),
             styleMask: [.titled, .closable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.title = "DockFlip"
+        window.title = L10n.string("app.name")
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -253,52 +284,26 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentViewController = hosting
-        window.center()
+        // NSHostingController 首次布局可能晚于 showWelcome 中的 center()。
+        window.setContentSize(hosting.view.fittingSize)
         self.permissionWindow = window
     }
 
     private func openSystemSettingsAndDock() {
-        let proceedOnMain = { [weak self] in
-            guard let self = self else { return }
-            _ = DockEventTapService.requestAccessibilityPrompt()
-            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-                NSWorkspace.shared.open(url)
-            }
-
-            self.ensureWindow()
-            self.permissionWindow?.level = .floating
-            self.permissionWindow?.orderFrontRegardless()
-
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                self?.dockWindowNearSystemSettings()
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.90) { [weak self] in
-                self?.dockWindowNearSystemSettings()
-            }
+        guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"),
+              NSWorkspace.shared.open(url) else {
+            // 直接跳转不可用时，用户可按窗口内的说明手动进入。
+            NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
+            return
         }
 
-        let bundleID = Bundle.main.bundleIdentifier ?? "com.dockflip.app"
-        let currentPID = ProcessInfo.processInfo.processIdentifier
-        let hasOtherInstance = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            .contains { $0.processIdentifier != currentPID && !$0.isTerminated }
-
-        if !DockEventTapService.isAccessibilityTrusted() && !hasCleanedStaleTCC && !hasOtherInstance {
-            hasCleanedStaleTCC = true
-            DispatchQueue.global(qos: .utility).async {
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-                process.arguments = ["reset", "Accessibility", bundleID]
-                process.standardOutput = Pipe()
-                process.standardError = Pipe()
-                try? process.run()
-                process.waitUntilExit()
-
-                DispatchQueue.main.async {
-                    proceedOnMain()
-                }
+        ensureWindow()
+        permissionWindow?.level = .floating
+        permissionWindow?.orderFrontRegardless()
+        for delay in [0.35, 0.90] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.dockWindowNearSystemSettings()
             }
-        } else {
-            proceedOnMain()
         }
     }
 
@@ -322,7 +327,7 @@ final class PermissionOnboardingController: NSObject, NSWindowDelegate {
             window.setFrame(
                 NSRect(x: round(originX), y: round(originY), width: windowSize.width, height: windowSize.height),
                 display: true,
-                animate: true
+                animate: !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
             )
         }
     }

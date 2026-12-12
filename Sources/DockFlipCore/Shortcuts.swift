@@ -107,10 +107,16 @@ public enum KeyCodeFormatter {
         50: "`", 51: "⌫", 53: "Esc",
         65: ".", 67: "*", 69: "+", 71: "⌧", 75: "/", 76: "⌤", 78: "-", 81: "=",
         82: "0", 83: "1", 84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8", 92: "9",
-        96: "F5", 97: "F6", 98: "F7", 99: "F3", 100: "F8", 101: "F9",
-        103: "F11", 105: "F13", 107: "F14", 109: "F10", 111: "F12", 113: "F15",
-        115: "↖", 116: "⇞", 117: "⌦", 118: "F4", 119: "↘", 120: "F2", 121: "⇟", 122: "F1",
+        115: "↖", 116: "⇞", 117: "⌦", 119: "↘", 121: "⇟",
         123: "←", 124: "→", 125: "↓", 126: "↑"
+    ]
+
+    // macOS 功能键的虚拟键码并不连续。显示和无修饰键校验共用此表。
+    private static let functionKeys: [UInt32: String] = [
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5",
+        97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10",
+        103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15",
+        106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20"
     ]
 
     public static let modifierOnlyKeyCodes: Set<UInt32> = [
@@ -127,12 +133,11 @@ public enum KeyCodeFormatter {
     }
 
     public static func displaySymbol(for keyCode: UInt32) -> String {
-        table[keyCode] ?? "Key \(keyCode)"
+        table[keyCode] ?? functionKeys[keyCode] ?? "Key \(keyCode)"
     }
 
     public static func isFunctionKey(_ keyCode: UInt32) -> Bool {
-        let fnKeys: Set<UInt32> = [96, 97, 98, 99, 100, 101, 103, 105, 107, 109, 111, 113, 118, 120, 122]
-        return fnKeys.contains(keyCode)
+        functionKeys[keyCode] != nil
     }
 }
 
@@ -166,29 +171,27 @@ public struct SystemHotKeyEntry: Equatable, Sendable {
 
 /// 全局快捷键冲突检测器
 public enum ShortcutConflictDetector {
-    private static var reservedSystemCombos: [(KeyCombo, String)] {
-        [
-            (KeyCombo(keyCode: 48, modifiers: [.command]), L10n.string("syskey.app_switcher")),
-            (KeyCombo(keyCode: 48, modifiers: [.command, .shift]), L10n.string("syskey.app_switcher_rev")),
-            (KeyCombo(keyCode: 49, modifiers: [.command]), L10n.string("syskey.spotlight")),
-            (KeyCombo(keyCode: 12, modifiers: [.command]), L10n.string("syskey.quit")),
-            (KeyCombo(keyCode: 13, modifiers: [.command]), L10n.string("syskey.close")),
-            (KeyCombo(keyCode: 4, modifiers: [.command]), L10n.string("syskey.hide")),
-            (KeyCombo(keyCode: 46, modifiers: [.command]), L10n.string("syskey.minimize")),
-            (KeyCombo(keyCode: 43, modifiers: [.command]), L10n.string("syskey.settings")),
-            (KeyCombo(keyCode: 8, modifiers: [.command]), L10n.string("syskey.copy")),
-            (KeyCombo(keyCode: 9, modifiers: [.command]), L10n.string("syskey.paste")),
-            (KeyCombo(keyCode: 7, modifiers: [.command]), L10n.string("syskey.cut")),
-            (KeyCombo(keyCode: 6, modifiers: [.command]), L10n.string("syskey.undo")),
-            (KeyCombo(keyCode: 0, modifiers: [.command]), L10n.string("syskey.select_all")),
-            (KeyCombo(keyCode: 1, modifiers: [.command]), L10n.string("syskey.save")),
-            (KeyCombo(keyCode: 53, modifiers: [.command, .option]), L10n.string("syskey.force_quit")),
-            (KeyCombo(keyCode: 12, modifiers: [.control, .command]), L10n.string("syskey.lock_screen")),
-            (KeyCombo(keyCode: 20, modifiers: [.command, .shift]), L10n.string("syskey.screenshot_full")),
-            (KeyCombo(keyCode: 21, modifiers: [.command, .shift]), L10n.string("syskey.screenshot_area")),
-            (KeyCombo(keyCode: 23, modifiers: [.command, .shift]), L10n.string("syskey.screenshot_ui"))
-        ]
-    }
+    private static let reservedSystemCombos: [KeyCombo: String] = [
+        KeyCombo(keyCode: 48, modifiers: [.command]): "syskey.app_switcher",
+        KeyCombo(keyCode: 48, modifiers: [.command, .shift]): "syskey.app_switcher_rev",
+        KeyCombo(keyCode: 49, modifiers: [.command]): "syskey.spotlight",
+        KeyCombo(keyCode: 12, modifiers: [.command]): "syskey.quit",
+        KeyCombo(keyCode: 13, modifiers: [.command]): "syskey.close",
+        KeyCombo(keyCode: 4, modifiers: [.command]): "syskey.hide",
+        KeyCombo(keyCode: 46, modifiers: [.command]): "syskey.minimize",
+        KeyCombo(keyCode: 43, modifiers: [.command]): "syskey.settings",
+        KeyCombo(keyCode: 8, modifiers: [.command]): "syskey.copy",
+        KeyCombo(keyCode: 9, modifiers: [.command]): "syskey.paste",
+        KeyCombo(keyCode: 7, modifiers: [.command]): "syskey.cut",
+        KeyCombo(keyCode: 6, modifiers: [.command]): "syskey.undo",
+        KeyCombo(keyCode: 0, modifiers: [.command]): "syskey.select_all",
+        KeyCombo(keyCode: 1, modifiers: [.command]): "syskey.save",
+        KeyCombo(keyCode: 53, modifiers: [.command, .option]): "syskey.force_quit",
+        KeyCombo(keyCode: 12, modifiers: [.control, .command]): "syskey.lock_screen",
+        KeyCombo(keyCode: 20, modifiers: [.command, .shift]): "syskey.screenshot_full",
+        KeyCombo(keyCode: 21, modifiers: [.command, .shift]): "syskey.screenshot_area",
+        KeyCombo(keyCode: 23, modifiers: [.command, .shift]): "syskey.screenshot_ui",
+    ]
 
     private static var symbolicHotKeyCatalog: [(Int32, String)] {
         [
@@ -210,6 +213,12 @@ public enum ShortcutConflictDetector {
         _ candidate: KeyCombo,
         systemHotKeys: [SystemHotKeyEntry]? = nil
     ) -> ShortcutConflictResult {
+        guard candidate.keyCode < 128 else {
+            return ShortcutConflictResult(
+                severity: .blocking,
+                message: L10n.string("conflict.global_unknown_key")
+            )
+        }
         if KeyCodeFormatter.isModifierKey(candidate.keyCode) {
             return ShortcutConflictResult(
                 severity: .blocking,
@@ -227,10 +236,10 @@ public enum ShortcutConflictDetector {
             )
         }
 
-        if let (_, description) = reservedSystemCombos.first(where: { $0.0 == candidate }) {
+        if let descriptionKey = reservedSystemCombos[candidate] {
             return ShortcutConflictResult(
                 severity: .blocking,
-                message: L10n.format("conflict.global_reserved", description)
+                message: L10n.format("conflict.global_reserved", L10n.string(descriptionKey))
             )
         }
 

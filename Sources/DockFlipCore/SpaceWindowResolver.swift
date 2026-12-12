@@ -4,76 +4,175 @@ import Darwin
 import Foundation
 import os
 
-/// 线程安全的「按进程 + 桌面（Space）」最小化窗口注册表
-///
-/// 职责：
-/// 1. 按 `(pid, spaceID)` 分别维护 DockFlip 最小化前的窗口从前到后（front-to-back）层级，避免多桌面互相覆盖；
-/// 2. 在 `leftMouseDown` 热路径为 `SystemDockItemInspector` 提供 O(1) 零第三方 AX IPC 的“当前桌面是否存在最小化窗口”判定；
-/// 3. 作为 SkyLight `SLSCopySpacesForWindows` 的兜底数据源，兼容最小化后丢失 Space 归属标签的第三方/Electron 窗口。
+/// 按进程保留从前到后的顺序，筛选活跃桌面时也保留跨显示器的焦点顺序。
+/// 每个窗口记录自己的时间，部分还原后只用剩余窗口计算最近最小化的桌面。
 public final class MinimizedWindowSpaceRegistry {
     public static let shared = MinimizedWindowSpaceRegistry()
+
+    /// 一批窗口共享一份按需订阅。最后一条记录移除时一起释放。
+    final class ManagedBatch {
+        var observation: AnyObject?
+    }
+
+    struct ManagedWindow {
+        let id: CGWindowID
+        let element: AXUIElement
+        let space: UInt64
+        let batch: ManagedBatch
+    }
 
     private struct Entry {
         let windowID: CGWindowID?
         let element: AXUIElement?
+        let spaceID: UInt64?
+        let timestamp: TimeInterval
+        let managedBatch: ManagedBatch?
+
+        func matches(windowID: CGWindowID?, element: AXUIElement?) -> Bool {
+            if let id = self.windowID, let windowID { return id == windowID }
+            if let el = self.element, let element { return CFEqual(el, element) }
+            return false
+        }
+
+        func belongs(to spaces: Set<UInt64>?) -> Bool {
+            guard let spaces else { return true }
+            return spaceID.map(spaces.contains) ?? false
+        }
     }
 
     private var lock = os_unfair_lock_s()
-    /// pid -> (spaceID -> front-to-back entries)
-    private var entriesByPIDAndSpace: [pid_t: [UInt64: [Entry]]] = [:]
-    /// pid -> (spaceID -> 最近一次最小化时间戳，用于跨桌面 MRU 归属判定)
-    private var lastMinimizedTimestampByPIDAndSpace: [pid_t: [UInt64: TimeInterval]] = [:]
+    private var entriesByPID: [pid_t: [Entry]] = [:]
+    private var managedSpaces: [pid_t: Set<UInt64>] = [:]
+    private var pendingManaged: [pid_t: ManagedBatch] = [:]
 
     public init() {}
 
-    /// 记录一批在指定桌面刚被最小化的窗口（front-to-back 顺序），合并既有记录并去重，同时从其他桌面记录中移除同窗口
+    public func hasManagedWindows(pid: pid_t) -> Bool {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return managedSpaces[pid] != nil
+    }
+
+    public func hasManagedWindows(pid: pid_t, in activeSpaces: Set<UInt64>) -> Bool {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return managedSpaces[pid]?.isDisjoint(with: activeSpaces) == false
+    }
+
+    public func hasManagedActivity(pid: pid_t) -> Bool {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return managedSpaces[pid] != nil || pendingManaged[pid] != nil
+    }
+
+    func beginManagedBatch(pid: pid_t) -> ManagedBatch {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        let batch = ManagedBatch()
+        pendingManaged[pid] = batch
+        return batch
+    }
+
+    func endManagedBatch(pid: pid_t, batch: ManagedBatch) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        if pendingManaged[pid] === batch { pendingManaged.removeValue(forKey: pid) }
+    }
+
+    func isCurrent(pid: pid_t, batch: ManagedBatch) -> Bool {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return pendingManaged[pid] === batch
+    }
+
+    private func updateIndexLocked(_ pid: pid_t) {
+        let spaces = Set(entriesByPID[pid]?.compactMap { $0.managedBatch != nil ? $0.spaceID : nil } ?? [])
+        managedSpaces[pid] = spaces.isEmpty ? nil : spaces
+        if entriesByPID[pid]?.isEmpty == true { entriesByPID.removeValue(forKey: pid) }
+    }
+
     public func recordMinimized(
         pid: pid_t,
         spaceID: UInt64,
         frontToBack: [(windowID: CGWindowID?, element: AXUIElement?)],
         timestamp: TimeInterval? = nil
     ) {
-        guard pid > 0, spaceID > 0, !frontToBack.isEmpty else { return }
-        let incoming = frontToBack.map { Entry(windowID: $0.windowID, element: $0.element) }
-        let now = timestamp ?? (Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000.0)
-
-        os_unfair_lock_lock(&lock)
-        if entriesByPIDAndSpace.count >= 32, entriesByPIDAndSpace[pid] == nil {
-            entriesByPIDAndSpace.removeAll(keepingCapacity: true)
-            lastMinimizedTimestampByPIDAndSpace.removeAll(keepingCapacity: true)
-        }
-        var bySpace = entriesByPIDAndSpace[pid] ?? [:]
-        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
-
-        // 若窗口曾被移动到新桌面再最小化，先清理其在旧桌面的过期记录
-        for (otherSpace, otherEntries) in bySpace where otherSpace != spaceID {
-            let filtered = otherEntries.filter { existing in
-                !incoming.contains { Self.entriesMatch($0, existing) }
-            }
-            if filtered.isEmpty {
-                bySpace.removeValue(forKey: otherSpace)
-                timestampsBySpace.removeValue(forKey: otherSpace)
-            } else {
-                bySpace[otherSpace] = filtered
-            }
-        }
-
-        let existing = bySpace[spaceID] ?? []
-        var merged = incoming
-        merged.reserveCapacity(incoming.count + existing.count)
-        for item in existing {
-            if !merged.contains(where: { Self.entriesMatch($0, item) }) {
-                merged.append(item)
-            }
-        }
-        bySpace[spaceID] = merged
-        timestampsBySpace[spaceID] = now
-        entriesByPIDAndSpace[pid] = bySpace
-        lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
-        os_unfair_lock_unlock(&lock)
+        guard spaceID > 0 else { return }
+        recordMinimizedBatch(
+            pid: pid,
+            frontToBack: frontToBack.map { ($0.windowID, $0.element, spaceID) },
+            timestamp: timestamp
+        )
     }
 
-    /// 简化重载（便于纯逻辑单元测试，无需构造 AXUIElement）
+    internal func recordMinimizedBatch(
+        pid: pid_t,
+        frontToBack: [(windowID: CGWindowID?, element: AXUIElement?, spaceID: UInt64?)],
+        timestamp: TimeInterval? = nil,
+        managedBatch: ManagedBatch? = nil
+    ) {
+        guard pid > 0, !frontToBack.isEmpty else { return }
+        let now = timestamp ?? (Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000.0)
+        let incoming = frontToBack.map {
+            Entry(windowID: $0.windowID, element: $0.element, spaceID: $0.spaceID, timestamp: now, managedBatch: managedBatch)
+        }
+
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        // 在最后一次写入返回前，用户可能已撤销权限、移除规则，或目标应用已经退出。
+        if let managedBatch, pendingManaged[pid] !== managedBatch { return }
+        if entriesByPID.count >= 32, entriesByPID[pid] == nil,
+           let oldest = entriesByPID.min(by: { ($0.value.first?.timestamp ?? 0) < ($1.value.first?.timestamp ?? 0) }) {
+            entriesByPID.removeValue(forKey: oldest.key)
+            managedSpaces.removeValue(forKey: oldest.key)
+        }
+        let touchedSpaces = Set(incoming.compactMap(\.spaceID))
+        // 同一桌面新的一组操作取代旧组，不能在新组已经还原后又捞出更早的旧窗口。
+        let previous = (entriesByPID[pid] ?? []).filter {
+            $0.managedBatch == nil || !$0.belongs(to: touchedSpaces)
+        }
+        entriesByPID[pid] = SystemAppFlipper.mergedMinimizedOrder(
+            newlyMinimizedFrontToBack: incoming,
+            existingFrontToBack: previous,
+            equals: { $0.matches(windowID: $1.windowID, element: $1.element) }
+        )
+        updateIndexLocked(pid)
+    }
+
+    func managedWindows(for pid: pid_t, in activeSpaces: Set<UInt64>) -> [ManagedWindow] {
+        let active = snapshot(for: pid).filter { $0.belongs(to: activeSpaces) }
+        guard let latest = active.first(where: { $0.managedBatch != nil })?.managedBatch else { return [] }
+        return active.compactMap { entry in
+            guard entry.managedBatch === latest, let id = entry.windowID,
+                  let element = entry.element, let space = entry.spaceID else { return nil }
+            return ManagedWindow(id: id, element: element, space: space, batch: latest)
+        }
+    }
+
+    func stillManaged(_ window: ManagedWindow, pid: pid_t) -> Bool {
+        snapshot(for: pid).contains {
+            $0.managedBatch === window.batch && $0.windowID == window.id
+                && $0.element.map { CFEqual($0, window.element) } == true
+        }
+    }
+
+    func relinquish(pid: pid_t, batch: ManagedBatch, element: AXUIElement) {
+        removeEntries(for: pid) { entry in
+            entry.managedBatch === batch && entry.element.map { CFEqual($0, element) } == true
+        }
+    }
+
+    /// 撤权、停用某条规则或退出时，仅清除对应专用记录，不影响普通还原的层级。
+    public func clearManagedWindows(pid: pid_t? = nil) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        if let pid { pendingManaged.removeValue(forKey: pid) } else { pendingManaged.removeAll() }
+        for target in pid.map({ [$0] }) ?? Array(managedSpaces.keys) {
+            entriesByPID[target]?.removeAll { $0.managedBatch != nil }
+            updateIndexLocked(target)
+        }
+    }
+
     public func recordMinimizedWindowIDs(
         pid: pid_t,
         spaceID: UInt64,
@@ -88,280 +187,114 @@ public final class MinimizedWindowSpaceRegistry {
         )
     }
 
-    /// 获取目标进程在各桌面的最近最小化时间戳映射（供跨桌面 MRU 判定）
     public func lastMinimizedTimestamps(for pid: pid_t) -> [UInt64: TimeInterval] {
-        guard pid > 0 else { return [:] }
-        os_unfair_lock_lock(&lock)
-        let copy = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
-        os_unfair_lock_unlock(&lock)
-        return copy
+        var timestamps: [UInt64: TimeInterval] = [:]
+        for entry in snapshot(for: pid) {
+            if let spaceID = entry.spaceID {
+                timestamps[spaceID] = max(timestamps[spaceID] ?? -.infinity, entry.timestamp)
+            }
+        }
+        return timestamps
     }
 
-    /// 查询某窗口是否已登记在某个桌面，返回其登记的 Space ID（未登记返回 nil）
+    private func snapshot(for pid: pid_t) -> [Entry] {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        return entriesByPID[pid] ?? []
+    }
+
     public func recordedSpaceID(
         for pid: pid_t,
         windowID: CGWindowID?,
         element: AXUIElement? = nil
     ) -> UInt64? {
-        guard pid > 0, (windowID != nil || element != nil) else { return nil }
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard let bySpace = entriesByPIDAndSpace[pid] else { return nil }
-        let probe = Entry(windowID: windowID, element: element)
-        for (spaceID, entries) in bySpace {
-            if entries.contains(where: { Self.entriesMatch($0, probe) }) {
-                return spaceID
-            }
-        }
-        return nil
+        snapshot(for: pid).first { $0.matches(windowID: windowID, element: element) }?.spaceID
     }
 
-    /// 获取指定桌面集合中登记的 front-to-back 最小化窗口记录（用于恢复原 Z 序）
-    internal func recordedElements(for pid: pid_t, in activeSpaceIDs: Set<UInt64>) -> [AXUIElement] {
-        guard pid > 0 else { return [] }
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard let bySpace = entriesByPIDAndSpace[pid] else { return [] }
-
-        var result: [AXUIElement] = []
-        for spaceID in activeSpaceIDs.sorted() {
-            if let entries = bySpace[spaceID] {
-                for entry in entries {
-                    if let el = entry.element, !result.contains(where: { CFEqual($0, el) }) {
-                        result.append(el)
-                    }
-                }
-            }
-        }
-        return result
+    internal func recordedElements(for pid: pid_t, in spaces: Set<UInt64>? = nil) -> [AXUIElement] {
+        snapshot(for: pid).compactMap { $0.belongs(to: spaces) ? $0.element : nil }
     }
 
-    /// 获取指定桌面集合中登记的 front-to-back WindowID 列表（便于单元测试与无 AX 句柄匹配）
     public func recordedWindowIDs(for pid: pid_t, in activeSpaceIDs: Set<UInt64>) -> [CGWindowID] {
-        guard pid > 0 else { return [] }
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard let bySpace = entriesByPIDAndSpace[pid] else { return [] }
-
-        var result: [CGWindowID] = []
-        for spaceID in activeSpaceIDs.sorted() {
-            if let entries = bySpace[spaceID] {
-                for entry in entries {
-                    if let wid = entry.windowID, !result.contains(wid) {
-                        result.append(wid)
-                    }
-                }
-            }
-        }
-        return result
+        snapshot(for: pid).compactMap { $0.belongs(to: activeSpaceIDs) ? $0.windowID : nil }
     }
 
-    /// 检查目标进程在指定活跃桌面集合中是否存在仍然存活且未在屏幕上显示的已登记最小化窗口，
-    /// 同时顺手清理已重新显示或已关闭的过期记录（O(1) 内存查找，零第三方 AX IPC）。
     public func hasLiveMinimizedWindow(
         pid: pid_t,
         in activeSpaceIDs: Set<UInt64>,
         onScreenWindowIDs: Set<CGWindowID>,
         allWindowIDsForPID: Set<CGWindowID>?
     ) -> Bool {
-        guard pid > 0, !activeSpaceIDs.isEmpty else { return false }
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard var bySpace = entriesByPIDAndSpace[pid] else { return false }
-
-        var found = false
-        var mutated = false
-
-        for spaceID in activeSpaceIDs {
-            guard let entries = bySpace[spaceID] else { continue }
-            var kept: [Entry] = []
-            kept.reserveCapacity(entries.count)
-            for entry in entries {
-                if let wid = entry.windowID {
-                    if onScreenWindowIDs.contains(wid) {
-                        mutated = true
-                        continue
-                    }
-                    if let allIDs = allWindowIDsForPID, !allIDs.contains(wid) {
-                        mutated = true
-                        continue
-                    }
-                    kept.append(entry)
-                    found = true
-                } else {
-                    // 无 CGWindowID 的兜底条目保留（由 AX 还原流程清理）
-                    kept.append(entry)
-                    found = true
-                }
-            }
-            if kept.count != entries.count {
-                mutated = true
-                if kept.isEmpty {
-                    bySpace.removeValue(forKey: spaceID)
-                } else {
-                    bySpace[spaceID] = kept
-                }
-            }
-        }
-
-        if mutated {
-            var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
-            for spaceID in activeSpaceIDs where bySpace[spaceID] == nil {
-                timestampsBySpace.removeValue(forKey: spaceID)
-            }
-            if bySpace.isEmpty {
-                entriesByPIDAndSpace.removeValue(forKey: pid)
-                lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
-            } else {
-                entriesByPIDAndSpace[pid] = bySpace
-                lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
-            }
-        }
-        return found
+        guard !activeSpaceIDs.isEmpty else { return false }
+        return pruneAndFind(
+            pid: pid, onScreen: onScreenWindowIDs, allIDs: allWindowIDsForPID,
+            matches: activeSpaceIDs.contains
+        )
     }
 
-    /// 检查目标进程在「非当前活跃桌面」中是否存在仍然存活的已登记最小化窗口（O(1) 内存查找，自动清理过期项）
     public func hasLiveMinimizedWindow(
         pid: pid_t,
         excluding activeSpaceIDs: Set<UInt64>,
         onScreenWindowIDs: Set<CGWindowID>,
         allWindowIDsForPID: Set<CGWindowID>?
     ) -> Bool {
-        guard pid > 0 else { return false }
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard var bySpace = entriesByPIDAndSpace[pid] else { return false }
-
-        var found = false
-        var mutated = false
-        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
-
-        for spaceID in Array(bySpace.keys) where !activeSpaceIDs.contains(spaceID) {
-            guard let entries = bySpace[spaceID] else { continue }
-            var kept: [Entry] = []
-            kept.reserveCapacity(entries.count)
-            for entry in entries {
-                if let wid = entry.windowID {
-                    if onScreenWindowIDs.contains(wid) {
-                        mutated = true
-                        continue
-                    }
-                    if let allIDs = allWindowIDsForPID, !allIDs.contains(wid) {
-                        mutated = true
-                        continue
-                    }
-                    kept.append(entry)
-                    found = true
-                } else {
-                    kept.append(entry)
-                    found = true
-                }
-            }
-            if kept.count != entries.count {
-                mutated = true
-                if kept.isEmpty {
-                    bySpace.removeValue(forKey: spaceID)
-                    timestampsBySpace.removeValue(forKey: spaceID)
-                } else {
-                    bySpace[spaceID] = kept
-                }
-            }
+        pruneAndFind(pid: pid, onScreen: onScreenWindowIDs, allIDs: allWindowIDsForPID) {
+            !activeSpaceIDs.contains($0)
         }
+    }
 
-        if mutated {
-            if bySpace.isEmpty {
-                entriesByPIDAndSpace.removeValue(forKey: pid)
-                lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
-            } else {
-                entriesByPIDAndSpace[pid] = bySpace
-                lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
+    private func pruneAndFind(
+        pid: pid_t, onScreen: Set<CGWindowID>, allIDs: Set<CGWindowID>?,
+        matches: (UInt64) -> Bool
+    ) -> Bool {
+        var found = false
+        removeEntries(for: pid) { entry in
+            guard let spaceID = entry.spaceID, matches(spaceID) else { return false }
+            if let id = entry.windowID, onScreen.contains(id) || allIDs?.contains(id) == false {
+                return true
             }
+            found = true
+            return false
         }
         return found
     }
 
-    /// 移除指定进程在特定桌面集合下已还原的窗口记录
     public func removeRestored(
         pid: pid_t,
         windowIDs: Set<CGWindowID>,
         elements: [AXUIElement] = [],
         in spaceIDs: Set<UInt64>? = nil
     ) {
-        guard pid > 0, (!windowIDs.isEmpty || !elements.isEmpty) else { return }
-        os_unfair_lock_lock(&lock)
-        defer { os_unfair_lock_unlock(&lock) }
-        guard var bySpace = entriesByPIDAndSpace[pid] else { return }
-        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
-
-        let targetSpaces = spaceIDs ?? Set(bySpace.keys)
-        for spaceID in targetSpaces {
-            guard let entries = bySpace[spaceID] else { continue }
-            let remaining = entries.filter { entry in
-                if let wid = entry.windowID, windowIDs.contains(wid) {
-                    return false
-                }
-                if let el = entry.element, elements.contains(where: { CFEqual($0, el) }) {
-                    return false
-                }
-                return true
-            }
-            if remaining.isEmpty {
-                bySpace.removeValue(forKey: spaceID)
-                timestampsBySpace.removeValue(forKey: spaceID)
-            } else {
-                bySpace[spaceID] = remaining
-            }
-        }
-
-        if bySpace.isEmpty {
-            entriesByPIDAndSpace.removeValue(forKey: pid)
-            lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
-        } else {
-            entriesByPIDAndSpace[pid] = bySpace
-            lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
+        guard !windowIDs.isEmpty || !elements.isEmpty else { return }
+        removeEntries(for: pid) { entry in
+            guard entry.belongs(to: spaceIDs) else { return false }
+            if let id = entry.windowID, windowIDs.contains(id) { return true }
+            guard let element = entry.element else { return false }
+            return elements.contains { CFEqual($0, element) }
         }
     }
 
-    /// 清空指定进程在特定桌面集合下的所有记录（spaceIDs 为 nil 时清空该进程所有桌面）
-    public func clear(pid: pid_t, in spaceIDs: Set<UInt64>? = nil) {
-        guard pid > 0 else { return }
+    private func removeEntries(for pid: pid_t, where shouldRemove: (Entry) -> Bool) {
         os_unfair_lock_lock(&lock)
         defer { os_unfair_lock_unlock(&lock) }
-        guard var bySpace = entriesByPIDAndSpace[pid] else { return }
-        var timestampsBySpace = lastMinimizedTimestampByPIDAndSpace[pid] ?? [:]
-        if let spaceIDs = spaceIDs {
-            for spaceID in spaceIDs {
-                bySpace.removeValue(forKey: spaceID)
-                timestampsBySpace.removeValue(forKey: spaceID)
-            }
-            if bySpace.isEmpty {
-                entriesByPIDAndSpace.removeValue(forKey: pid)
-                lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
-            } else {
-                entriesByPIDAndSpace[pid] = bySpace
-                lastMinimizedTimestampByPIDAndSpace[pid] = timestampsBySpace
-            }
-        } else {
-            entriesByPIDAndSpace.removeValue(forKey: pid)
-            lastMinimizedTimestampByPIDAndSpace.removeValue(forKey: pid)
-        }
+        entriesByPID[pid]?.removeAll(where: shouldRemove)
+        updateIndexLocked(pid)
+    }
+
+    public func clear(pid: pid_t, in spaceIDs: Set<UInt64>? = nil) {
+        os_unfair_lock_lock(&lock)
+        defer { os_unfair_lock_unlock(&lock) }
+        pendingManaged.removeValue(forKey: pid)
+        entriesByPID[pid]?.removeAll { $0.belongs(to: spaceIDs) }
+        updateIndexLocked(pid)
     }
 
     public func clearAll() {
         os_unfair_lock_lock(&lock)
-        entriesByPIDAndSpace.removeAll()
-        lastMinimizedTimestampByPIDAndSpace.removeAll()
+        entriesByPID.removeAll()
+        managedSpaces.removeAll()
+        pendingManaged.removeAll()
         os_unfair_lock_unlock(&lock)
-    }
-
-    private static func entriesMatch(_ a: Entry, _ b: Entry) -> Bool {
-        if let idA = a.windowID, let idB = b.windowID {
-            return idA == idB
-        }
-        if let elA = a.element, let elB = b.element {
-            return CFEqual(elA, elB)
-        }
-        return false
     }
 }
 
@@ -445,10 +378,8 @@ public final class SpaceWindowResolver {
         windowSpaces: Set<UInt64>,
         activeSpaces: Set<UInt64>
     ) -> Bool {
-        guard let wid = windowID else {
-            // 无法解析 CGWindowID 时保守放行，避免误伤无法获取 ID 的特殊窗口
-            return true
-        }
+        // 不能把无法识别的窗口当作当前桌面的可操作目标。
+        guard let wid = windowID else { return false }
         if onScreenWindowIDs.contains(wid) {
             return true
         }
@@ -461,8 +392,8 @@ public final class SpaceWindowResolver {
     /// 纯逻辑判定：一个最小化窗口是否属于当前活跃桌面集合
     ///
     /// 优先级：
-    /// 1. DockFlip 本地按桌面登记的记录（最准确，覆盖最小化后丢失 Space 标签的第三方窗口）；
-    /// 2. SkyLight `SLSCopySpacesForWindows` 返回的非空 Space 集合；
+    /// 1. 优先实时 Space 归属，用户可能已手动移动并重新最小化窗口；
+    /// 2. 第三方应用丢失 Space 标签时，才回退到本地记录；
     /// 3. 两者均缺失时：若目标应用在其他桌面存在窗口则保守排除（绝不跨桌面乱跳），否则允许还原（单桌面手动最小化兜底）。
     public static func isMinimizedWindowOnActiveSpaces(
         windowSpaces: Set<UInt64>,
@@ -470,13 +401,12 @@ public final class SpaceWindowResolver {
         recordedSpace: UInt64?,
         hasWindowOnOtherSpace: Bool
     ) -> Bool {
-        guard !activeSpaces.isEmpty else { return true }
-
-        if let recorded = recordedSpace {
-            return activeSpaces.contains(recorded)
-        }
+        guard !activeSpaces.isEmpty else { return false }
         if !windowSpaces.isEmpty {
             return !windowSpaces.isDisjoint(with: activeSpaces)
+        }
+        if let recorded = recordedSpace {
+            return activeSpaces.contains(recorded)
         }
         return !hasWindowOnOtherSpace
     }
@@ -526,6 +456,61 @@ public final class SpaceWindowResolver {
     }
 
     // MARK: - SkyLight / CoreGraphics 实时查询
+
+    func ownerPID(of window: AXUIElement) -> pid_t? {
+        var pid: pid_t = 0
+        return AXUIElementGetPid(window, &pid) == .success && pid > 0 ? pid : nil
+    }
+
+    /// 只订阅本批目标窗的还原和销毁。按观察者查找回调，避免在窗口关闭后解引用过期的 refcon。
+    private final class ManagedObservation {
+        private static let lock = NSLock()
+        private static var callbacks: [ObjectIdentifier: (AXUIElement) -> Void] = [:]
+        let observer: AXObserver
+
+        init(observer: AXObserver, handler: @escaping (AXUIElement) -> Void) {
+            self.observer = observer
+            Self.lock.lock()
+            Self.callbacks[ObjectIdentifier(observer)] = handler
+            Self.lock.unlock()
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+
+        static func deliver(_ observer: AXObserver, window: AXUIElement) {
+            lock.lock()
+            let handler = callbacks[ObjectIdentifier(observer)]
+            lock.unlock()
+            handler?(window)
+        }
+
+        deinit {
+            Self.lock.lock()
+            Self.callbacks.removeValue(forKey: ObjectIdentifier(observer))
+            Self.lock.unlock()
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+        }
+    }
+
+    func observeManagedWindows(
+        pid: pid_t, windows: [AXUIElement], shouldContinue: () -> Bool,
+        handler: @escaping (AXUIElement) -> Void
+    ) -> AnyObject? {
+        var token: AXObserver?
+        guard AXObserverCreate(pid, { observer, window, _, _ in
+            ManagedObservation.deliver(observer, window: window)
+        }, &token) == .success, let observer = token else { return nil }
+
+        var installed = false
+        for window in windows {
+            guard shouldContinue() else { break }
+            for name in [kAXWindowDeminiaturizedNotification, kAXUIElementDestroyedNotification] {
+                let result = AXObserverAddNotification(observer, window, name as CFString, nil)
+                if result == .success { installed = true }
+                if result == .cannotComplete || result == .apiDisabled { return nil }
+            }
+        }
+        return installed ? ManagedObservation(observer: observer, handler: handler) : nil
+    }
 
     /// 获取所有显示器当前活跃的 Space ID 集合（多显示器各自当前可见的桌面都在集合中，避免误伤外接屏可见窗口）
     public func activeSpaceIDs() -> Set<UInt64> {

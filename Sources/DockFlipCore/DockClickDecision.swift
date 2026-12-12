@@ -23,6 +23,7 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
     public let hasVisibleWindowOnCurrentSpace: Bool
     public let hasMinimizedWindowOnCurrentSpace: Bool
     public let hasWindowOnOtherSpace: Bool
+    public let applicationPath: String?
 
     public init(
         pid: pid_t,
@@ -31,7 +32,8 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
         isHidden: Bool,
         hasVisibleWindowOnCurrentSpace: Bool,
         hasMinimizedWindowOnCurrentSpace: Bool = false,
-        hasWindowOnOtherSpace: Bool = false
+        hasWindowOnOtherSpace: Bool = false,
+        applicationPath: String? = nil
     ) {
         self.pid = pid
         self.isRunning = isRunning
@@ -40,6 +42,7 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
         self.hasVisibleWindowOnCurrentSpace = hasVisibleWindowOnCurrentSpace
         self.hasMinimizedWindowOnCurrentSpace = hasMinimizedWindowOnCurrentSpace
         self.hasWindowOnOtherSpace = hasWindowOnOtherSpace
+        self.applicationPath = applicationPath
     }
 }
 
@@ -73,6 +76,8 @@ public struct PendingDockClick: Equatable, Sendable {
     public let pid: pid_t
     public let intent: PendingDockClickIntent
     public let currentSpaceOnly: Bool
+    var applicationPath: String?
+    var effectiveConfig: DockFlipConfig?
 
     public init(
         downLocation: CGPoint,
@@ -112,7 +117,7 @@ public final class DockClickDecisionEngine {
     /// 超过该按住时长即判定为长按打开 Dock 菜单，取消本次收起
     public static let defaultMaxClickDurationSeconds: TimeInterval = 0.45
 
-    /// 默认单 PID 收起冷却时间（300ms，适配 macOS 最小化动画阶段，防止连点时误触发二次收起或降级隐藏；不影响再次点击还原）
+    /// 收起和还原共享单 PID 的 300ms 动画保护期。单纯激活仍只保护 250ms。
     public static let defaultDebounceIntervalSeconds: TimeInterval = 0.30
     /// 刚激活/还原保护窗（250ms）：精准防止习惯性双击打开后台或最小化应用时第 2 击立刻把刚打开的应用收回去，
     /// 同时不再一刀切封杀 macOS 累加的 clickCount 2/3/4/5，让来回快速切换像 Windows 任务栏一样顺畅
@@ -122,7 +127,7 @@ public final class DockClickDecisionEngine {
     private let activationGraceInterval: TimeInterval
     private let maxDragDistancePt: CGFloat
     private let maxClickDurationSeconds: TimeInterval
-    private var lastFlipTimestamps: [pid_t: TimeInterval] = [:]
+    private var lastActionTimestamps: [pid_t: TimeInterval] = [:]
     private var lastActivationOrRestoreTimestamps: [pid_t: TimeInterval] = [:]
 
     public init(
@@ -161,6 +166,7 @@ public final class DockClickDecisionEngine {
         clickedApp: DockClickedAppSnapshot?,
         config: DockFlipConfig
     ) -> PendingDockClick? {
+        let config = config.resolved(for: clickedApp?.applicationPath)
         guard Self.shouldInspectClick(event: event, config: config) else {
             return nil
         }
@@ -188,7 +194,7 @@ public final class DockClickDecisionEngine {
                         restoreIntent = config.restoreAllMinimizedOnClick
                             ? .restoreAllMinimized
                             : .restoreFrontMinimized
-                    } else if config.restoreAllMinimizedOnClick && app.hasWindowOnOtherSpace {
+                    } else if !config.managedOnly && config.restoreAllMinimizedOnClick && app.hasWindowOnOtherSpace {
                         // 优先级 3/4 候选：当前桌面无窗口但其他桌面有窗口 -> 不拦截系统点击，由后台预取区分：
                         // - 优先级 3（其他桌面有可见窗口）：预取返回空，100% 交由系统跳去 MRU 可见桌面；
                         // - 优先级 4（其他桌面全是最小化窗口）：仅展开 MRU 最小化桌面的全部窗口，不动其余桌面。
@@ -203,7 +209,7 @@ public final class DockClickDecisionEngine {
                 }
 
                 if let intent = restoreIntent {
-                    if let lastFlip = lastFlipTimestamps[app.pid],
+                    if let lastFlip = lastActionTimestamps[app.pid],
                        (event.timestamp - lastFlip) >= 0,
                        (event.timestamp - lastFlip) < debounceInterval {
                         return nil
@@ -228,7 +234,7 @@ public final class DockClickDecisionEngine {
             return nil
         }
 
-        if let lastTime = lastFlipTimestamps[app.pid],
+        if let lastTime = lastActionTimestamps[app.pid],
            (event.timestamp - lastTime) >= 0,
            (event.timestamp - lastTime) < debounceInterval {
             return nil
@@ -275,71 +281,46 @@ public final class DockClickDecisionEngine {
             return .passThrough
         }
 
+        if let lastTime = lastActionTimestamps[pending.pid],
+           (upTime - lastTime) >= 0,
+           (upTime - lastTime) < debounceInterval {
+            return .passThrough
+        }
+
+        let decision: DockClickDecision
         switch pending.intent {
         case let .flip(action, minimizeScope, fallbackToHide):
-            if let lastTime = lastFlipTimestamps[pending.pid],
-               (upTime - lastTime) >= 0,
-               (upTime - lastTime) < debounceInterval {
-                return .passThrough
-            }
-
-            lastFlipTimestamps[pending.pid] = upTime
-            if lastFlipTimestamps.count > 32 {
-                let cutoff = upTime - max(debounceInterval * 4.0, 2.0)
-                lastFlipTimestamps = lastFlipTimestamps.filter { $0.value >= cutoff }
-            }
-
-            return .flip(
+            decision = .flip(
                 pid: pending.pid,
                 action: action,
                 minimizeScope: minimizeScope,
                 fallbackToHide: fallbackToHide
             )
-
-        case .restoreAllMinimized:
-            if let lastFlip = lastFlipTimestamps[pending.pid],
-               (upTime - lastFlip) >= 0,
-               (upTime - lastFlip) < debounceInterval {
-                return .passThrough
-            }
+        case .restoreAllMinimized, .restoreFrontMinimized, .restoreOtherSpaceMRUMinimized:
             if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
                (upTime - lastActivated) >= 0,
                (upTime - lastActivated) < activationGraceInterval {
                 return .passThrough
             }
-
             recordApplicationActivated(pid: pending.pid, at: upTime)
-            return .restoreAllMinimized(pid: pending.pid)
-
-        case .restoreFrontMinimized:
-            if let lastFlip = lastFlipTimestamps[pending.pid],
-               (upTime - lastFlip) >= 0,
-               (upTime - lastFlip) < debounceInterval {
-                return .passThrough
+            if pending.intent == .restoreOtherSpaceMRUMinimized {
+                // 此处只确定由 Dock 切桌面，未必会有还原动画。
+                return .restoreOtherSpaceMRUMinimized(pid: pending.pid)
             }
-            if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
-               (upTime - lastActivated) >= 0,
-               (upTime - lastActivated) < activationGraceInterval {
-                return .passThrough
-            }
+            decision = pending.intent == .restoreAllMinimized
+                ? .restoreAllMinimized(pid: pending.pid) : .restoreFrontMinimized(pid: pending.pid)
+        }
 
-            recordApplicationActivated(pid: pending.pid, at: upTime)
-            return .restoreFrontMinimized(pid: pending.pid)
+        recordWindowAction(pid: pending.pid, at: upTime)
+        return decision
+    }
 
-        case .restoreOtherSpaceMRUMinimized:
-            if let lastFlip = lastFlipTimestamps[pending.pid],
-               (upTime - lastFlip) >= 0,
-               (upTime - lastFlip) < debounceInterval {
-                return .passThrough
-            }
-            if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
-               (upTime - lastActivated) >= 0,
-               (upTime - lastActivated) < activationGraceInterval {
-                return .passThrough
-            }
-
-            recordApplicationActivated(pid: pending.pid, at: upTime)
-            return .restoreOtherSpaceMRUMinimized(pid: pending.pid)
+    /// 延迟还原在动作真正开始时重新计算保护期，避免排队等待耗尽动画保护。
+    func recordWindowAction(pid: pid_t, at timestamp: TimeInterval) {
+        lastActionTimestamps[pid] = timestamp
+        if lastActionTimestamps.count > 32 {
+            let cutoff = timestamp - max(debounceInterval * 4.0, 2.0)
+            lastActionTimestamps = lastActionTimestamps.filter { $0.value >= cutoff }
         }
     }
 
@@ -361,7 +342,7 @@ public final class DockClickDecisionEngine {
     }
 
     public func reset() {
-        lastFlipTimestamps.removeAll()
+        lastActionTimestamps.removeAll()
         lastActivationOrRestoreTimestamps.removeAll()
     }
 }

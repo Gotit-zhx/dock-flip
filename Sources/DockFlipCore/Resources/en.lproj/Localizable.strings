@@ -8,6 +8,18 @@
 
 /* Menus & Actions */
 "menu.settings" = "Settings…";
+"menu.about" = "About DockFlip";
+"menu.services" = "Services";
+"menu.hide" = "Hide DockFlip";
+"menu.hide_others" = "Hide Others";
+"menu.show_all" = "Show All";
+"menu.edit" = "Edit";
+"menu.undo" = "Undo";
+"menu.redo" = "Redo";
+"menu.cut" = "Cut";
+"menu.copy" = "Copy";
+"menu.paste" = "Paste";
+"menu.select_all" = "Select All";
 "menu.open_settings" = "Open Settings…";
 "menu.window" = "Window";
 "menu.close_window" = "Close Window";
@@ -18,10 +30,12 @@
 "menu.action_mode" = "Click Action";
 "action.quit_app" = "Quit DockFlip";
 "action.quit" = "Quit";
+"action.retry" = "Retry";
 "action.authorize" = "Authorize";
 "action.grant_permission" = "Grant Permission";
 "action.reset_all_defaults" = "Reset Defaults";
 "action.reset_shortcut" = "Reset Shortcut";
+"action.reset_app_help" = "Reset DockFlip preferences. Launch at Login and system permissions stay unchanged.";
 
 /* Status */
 "status.permission_needed" = "Permission Needed";
@@ -39,25 +53,60 @@
 "flip_action.minimize.short" = "Minimize";
 "flip_action.minimize.subtitle" = "Like ⌘M, minimizes to Dock";
 
-"minimize_scope.all.title" = "All Visible Windows";
+"minimize_scope.all.title" = "All Visible";
 "minimize_scope.all.subtitle" = "Minimize all visible windows";
-"minimize_scope.front.title" = "Front Window Only";
-"minimize_scope.front.subtitle" = "Minimize frontmost window only";
+"minimize_scope.front.title" = "Front Only";
+"minimize_scope.front.subtitle" = "Only the frontmost window";
 
 /* Popover */
 "popover.toggle.pause_help" = "Pause DockFlip";
 "popover.toggle.resume_help" = "Resume DockFlip";
-"popover.mode.label" = "Click Active Icon";
+"popover.mode.label" = "Clicking the Active App’s Dock Icon";
 
 /* Settings Tabs */
 "tab.behavior" = "Behavior";
+"tab.rules" = "App Rules";
 "tab.shortcuts" = "Shortcuts";
 "tab.general" = "General";
 
+/* App Rules */
+"rules.default" = "Other apps use “%@”.";
+"rules.add" = "Add App…";
+"rules.choose" = "Choose";
+"rules.browse" = "Choose Another App…";
+"rules.change_app" = "Back";
+"rules.running" = "Choose a Running App";
+"rules.no_running" = "No running apps to choose from.";
+"rules.search" = "Search by app name or path";
+"rules.search.clear" = "Clear Search";
+"rules.search.empty" = "No matching apps.";
+"rules.cancel" = "Cancel";
+"rules.empty.title" = "No App Rules Yet";
+"rules.empty.detail" = "Keep Finder’s usual Dock behavior or minimize just the front window in your browser.";
+"rules.help" = "Click an app for details. Removing a rule restores the default behavior.";
+"rules.action" = "Dock action for %@";
+"rules.details" = "Show the app path and available actions";
+"rules.missing" = "Not found";
+"rules.remove" = "Remove the rule for %@";
+"rules.mode.system.title" = "System Default";
+"rules.mode.system.subtitle" = "Let macOS handle clicks on this app’s Dock icon.";
+"rules.mode.hide.title" = "Hide App";
+"rules.mode.hide.subtitle" = "Hide all windows of this app, including those on other desktops.";
+"rules.mode.minimizeAll.title" = "Minimize All";
+"rules.mode.minimizeAll.subtitle" = "Minimize all visible windows using your Minimize Options.";
+"rules.mode.minimizeFront.title" = "Minimize Front";
+"rules.mode.minimizeFront.subtitle" = "Minimize just the front window using your Minimize Options.";
+"rules.mode.managed.title" = "Smart Minimize";
+"rules.managed.self" = "Smart Minimize isn’t available for DockFlip’s own windows.";
+"rules.mode.managed.subtitle" = "Restore only the last group DockFlip minimized on this desktop. Manually minimized windows stay minimized. DockFlip won’t hide the app.";
+"rules.reset.title" = "Reset preferences and remove all app rules?";
+"rules.reset.details" = "Your app rules will be deleted. Launch at Login and system permissions will stay unchanged.";
+"rules.reset.confirm" = "Reset and Remove Rules";
+
 /* Behavior Page */
 "behavior.section.action" = "Dock Click Action";
-"behavior.section.action.footer" = "When clicking an already active application in the Dock, DockFlip toggles it away. Click again to bring it right back. Modifier clicks (⌘, ⌥, ⌃, ⇧) and right-clicks remain untouched.";
-"behavior.enable.title" = "Enable Click-to-Hide / Minimize";
+"behavior.section.action.footer" = "Click the active app’s Dock icon to hide the app or minimize its windows. Click again to restore. Right-clicks and clicks with ⌘, ⌥, ⌃ or ⇧ keep their usual behavior.";
+"behavior.enable.title" = "Enable DockFlip";
 "behavior.enable.subtitle" = "Click an already active Dock icon to hide or minimize the app";
 "behavior.preview.click_active" = "Click Active Icon";
 "behavior.preview.click_again" = "Click Again";
@@ -66,10 +115,10 @@
 "behavior.section.minimize" = "Minimize Options";
 "behavior.minimize_scope.title" = "Window Scope";
 "behavior.restore_all_minimized.title" = "Restore All Minimized Windows";
-"behavior.restore_all_minimized.subtitle" = "Unminimize all windows of the app when clicking its Dock icon";
+"behavior.restore_all_minimized.subtitle" = "When all are minimized, click the app to restore all";
 "behavior.current_space_only.title" = "Current Desktop Only";
-"behavior.current_space_only.subtitle" = "Scope minimizing and restoring to the active Space";
-"behavior.fallback_hide.title" = "Fallback to Hide When Unminimizable";
+"behavior.current_space_only.subtitle" = "If no windows are here, macOS may switch Spaces";
+"behavior.fallback_hide.title" = "Hide If Minimize Is Unavailable";
 "behavior.fallback_hide.subtitle" = "Applies to full-screen windows";
 
 /* General Page */
@@ -82,21 +131,24 @@
 "general.language.subtitle.manual" = "Custom language";
 "general.launch_at_login.title" = "Launch at Login";
 "general.launch_at_login.subtitle" = "Start when signing in";
+"general.launch_at_login.pending" = "Approve in Login Items or turn off to cancel.";
+"general.launch_at_login.open" = "Open Login Items…";
 "general.launch_at_login.error" = "Failed to update Launch at Login: %@";
 "general.hide_menubar.title" = "Hide Menu Bar Icon";
 "general.hide_menubar.subtitle.hotkey" = "Press %@ to open Settings";
 "general.hide_menubar.subtitle.no_hotkey" = "Relaunch app to open Settings";
-"general.show_dock.title" = "Show Icon in Dock";
+"general.show_dock.title" = "Show in Dock";
 "general.show_dock.subtitle" = "Also appears in ⌘+Tab";
 "general.quit.title" = "Quit DockFlip";
 "general.quit.subtitle" = "Stop running and quit";
 
 /* Global Shortcut */
 "general.section.shortcut" = "Global Shortcut";
-"shortcuts.global_settings.title" = "Open Settings Window";
-"shortcuts.global_settings.subtitle" = "Open Settings from anywhere";
+"shortcuts.global_settings.title" = "Open Settings";
+"shortcuts.global_settings.subtitle" = "From any app";
 "shortcuts.placeholder.not_set" = "Not Set";
 "shortcuts.recording.combo" = "Press shortcut…";
+"shortcuts.recording.label" = "Record settings shortcut";
 "shortcuts.clear.global_hotkey" = "Clear shortcut";
 "shortcuts.modifier.none_compact" = "None";
 "shortcuts.modifier.none_display" = "No Modifier";
@@ -107,6 +159,8 @@
 "conflict.global_reserved" = "Reserved by macOS for %@";
 "conflict.global_system" = "Conflicts with macOS shortcut: %@";
 "conflict.global_occupied" = "%@ is already in use by another app or system shortcut";
+"conflict.global_unknown_key" = "Choose another key. This key isn’t supported.";
+"conflict.global_unchanged" = "Couldn’t register %@. Your previous shortcut setting was kept.";
 "conflict.saved_ok" = "Shortcut saved";
 
 /* System Keys */
@@ -146,4 +200,16 @@
 "onboarding.authorized" = "Accessibility Enabled";
 "onboarding.drag_help" = "Drag DockFlip into Accessibility settings";
 "onboarding.title" = "Enable Accessibility for DockFlip";
+"onboarding.explanation" = "DockFlip uses Accessibility to identify Dock icons and minimize or restore windows.";
+"onboarding.recovery" = "In Privacy & Security → Accessibility, turn on DockFlip. If missing, drag the icon above into the list or use the + button to add the app.";
 "onboarding.open_settings" = "Open System Settings";
+"rules.inherit" = "Use Global";
+"rules.manage" = "Manage App Rules…";
+"rules.default.action" = "Default Dock Action";
+
+"settings.action.hide" = "Click the active app’s Dock icon to hide all its windows. Click again to show them.";
+"settings.action.minimize" = "Click the active app’s Dock icon to minimize its windows to the Dock.";
+"settings.show_menubar" = "Show in Menu Bar";
+"settings.reset.title" = "Restore DockFlip’s default settings?";
+"settings.shortcut.hint" = "Use this shortcut to open DockFlip settings from any app.";
+"shortcuts.recording.cancel" = "Press Esc to cancel recording";

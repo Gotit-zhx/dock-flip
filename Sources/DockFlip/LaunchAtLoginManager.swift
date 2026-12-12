@@ -6,29 +6,36 @@ import ServiceManagement
 /// macOS 13+ 开机自启管理器（基于 SMAppService.mainApp）
 @MainActor
 final class LaunchAtLoginManager: ObservableObject {
-    @Published private(set) var isEnabled: Bool = false
+    @Published private(set) var status: SMAppService.Status = .notRegistered
     @Published var lastErrorMessage: String?
+    var needsApproval: Bool { status == .requiresApproval }
+    var isRequested: Bool { status == .enabled || needsApproval }
 
     init() {
         refreshStatus()
     }
 
     func refreshStatus() {
-        let status = SMAppService.mainApp.status
-        isEnabled = (status == .enabled)
+        let current = SMAppService.mainApp.status
+        if status != current {
+            status = current
+            lastErrorMessage = nil
+        }
+    }
+
+    func openLoginItems() {
+        SMAppService.openSystemSettingsLoginItems()
     }
 
     func setEnabled(_ enable: Bool) {
         lastErrorMessage = nil
+        refreshStatus()
+        guard enable != isRequested else { return }
         do {
             if enable {
-                if SMAppService.mainApp.status != .enabled {
-                    try SMAppService.mainApp.register()
-                }
+                try SMAppService.mainApp.register()
             } else {
-                if SMAppService.mainApp.status == .enabled {
-                    try SMAppService.mainApp.unregister()
-                }
+                try SMAppService.mainApp.unregister()
             }
             refreshStatus()
         } catch {

@@ -1,0 +1,103 @@
+// Compiled in the same temporary source file as AppDelegate to exercise its private callbacks.
+extension AppDelegate {
+    func verifyMenus() {
+        let application = NSApplication.shared
+        setupMainMenu()
+        let items = application.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
+        func has(_ key: String, _ action: Selector, _ modifiers: NSEvent.ModifierFlags = .command) -> Bool {
+            items.contains { $0.keyEquivalent == key && $0.action == action && $0.keyEquivalentModifierMask == modifiers }
+        }
+        compare(has(",", #selector(menuOpenSettingsWindow)) && has("q", #selector(NSApplication.terminate(_:))),
+                "M01 settings and quit")
+        compare(has("w", #selector(NSWindow.performClose(_:))) && application.windowsMenu != nil, "M02 window menu")
+        compare(has("a", #selector(NSText.selectAll(_:))) && has("c", #selector(NSText.copy(_:)))
+                && has("x", #selector(NSText.cut(_:))) && has("v", #selector(NSText.paste(_:))), "M03 field editing")
+        compare(has("z", Selector(("undo:"))) && has("z", Selector(("redo:")), [.command, .shift]), "M04 undo and redo")
+        compare(has("h", #selector(NSApplication.hide(_:)))
+                && has("h", #selector(NSApplication.hideOtherApplications(_:)), [.command, .option]), "M05 hide commands")
+        compare(application.servicesMenu != nil && items.contains { $0.action == #selector(NSApplication.orderFrontStandardAboutPanel(_:)) },
+                "M06 services and about")
+    }
+
+    func verifyLifecycle() {
+        func wait(_ condition: () -> Bool, timeout: TimeInterval = 1.5) -> Bool {
+            let end = Date().addingTimeInterval(timeout)
+            while !condition() && Date() < end {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            return condition()
+        }
+        settings.isEnabled = false
+        configureCallbacks()
+        pollAccessibilityStatus()
+        compare(!isEventTapRunning && MockTap.activationCount == 0, "L01 paused launch")
+        settings.isEnabled = true
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L02 first resume actually enables")
+        settings.isEnabled = false
+        compare(wait { !self.isEventTapRunning && MockTap.activeCount == 0 }, "L03 pause disables")
+        settings.isEnabled = true
+        settings.isEnabled = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        compare(!isEventTapRunning && MockTap.activeCount == 0, "L04 latest switch wins")
+        settings.isEnabled = true
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L05 resume reuses tap")
+        MockTap.acceptsEnable = false
+        eventTapService.ensureHealthy(forceReinstall: true)
+        compare(
+            wait { !self.isEventTapRunning && self.tapRetryWorkItem != nil && MockTap.activeCount == 0 },
+            "L06 failed wake updates status and schedules retry")
+        MockTap.acceptsEnable = true
+        compare(
+            wait { self.isEventTapRunning && MockTap.activeCount == 1 && self.tapRetryWorkItem == nil },
+            "L07 recovers without another wake", "attempts=\(MockTap.activationCount)")
+        MockTap.trusted = false
+        eventTapService.ensureHealthy(forceReinstall: true)
+        compare(
+            wait { !self.isEventTapRunning && !self.isAccessibilityTrusted && MockTap.activeCount == 0 },
+            "L08 revoke stops listening")
+        settings.isEnabled = false
+        MockTap.trusted = true
+        pollAccessibilityStatus()
+        compare(isAccessibilityTrusted && !isEventTapRunning && MockTap.activeCount == 0, "L09 regrant respects pause")
+        MockTap.acceptsEnable = false
+        settings.isEnabled = true
+        compare(wait { self.tapRetryWorkItem != nil && !self.isEventTapRunning }, "L10 rejected enable stays stopped")
+        settings.isEnabled = false
+        compare(tapRetryWorkItem == nil && !eventTapService.isRunning, "L11 pause cancels retry")
+        MockTap.acceptsEnable = true
+        settings.isEnabled = true
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L12 manual recovery")
+        MockTap.acceptsEnable = false
+        eventTapService.ensureHealthy(forceReinstall: true)
+        compare(wait { !self.isEventTapRunning && self.tapRetryWorkItem != nil }, "L13 retry pending")
+        MockTap.acceptsEnable = true
+        retryMonitoring()
+        compare(
+            isEventTapRunning && tapRetryWorkItem == nil && MockTap.activeCount == 1,
+            "L14 manual retry replaces automatic retry")
+        handleSystemWakeOrSessionActive()
+        let recovery = wakeRecoveryWorkItem
+        cancelSessionActions()
+        compare(recovery?.isCancelled == true && wakeRecoveryWorkItem == nil && tapRetryWorkItem == nil,
+                "L16 screen lock cancels queued wake work and retries")
+        settings.isEnabled = false
+        handleSystemWakeOrSessionActive()
+        compare(wait({ self.wakeRecoveryWorkItem == nil }, timeout: 3) && !settings.isEnabled
+                && !isEventTapRunning && MockTap.activeCount == 0, "L17 unlock preserves pause")
+        settings.isEnabled = true
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L18 resume after unlock")
+        eventTapService.stop()
+        compare(!eventTapService.isRunning && MockTap.activeCount == 0, "L15 stop removes taps")
+    }
+}
+
+@main
+struct LifecycleProbe {
+    @MainActor static func main() {
+        let delegate = AppDelegate()
+        delegate.verifyMenus()
+        delegate.verifyLifecycle()
+        UserDefaults.standard.removePersistentDomain(forName: testSuite)
+        finish()
+    }
+}

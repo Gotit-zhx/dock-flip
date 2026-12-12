@@ -178,15 +178,19 @@ public enum L10n {
             ($0.lowercased().replacingOccurrences(of: "_", with: "-"), $0)
         }
 
-        guard let rawPrimary = preferredLanguages.first?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "_", with: "-"),
-            !rawPrimary.isEmpty else {
-            return fallbackEnglishCode(in: normalizedMap)
+        for language in preferredLanguages {
+            let primary = canonicalCode(language).lowercased()
+            if let matched = matchLanguage(primary, in: normalizedMap) {
+                return matched
+            }
         }
+        return fallbackEnglishCode(in: normalizedMap)
+    }
 
-        let primary = rawPrimary.lowercased()
-
+    private static func matchLanguage(
+        _ primary: String,
+        in normalizedMap: [(lower: String, original: String)]
+    ) -> String? {
         if let exact = normalizedMap.first(where: { $0.lower == primary }) {
             return exact.original
         }
@@ -216,7 +220,7 @@ public enum L10n {
             }
         }
 
-        return fallbackEnglishCode(in: normalizedMap)
+        return nil
     }
 
     /// 读取指定 Key 的本地化字符串（若目标语言缺失该 Key，自动回退英文 `en.lproj`）

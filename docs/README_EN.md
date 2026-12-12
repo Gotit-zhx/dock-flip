@@ -44,12 +44,16 @@ It is a lightweight companion to [TopSwitch](https://github.com/Gotit-zhx/top-sw
 
 ## What It Does
 
+- **App Rules** let Finder keep its usual Dock behavior while your editor minimizes only the front window. Choose a rule from the menu bar for the current app or open **Settings → App Rules**. Apps without a rule keep the global behavior.
+- **Smart Minimize** restores only the last group DockFlip minimized on the current desktop. If you already minimized one of ten documents yourself, the other nine can move together while that one stays put. Group history lasts for the current session. Apps with incomplete Accessibility support may miss manual changes between clicks.
 - **Hide or Minimize, your choice**:
   - **Hide Application**: Works like `⌘H`—tucks the whole app away cleanly without adding extra minimized thumbnails to the Dock.
   - **Minimize Windows**: Works like `⌘M`—minimizes either all visible windows of the app or just the frontmost one, with an option to fall back to Hide for fullscreen windows that cannot be minimized.
 - **Quick switch from the menu bar**: Click (or right-click) the menu bar icon anytime to switch between Hide and Minimize or pause DockFlip without opening Settings.
+- **Native macOS appearance.** Settings and the popover follow light and dark appearances and use the system accent color. The menu bar symbol changes when DockFlip is paused, needs permission, or has stopped. See the [preview and appearance checks](NATIVE_UI.md).
 - **Stays out of macOS's way**:
-  - Only triggers when the clicked app is already in front and visible on your current Space. Background, hidden, minimized, or other-Space apps still activate and restore just like usual.
+  - Only hides or minimizes an app when it is active and visible. By default, minimized windows on the current desktop take priority. If the app has no windows here, the Dock can still switch desktops.
+  - When several windows are minimizing on the current desktop, clicking again after 300 ms requests a restore once the batch is confirmed. Switching apps or pausing cancels a pending restore.
   - Leaves folders, Trash, right-click menus, and modifier clicks (`⌘ + Click`, `⌥ + Click`, `⌃ + Click`) untouched.
   - Works with Bottom, Left, and Right Docks, Auto-Hide, and multi-monitor setups.
 - **Quiet and flexible**: Barely uses any CPU or memory when running. Hide the menu bar icon or show DockFlip in the Dock—whichever fits your setup. Its default Settings shortcut (`⌃⌥⌘ .`) sits right next to TopSwitch's (`⌃⌥⌘ ,`) with no overlap.
@@ -61,7 +65,7 @@ It is a lightweight companion to [TopSwitch](https://github.com/Gotit-zhx/top-sw
 
 ### Option 1: Homebrew (Recommended)
 
-Works on Apple Silicon and Intel Macs, and keeps your Accessibility permission intact across upgrades:
+Works on Apple Silicon and Intel Macs. Releases use the same signing identity to help preserve Accessibility access when upgrading. If macOS asks for permission again, review it in System Settings.
 
 ```bash
 brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
@@ -75,10 +79,8 @@ brew install --cask dockflip
 
 1. Download the latest `DockFlip-x.y.z.dmg` from [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases).
 2. Open the DMG and drag `DockFlip.app` into **Applications**.
-3. Because this is an open-source app without paid Apple notarization, macOS may warn that the app is damaged or from an unverified developer on first launch. Run this once in Terminal:
-   ```bash
-   xattr -cr /Applications/DockFlip.app
-   ```
+3. Releases are self-signed and have not been notarized by Apple. If macOS cannot verify the developer, check the source and the matching SHA-256 first, then follow [Apple’s instructions](https://support.apple.com/en-us/102445). Stop if the system reports damage or malware.
+4. Allow DockFlip in System Settings → Privacy & Security → Accessibility. Quit the old version before upgrading.
 
 <details>
 <summary><strong>Option 3: Build from Source (Command Line Tools only, no full Xcode needed)</strong></summary>
@@ -96,7 +98,7 @@ make install
 ## Quick Start
 
 1. Open **DockFlip** from Applications or Spotlight.
-2. When the setup window appears, click **Open System Settings** and enable **DockFlip** under **Accessibility** (or drag the app icon into the list). It starts working right away—no restart needed.
+2. When the setup window appears, click **Open System Settings** and enable **DockFlip** under **Accessibility** (or drag the app icon into the list). Look for **Active** in the menu bar panel.
 3. Click the Dock icon of whatever app you are currently using, then click it once more to bring it back.
 
 | Action | How |
@@ -104,6 +106,7 @@ make install
 | Hide / minimize the active app | Click its icon in the Dock |
 | Restore the app you just tucked away | Click the same Dock icon again |
 | Switch between Hide and Minimize | Click the **DockFlip** icon in the top menu bar |
+| Remove an app's override | Choose **Use Global** from its menu bar control or remove the rule in Settings |
 | Open Settings (even with icon hidden) | Press **`⌃⌥⌘ .`** or launch **DockFlip** again |
 
 ---

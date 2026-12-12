@@ -1,0 +1,275 @@
+import AppKit
+import DockFlipCore
+import SwiftUI
+
+// Give offscreen controls the key-window appearance without ordering a window on screen.
+private final class PreviewWindow: NSWindow {
+    override var isKeyWindow: Bool { true }
+    override var isMainWindow: Bool { true }
+}
+
+enum Profile: String, CaseIterable {
+    case light, dark
+    case contrastLight = "contrast-light", contrastDark = "contrast-dark"
+    case opaqueLight = "opaque-light", opaqueDark = "opaque-dark"
+
+    var dark: Bool { rawValue.hasSuffix("dark") }
+    var contrast: Bool { rawValue.hasPrefix("contrast") }
+    var opaque: Bool { rawValue.hasPrefix("opaque") }
+    var appearance: NSAppearance {
+        let name: NSAppearance.Name = contrast
+            ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+            : (dark ? .darkAqua : .aqua)
+        return NSAppearance(named: name)!
+    }
+}
+
+final class Display: ObservableObject {
+    static let shared = Display()
+    @Published var profile = Profile.light
+}
+
+// SwiftUI exposes the public accessibility values as read-only. Override their backing
+// environment values in the test process only, without writing global display preferences.
+struct Preview<Content: View>: View {
+    @ObservedObject var display: Display
+    let content: Content
+
+    var body: some View {
+        content
+            .environment(\.controlActiveState, .key)
+            .environment(\._colorSchemeContrast, display.profile.contrast ? .increased : .standard)
+            .environment(\._accessibilityReduceTransparency, display.profile.opaque)
+            .environment(\._accessibilityReduceMotion, display.profile.opaque)
+    }
+}
+
+private struct Failure: Error { let reason: String }
+
+@MainActor private func verifyIcons() throws {
+    guard AppIconLoader.loadSmallIcon(pointSize: 44) != nil else {
+        throw Failure(reason: "Cannot load AppIcon.icns from preview bundle")
+    }
+    for status: MonitoringStatus in [.running, .paused, .stopped, .permissionNeeded] {
+        guard let icon = AppIconLoader.menuBarIcon(for: status), icon.isTemplate,
+              icon.size.width > 0, icon.size.height > 0, icon.size.height <= NSStatusBar.system.thickness,
+              let cg = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            throw Failure(reason: "\(status) invalid menu bar template")
+        }
+        let bitmap = NSBitmapImageRep(cgImage: cg)
+        let hasInk = (0..<bitmap.pixelsWide).contains { x in
+            (0..<bitmap.pixelsHigh).contains { y in (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0 }
+        }
+        guard hasInk else { throw Failure(reason: "\(status) blank menu bar template") }
+        print("PASS \(status) template \(icon.size.width)×\(icon.size.height) pt")
+    }
+}
+
+// A synchronous resize during @Published.willSet can select the new toolbar item
+// while laying out the old form. Check the rendered controls as well as the title.
+@MainActor private func verifyPane(_ window: NSWindow, tab: SettingsTab, emptyRules: Bool = false) throws {
+    func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
+    guard let content = window.contentView, let toolbar = window.toolbar,
+          toolbar.items.count == 4, toolbar.items.allSatisfy({
+              $0.image != nil && SettingsTab(rawValue: $0.itemIdentifier.rawValue)?.title == $0.label
+          }),
+          toolbar.selectedItemIdentifier == tab.identifier, window.title == tab.title else {
+        throw Failure(reason: "Missing or incorrect preferences toolbar for \(tab.rawValue)")
+    }
+    let controls = descendants(content)
+    let switches = controls.filter { $0 is NSSwitch }.count
+    let matches: Bool
+    switch tab {
+    case .behavior: matches = controls.contains { $0 is NSSegmentedControl }
+    case .rules: matches = switches == 0 && controls.contains { $0 is NSScrollView } != emptyRules
+    case .shortcuts: matches = switches == 1
+    case .general: matches = switches >= 2
+    }
+    if !matches { throw Failure(reason: "Stale content on \(tab.rawValue) pane") }
+    if tab == .behavior, let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
+       let document = scroll.documentView {
+        let overflow = document.frame.height - scroll.contentView.bounds.height
+        print("  behavior form \(document.frame.height) / \(scroll.contentView.bounds.height) pt")
+        if overflow > 1 { throw Failure(reason: "Behavior form overflows by \(overflow) pt") }
+    }
+}
+
+@MainActor private func exercise(_ language: String) throws {
+    let suite = "DockFlipAppearance-\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: true)
+    settings.appLanguage = language
+    let login = LaunchAtLoginManager()
+    let state = AppState(settings: settings, launchAtLogin: login)
+    state.isAccessibilityTrusted = true
+    state.isEventTapRunning = true
+    let display = Display.shared
+    let output = CommandLine.arguments[1]
+    let apps = ["/System/Library/CoreServices/Finder.app", "/System/Applications/Notes.app",
+                "/System/Applications/TextEdit.app", "/System/Applications/Calculator.app",
+                "/System/Applications/Preview.app"].map { URL(fileURLWithPath: $0, isDirectory: true) }
+    // Cycle the same view and window through all appearances, including light after dark.
+    @MainActor func capture(_ stage: String, window: NSWindow, surface: NSView, appKit: Bool = false) throws {
+        // AppKit has no per-window override for the system Reduce Transparency preference.
+        let profiles = Profile.allCases.filter { !appKit || !$0.opaque }
+        for profile in profiles {
+            let name = "\(language)-\(stage)-\(profile.rawValue)"
+            let appearance = profile.appearance
+            NSApp.appearance = appearance
+            window.appearance = appearance
+            display.profile = profile
+            if window is PreviewWindow {
+                appearance.performAsCurrentDrawingAppearance {
+                    surface.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+                }
+            }
+            window.contentView?.layoutSubtreeIfNeeded()
+            surface.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.09))
+            surface.layoutSubtreeIfNeeded()
+            let bounds = surface.bounds
+            guard !window.isVisible, surface.effectiveAppearance.name == appearance.name,
+                  let image = surface.bitmapImageRepForCachingDisplay(in: bounds) else {
+                throw Failure(reason: "\(name) did not adopt \(appearance.name)")
+            }
+            surface.cacheDisplay(in: bounds, to: image)
+            let samples = (1...15).compactMap { index in
+                image.colorAt(x: image.pixelsWide * index / 16, y: image.pixelsHigh / 2)?
+                    .usingColorSpace(.sRGB)?.brightnessComponent
+            }
+            guard samples.count == 15, (samples.sorted()[7] < 0.55) == profile.dark else {
+                throw Failure(reason: "\(name) unexpected rendered brightness")
+            }
+            if !output.isEmpty {
+                let file = URL(fileURLWithPath: output, isDirectory: true).appendingPathComponent(name + ".png")
+                try image.representation(using: .png, properties: [:])!.write(to: file)
+            }
+        }
+        let size = surface.bounds.size
+        print("PASS \(language) \(stage) \(Int(size.width))×\(Int(size.height)) · \(profiles.count) appearances")
+    }
+
+    @MainActor func standalone(_ stage: String, _ view: NSView, size: NSSize, appKit: Bool = false) throws {
+        let bounds = NSRect(origin: .zero, size: size)
+        let window = PreviewWindow(contentRect: bounds, styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        let surface = NSView(frame: bounds)
+        surface.wantsLayer = true
+        window.contentView = surface
+        surface.addSubview(view)
+        view.frame = bounds
+        try capture(stage, window: window, surface: surface, appKit: appKit)
+    }
+    let longName = language == "en" ? "Experimental Browser Tools — Community Edition (Beta Preview)"
+                                    : "开发者专用调试浏览器（内部预览测试版）"
+    let longURL = URL(fileURLWithPath: "/Applications/Other Apps/Experimental/\(longName).app", isDirectory: true)
+    let window = SettingsWindow(view: SettingsWindowView(appState: state, settings: settings,
+        launchAtLogin: login, navigation: state.navigation, recorder: state.shortcutRecorder))
+    window.isReleasedWhenClosed = false
+    defer { window.close() }
+    guard let frame = window.contentView?.superview else { throw Failure(reason: "Missing window frame") }
+    if language == "zh-Hans" {
+        // Use AppKit to render the four real template images together for visual review.
+        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 32))
+        for (index, status) in [MonitoringStatus.running, .paused, .permissionNeeded, .stopped].enumerated() {
+            let view = NSImageView(frame: NSRect(x: index * 40, y: 0, width: 40, height: 32))
+            view.image = AppIconLoader.menuBarIcon(for: status)
+            view.contentTintColor = .labelColor
+            strip.addSubview(view)
+        }
+        try standalone("templates", strip, size: strip.frame.size, appKit: true)
+    }
+    try capture("behavior-default", window: window, surface: frame)
+    try verifyPane(window, tab: .behavior)
+    settings.flipAction = .minimize
+    settings.minimizeScope = .frontWindowOnly
+    try capture("behavior-minimize", window: window, surface: frame)
+    try verifyPane(window, tab: .behavior)
+    settings.flipAction = .hide
+    settings.minimizeScope = .allWindows
+    state.navigation.selectedTab = .rules
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+    try capture("rules-empty", window: window, surface: frame)
+    try verifyPane(window, tab: .rules, emptyRules: true)
+    for code in [language == "en" ? "zh-Hans" : "en", language] {
+        settings.appLanguage = code
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        try verifyPane(window, tab: .rules, emptyRules: true)
+    }
+    // Exercise real toolbar target/action delivery. Change several tabs before a single
+    // run-loop turn, then verify the last selection against the actual hosted controls.
+    for end in SettingsTab.allCases {
+        for tab in [SettingsTab.general, .shortcuts, .behavior, .rules, end] {
+            guard let item = window.toolbar?.items.first(where: { $0.itemIdentifier == tab.identifier }),
+                  let action = item.action, NSApp.sendAction(action, to: item.target, from: item) else {
+                throw Failure(reason: "Toolbar did not handle \(tab.rawValue)")
+            }
+        }
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        try verifyPane(window, tab: end, emptyRules: true)
+    }
+    print("PASS \(language) 20 rapid toolbar actions and live language changes")
+    for paused in [true, false] {
+        settings.isEnabled = !paused
+        let menu = StatusPopoverViewController(settings: settings, isTrusted: true, isRunning: false,
+            onOpenSettings: {}, onOpenOnboarding: {}, onQuit: {})
+        try withExtendedLifetime(menu) {
+            try standalone(paused ? "menu-paused" : "menu-retry", menu.view, size: menu.preferredContentSize, appKit: true)
+        }
+    }
+    for long in [false, true] {
+        let suffix = long ? "-long" : ""
+        if long {
+            for url in apps { settings.removeApplicationRule(for: url) }
+            settings.setApplicationRule(for: longURL, behavior: .managed)
+            settings.flipAction = .minimize
+            state.isAccessibilityTrusted = false
+            state.isEventTapRunning = false
+            state.hotKeyRegistrationError = L10n.format("conflict.global_unchanged", "⌃⌥⇧⌘.")
+            StubLoginService.mainApp.status = .requiresApproval
+            login.refreshStatus()
+        }
+        for (url, behavior) in zip(apps, ApplicationBehavior.allCases) {
+            settings.setApplicationRule(for: url, behavior: behavior)
+        }
+        for tab in SettingsTab.allCases {
+            state.navigation.selectedTab = tab
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+            try capture(tab.rawValue + suffix, window: window, surface: frame)
+            try verifyPane(window, tab: tab)
+        }
+        let menu = StatusPopoverViewController(settings: settings, isTrusted: !long, isRunning: !long,
+            onOpenSettings: {}, onOpenOnboarding: {}, onQuit: {})
+        menu.ruleTarget = long ? (longURL, longName) : (apps[4], "Preview")
+        try withExtendedLifetime(menu) {
+            try standalone("menu" + suffix, menu.view, size: menu.preferredContentSize, appKit: true)
+        }
+    }
+    StubLoginService.mainApp.status = .notRegistered
+    let onboarding = PermissionOnboardingViewModel()
+    let permission = NSHostingView(rootView: Preview(display: display,
+        content: PermissionSheetView(viewModel: onboarding)))
+    try standalone("permission", permission, size: permission.fittingSize)
+    onboarding.isAuthorized = true
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+    try standalone("authorized", permission, size: permission.fittingSize)
+}
+
+MainActor.assumeIsolated {
+    _ = NSApplication.shared
+    do {
+        for profile in Profile.allCases.prefix(4) {
+            profile.appearance.performAsCurrentDrawingAppearance {
+                let color = NSColor.controlAccentColor.usingColorSpace(.sRGB)!
+                print("\(profile.rawValue) → \(profile.appearance.name.rawValue), accent \(color)")
+            }
+        }
+        try verifyIcons()
+        for language in ["zh-Hans", "en"] { try exercise(language) }
+    } catch {
+        fputs("Appearance failed: \(error)\n", stderr)
+        exit(1)
+    }
+}
