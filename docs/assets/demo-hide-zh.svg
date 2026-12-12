@@ -1,0 +1,333 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 318" width="460" height="318" role="img" aria-label="DockFlip 隐藏应用动效演示">
+  <defs>
+    
+    <linearGradient id="shellBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1A202C"/>
+      <stop offset="100%" stop-color="#111622"/>
+    </linearGradient>
+    <linearGradient id="dfIconGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="52%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="tsIconGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="50%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="wpBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="48%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="wpIndigo" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="45%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="wpCoral" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FB923C"/>
+      <stop offset="50%" stop-color="#EC4899"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+    <linearGradient id="wpTeal" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2DD4BF"/>
+      <stop offset="50%" stop-color="#0284C7"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+    <linearGradient id="dockIcoBrowser" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="dockIcoCode" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0F172A"/>
+    </linearGradient>
+    <linearGradient id="dockIcoNotes" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FCD34D"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="dockIcoPreview" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#0284C7"/>
+    </linearGradient>
+    <linearGradient id="dockIcoMsg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#16A34A"/>
+    </linearGradient>
+    <filter id="winShadow" x="-16%" y="-16%" width="132%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#020617" flood-opacity="0.34"/>
+    </filter>
+    <filter id="dockShadow" x="-12%" y="-25%" width="124%" height="170%">
+      <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#020617" flood-opacity="0.36"/>
+    </filter>
+    <filter id="hudShadow" x="-14%" y="-20%" width="128%" height="148%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#020617" flood-opacity="0.48"/>
+    </filter>
+    <filter id="cursorShadow" x="-35%" y="-25%" width="190%" height="190%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.2" flood-color="#020617" flood-opacity="0.45"/>
+    </filter>
+
+    <clipPath id="screenClip">
+      <rect x="16" y="14" width="428" height="252" rx="13"/>
+    </clipPath>
+  </defs>
+
+  <style>
+    /* 7.2s Seamless Loop: Hide App and Restore */
+    .cursor-group {
+      animation: moveCursorHide 7.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    @keyframes moveCursorHide {
+      0%        { transform: translate(262px, 134px); }
+      14%, 66%  { transform: translate(178px, 246px); }
+      82%, 100% { transform: translate(262px, 134px); }
+    }
+
+    .click-ripple {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: rippleHide 7.2s ease-out infinite;
+    }
+    @keyframes rippleHide {
+      0%, 16%   { transform: scale(0.35); opacity: 0; }
+      18%       { transform: scale(0.8); opacity: 0.95; }
+      26%       { transform: scale(2.25); opacity: 0; }
+      56%       { transform: scale(0.35); opacity: 0; }
+      59%       { transform: scale(0.8); opacity: 0.95; }
+      67%       { transform: scale(2.25); opacity: 0; }
+      100%      { transform: scale(0.35); opacity: 0; }
+    }
+
+    .dock-icon-browser {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: iconPressHide 7.2s ease-in-out infinite;
+    }
+    @keyframes iconPressHide {
+      0%, 16%   { transform: scale(1); }
+      18%       { transform: scale(0.84); }
+      22%, 57%  { transform: scale(1); }
+      59%       { transform: scale(0.84); }
+      63%, 100% { transform: scale(1); }
+    }
+
+    .win-browser {
+      transform-box: fill-box;
+      transform-origin: center;
+      animation: browserHideAnim 7.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    @keyframes browserHideAnim {
+      0%, 17%   { opacity: 1; transform: translate(0px, 0px) scale(1); }
+      23%, 58%  { opacity: 0; transform: translate(0px, 10px) scale(0.94); }
+      64%, 100% { opacity: 1; transform: translate(0px, 0px) scale(1); }
+    }
+
+    .win-code {
+      animation: codeFocusAnim 7.2s ease-in-out infinite;
+    }
+    @keyframes codeFocusAnim {
+      0%, 17%   { opacity: 0.68; }
+      23%, 58%  { opacity: 1; }
+      64%, 100% { opacity: 0.68; }
+    }
+
+    .mb-browser { animation: mbShowBrowser 7.2s linear infinite; }
+    .mb-code    { animation: mbShowCode 7.2s linear infinite; }
+    @keyframes mbShowBrowser {
+      0%, 19%   { opacity: 0.96; }
+      21%, 59%  { opacity: 0; }
+      61%, 100% { opacity: 0.96; }
+    }
+    @keyframes mbShowCode {
+      0%, 19%   { opacity: 0; }
+      21%, 59%  { opacity: 0.96; }
+      61%, 100% { opacity: 0; }
+    }
+
+    .badge-hidden {
+      animation: hiddenToast 7.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    @keyframes hiddenToast {
+      0%, 20%   { opacity: 0; transform: translateY(5px); }
+      25%, 54%  { opacity: 1; transform: translateY(0px); }
+      58%, 100% { opacity: 0; transform: translateY(-3px); }
+    }
+
+    .pill-visible { animation: pillVis 7.2s linear infinite; }
+    .pill-hidden  { animation: pillHid 7.2s linear infinite; }
+    @keyframes pillVis {
+      0%, 19%   { opacity: 1; }
+      21%, 59%  { opacity: 0; }
+      61%, 100% { opacity: 1; }
+    }
+    @keyframes pillHid {
+      0%, 19%   { opacity: 0; }
+      21%, 59%  { opacity: 1; }
+      61%, 100% { opacity: 0; }
+    }
+  </style>
+
+  <!-- Sleek Dark Display Card (great on both light & dark GitHub themes) -->
+  <rect x="1" y="1" width="458" height="316" rx="18" fill="url(#shellBg)" stroke="#334155" stroke-opacity="0.7" stroke-width="1.2"/>
+
+  <!-- macOS Screen -->
+  <g clip-path="url(#screenClip)">
+    
+    <rect x="16" y="14" width="428" height="252" fill="url(#wpBlue)"/>
+    <path d="M 16 205.5 Q 170.1 84.6 444 99.7 L 444 266 L 16 266 Z" fill="#1E3A8A" opacity="0.28"/>
+    <path d="M 16 240.8 Q 238.6 124.9 444 34.2 L 444 135.0 Q 221.4 230.7 16 266 Z" fill="#7DD3FC" opacity="0.22"/>
+    <circle cx="341.3" cy="74.5" r="65.5" fill="#7DD3FC" opacity="0.14"/>
+    
+
+    <!-- Background Window: Code -->
+    <g transform="translate(42, 58)">
+      <g class="win-code" filter="url(#winShadow)">
+        <rect x="0" y="0" width="242" height="148" rx="10" fill="#0F172A" stroke="#334155" stroke-width="0.8"/>
+        <path d="M 10 0 H 232 A 10 10 0 0 1 242 10 V 23 H 0 V 10 A 10 10 0 0 1 10 0 Z" fill="#1E293B"/>
+        <circle cx="13" cy="11.5" r="3.3" fill="#FF5F56"/>
+        <circle cx="24" cy="11.5" r="3.3" fill="#FFBD2E"/>
+        <circle cx="35" cy="11.5" r="3.3" fill="#27C93F"/>
+        <rect x="88" y="7" width="66" height="9" rx="4.5" fill="#334155"/>
+        <rect x="18" y="38" width="44" height="5.5" rx="2.75" fill="#C084FC"/>
+        <rect x="68" y="38" width="74" height="5.5" rx="2.75" fill="#38BDF8"/>
+        <rect x="30" y="54" width="58" height="5.5" rx="2.75" fill="#94A3B8"/>
+        <rect x="94" y="54" width="68" height="5.5" rx="2.75" fill="#4ADE80"/>
+        <rect x="30" y="70" width="42" height="5.5" rx="2.75" fill="#F472B6"/>
+        <rect x="78" y="70" width="90" height="5.5" rx="2.75" fill="#E2E8F0" opacity="0.85"/>
+        <rect x="30" y="86" width="98" height="5.5" rx="2.75" fill="#FBBF24"/>
+        <rect x="18" y="102" width="64" height="5.5" rx="2.75" fill="#38BDF8"/>
+        <rect x="88" y="102" width="76" height="5.5" rx="2.75" fill="#64748B"/>
+      </g>
+    </g>
+
+    <!-- Foreground Window: Browser -->
+    <g transform="translate(116, 64)">
+      <g class="win-browser" filter="url(#winShadow)">
+        <rect x="0" y="0" width="290" height="152" rx="10" fill="#FFFFFF"/>
+        <path d="M 10 0 H 280 A 10 10 0 0 1 290 10 V 25 H 0 V 10 A 10 10 0 0 1 10 0 Z" fill="#F1F5F9"/>
+        <circle cx="14" cy="12.5" r="3.6" fill="#FF5F56"/>
+        <circle cx="26" cy="12.5" r="3.6" fill="#FFBD2E"/>
+        <circle cx="38" cy="12.5" r="3.6" fill="#27C93F"/>
+        <rect x="88" y="6.5" width="114" height="12" rx="6" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="0.9"/>
+        <rect x="18" y="39" width="110" height="9" rx="4.5" fill="#0F172A" opacity="0.84"/>
+        <rect x="18" y="55" width="178" height="5.5" rx="2.75" fill="#94A3B8" opacity="0.72"/>
+        <rect x="18" y="70" width="118" height="64" rx="8" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+        <rect x="30" y="84" width="54" height="6.5" rx="3.25" fill="#2563EB"/>
+        <rect x="30" y="98" width="84" height="5" rx="2.5" fill="#93C5FD"/>
+        <rect x="30" y="109" width="66" height="5" rx="2.5" fill="#93C5FD"/>
+        <rect x="148" y="70" width="124" height="64" rx="8" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1"/>
+        <rect x="162" y="110" width="15" height="14" rx="3" fill="#93C5FD"/>
+        <rect x="183" y="98" width="15" height="26" rx="3" fill="#60A5FA"/>
+        <rect x="204" y="90" width="15" height="34" rx="3" fill="#3B82F6"/>
+        <rect x="225" y="82" width="15" height="42" rx="3" fill="#2563EB"/>
+      </g>
+    </g>
+
+    <!-- Floating Hidden Toast -->
+    <g transform="translate(302, 114)">
+      <g class="badge-hidden">
+        <rect x="0" y="0" width="104" height="26" rx="13" fill="#0F172A" opacity="0.86" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1"/>
+        <circle cx="14" cy="13" r="3.5" fill="#38BDF8"/>
+        <text x="24" y="16.8" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" font-weight="600" fill="#F8FAFC">已隐藏 · ⌘H</text>
+      </g>
+    </g>
+
+    <!-- macOS Dock -->
+    <g transform="translate(152, 229)" filter="url(#dockShadow)">
+      <rect x="0" y="0" width="156" height="33" rx="11" fill="#FFFFFF" opacity="0.24" stroke="#FFFFFF" stroke-opacity="0.38" stroke-width="1"/>
+      <!-- Icon 1: Browser (screen center 178, 246) -->
+      <g transform="translate(15, 5)">
+        <g class="dock-icon-browser">
+          <rect x="0" y="0" width="22" height="22" rx="5.8" fill="url(#dockIcoBrowser)"/>
+          <circle cx="11" cy="11" r="6.2" fill="none" stroke="#FFFFFF" stroke-width="1.35" opacity="0.92"/>
+          <polygon points="11,6.2 13.2,11 11,15.8 8.8,11" fill="#FFFFFF"/>
+          <polygon points="11,6.2 13.2,11 8.8,11" fill="#EF4444"/>
+        </g>
+      </g>
+      <circle cx="26" cy="29.6" r="1.5" fill="#FFFFFF" opacity="0.95"/>
+
+      <!-- Icon 2: Code -->
+      <g transform="translate(46, 5)">
+        <rect x="0" y="0" width="22" height="22" rx="5.8" fill="url(#dockIcoCode)"/>
+        <path d="M 8.2 8.2 L 5.2 11 L 8.2 13.8 M 13.8 8.2 L 16.8 11 L 13.8 13.8" fill="none" stroke="#38BDF8" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+      </g>
+      <circle cx="57" cy="29.6" r="1.5" fill="#FFFFFF" opacity="0.95"/>
+
+      <!-- Icon 3: Notes -->
+      <g transform="translate(77, 5)">
+        <rect x="0" y="0" width="22" height="22" rx="5.8" fill="url(#dockIcoNotes)"/>
+        <rect x="5.2" y="5.2" width="11.6" height="11.6" rx="2.2" fill="#FFFBEB"/>
+        <rect x="5.2" y="5.2" width="11.6" height="3.3" rx="1.6" fill="#D97706"/>
+      </g>
+
+      <!-- Icon 4: Messages -->
+      <g transform="translate(108, 5)">
+        <rect x="0" y="0" width="22" height="22" rx="5.8" fill="url(#dockIcoMsg)"/>
+        <ellipse cx="11" cy="10.5" rx="5.8" ry="4.7" fill="#FFFFFF" opacity="0.92"/>
+      </g>
+
+      <line x1="136" y1="6.5" x2="136" y2="26.5" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="1"/>
+      <rect x="141.5" y="7.5" width="9.5" height="16" rx="2.5" fill="#E2E8F0" opacity="0.82"/>
+    </g>
+
+    <!-- Click Ripple -->
+    <g transform="translate(178, 246)">
+      <circle class="click-ripple" cx="0" cy="0" r="11" fill="none" stroke="#FFFFFF" stroke-width="2.2"/>
+    </g>
+
+    <!-- Top Menu Bar -->
+    <rect x="16" y="14" width="428" height="24" fill="#0F172A" opacity="0.68"/>
+    <circle cx="30" cy="26" r="3.6" fill="#FFFFFF" opacity="0.94"/>
+    <text class="mb-browser" x="42" y="29.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">Safari 浏览器</text>
+    <text class="mb-code"    x="42" y="29.5" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10" font-weight="700" fill="#FFFFFF">代码编辑器</text>
+    <rect x="116" y="24" width="18" height="4" rx="2" fill="#FFFFFF" opacity="0.52"/>
+    <rect x="141" y="24" width="18" height="4" rx="2" fill="#FFFFFF" opacity="0.52"/>
+
+    <!-- Menu Bar DockFlip Icon -->
+    <g transform="translate(366, 19)">
+      <rect x="0" y="0" width="15" height="14" rx="3.2" fill="#38BDF8" opacity="0.28"/>
+      <rect x="3" y="2.4" width="9" height="5.5" rx="1.2" fill="none" stroke="#FFFFFF" stroke-width="1.1"/>
+      <path d="M 7.5 6.5 V 10.6 M 5.8 9.2 L 7.5 10.9 L 9.2 9.2" fill="none" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="4.2" y1="12.2" x2="10.8" y2="12.2" stroke="#FFFFFF" stroke-width="1.1" stroke-linecap="round"/>
+    </g>
+    <rect x="388" y="24" width="15" height="4.2" rx="2.1" fill="#FFFFFF" opacity="0.72"/>
+    <rect x="409" y="24" width="22" height="4.2" rx="2.1" fill="#FFFFFF" opacity="0.9"/>
+
+    <!-- Pointer Cursor -->
+    <g class="cursor-group" filter="url(#cursorShadow)">
+      <path d="M 0 0 L 0 16.5 L 3.9 13 L 6.7 18.8 L 9.2 17.6 L 6.4 11.8 L 11.6 11.8 Z" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.45" stroke-linejoin="round"/>
+    </g>
+  </g>
+
+  <!-- Crisp Inner Screen Border -->
+  <rect x="16" y="14" width="428" height="252" rx="13" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1"/>
+
+  <!-- Bottom Caption Bar -->
+  <g transform="translate(20, 279)">
+    <g transform="translate(0, 1)">
+      
+    <g transform="scale(0.8333)">
+      <rect x="0" y="0" width="24" height="24" rx="6" fill="url(#dfIconGrad)"/>
+      <rect x="4.5" y="4.5" width="15" height="9.2" rx="2.2" fill="#FFFFFF" opacity="0.32" stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="0.9"/>
+      <path d="M 12 8.2 V 16.2 M 8.8 13.2 L 12 16.4 L 15.2 13.2" fill="none" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="4.8" y="18.2" width="14.4" height="2" rx="1" fill="#FFFFFF" opacity="0.9"/>
+    </g>
+    
+      <text x="28" y="14" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="11.8" font-weight="600" fill="#E2E8F0">再点一下程序坞图标</text>
+    </g>
+
+    <g transform="translate(342, 0)">
+      <g class="pill-visible">
+        <rect x="0" y="0" width="80" height="22" rx="11" fill="#1E3A8A" stroke="#38BDF8" stroke-opacity="0.45" stroke-width="1"/>
+        <circle cx="13" cy="11" r="3.2" fill="#38BDF8"/>
+        <text x="46.0" y="14.8" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" font-weight="600" fill="#E0F2FE">显示中</text>
+      </g>
+      <g class="pill-hidden">
+        <rect x="0" y="0" width="80" height="22" rx="11" fill="#312E81" stroke="#818CF8" stroke-opacity="0.55" stroke-width="1"/>
+        <circle cx="13" cy="11" r="3.2" fill="#A5B4FC"/>
+        <text x="46.0" y="14.8" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', sans-serif" font-size="10.5" font-weight="600" fill="#E0E7FF">已隐藏</text>
+      </g>
+    </g>
+  </g>
+</svg>
