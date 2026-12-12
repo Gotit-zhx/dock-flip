@@ -54,6 +54,8 @@ public final class DockEventTapService {
     private static let selfReopenSuppressionWindow: TimeInterval = 0.45
     /// 重放合成鼠标事件的魔数标记（供本服务 EventTap 零开销直通，绝不递归拦截）
     private static let syntheticEventMagicTag: Int64 = 0x444F_434B_464C_4950
+    // 长按从监听链头异步返回，低 32 位标识是哪一次按下。
+    private static let longPressPrefix: Int64 = 0x4446_4C50
 
     private let settings: DockFlipSettings
     private let inspector: DockItemInspecting
@@ -153,8 +155,8 @@ public final class DockEventTapService {
     private var suppressSelfReopenUntil: TimeInterval = 0
     private var selfFlipCompleted: Bool = false
     private var pendingSelfFlipGeneration: UInt64?
-    /// 若按下阶段已吞并 leftMouseDown（仅限当前桌面模式用于阻断 Dock 跨桌面跳转），记录其坐标以便在拖拽/长按/取消时成对重放
-    private var swallowedMouseDownLocation: CGPoint?
+    /// 若按下阶段已吞并 leftMouseDown（仅限当前桌面模式用于阻断 Dock 跨桌面跳转），保留副本，交还时沿用同一设备的事件编号、点击次数和位置
+    private var swallowedMouseDown: CGEvent?
     /// 当前安装的主 EventTap 位置，供重放合成事件时严格对齐投递层级
     private var activeTapLocation: CGEventTapLocation = .cghidEventTap
 
@@ -500,12 +502,12 @@ public final class DockEventTapService {
         let primaryMask = CGEventMask(primaryMaskBits)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
-        let primaryCallback: CGEventTapCallBack = { _, type, event, userInfo in
+        let primaryCallback: CGEventTapCallBack = { proxy, type, event, userInfo in
             guard let userInfo = userInfo else {
                 return Unmanaged.passUnretained(event)
             }
             let service = Unmanaged<DockEventTapService>.fromOpaque(userInfo).takeUnretainedValue()
-            return service.handlePrimaryMouseEvent(type: type, event: event)
+            return service.handlePrimaryMouseEvent(type: type, event: event, proxy: proxy)
         }
 
         var tapLocation: CGEventTapLocation = .cghidEventTap
@@ -558,12 +560,12 @@ public final class DockEventTapService {
 
         // 2. 按需拖动追踪 Tap：仅监听 leftMouseDragged，平时完全禁用（0 唤醒），仅在按下当前前台应用 Dock 图标期间短暂启用
         let dragMask = CGEventMask(1 << UInt64(CGEventType.leftMouseDragged.rawValue))
-        let dragCallback: CGEventTapCallBack = { _, type, event, userInfo in
+        let dragCallback: CGEventTapCallBack = { proxy, type, event, userInfo in
             guard let userInfo = userInfo else {
                 return Unmanaged.passUnretained(event)
             }
             let service = Unmanaged<DockEventTapService>.fromOpaque(userInfo).takeUnretainedValue()
-            return service.handleDragTrackEvent(type: type, event: event)
+            return service.handleDragTrackEvent(type: type, event: event, proxy: proxy)
         }
         if let dragTap = CGEvent.tapCreate(
             tap: tapLocation,
@@ -585,6 +587,7 @@ public final class DockEventTapService {
     }
 
     private func teardownTaps(on runLoop: CFRunLoop) {
+        interruptPress()
         if let dragTap = dragTrackTap {
             CGEvent.tapEnable(tap: dragTap, enable: false)
             CFMachPortInvalidate(dragTap)
@@ -709,21 +712,33 @@ public final class DockEventTapService {
         }
     }
 
-    private func postSyntheticMouseEvent(type: CGEventType, at location: CGPoint, flags: CGEventFlags = []) {
-        stateLock.lock()
-        let tapLoc = activeTapLocation
-        stateLock.unlock()
-        guard let synthetic = CGEvent(
-            mouseEventSource: nil,
-            mouseType: type,
-            mouseCursorPosition: location,
-            mouseButton: .left
-        ) else {
-            return
+    // 回调内从当前监听位置插入按下，保证先于当前拖动或抬起到达 Dock。
+    // 定时器和异步还原没有有效的代理，只能从监听链头投递；代理绝不跨回调保存。
+    private func replay(_ event: CGEvent, before proxy: CGEventTapProxy? = nil, tag: Int64 = syntheticEventMagicTag) {
+        event.setIntegerValueField(.eventSourceUserData, value: tag)
+        if let proxy {
+            event.tapPostEvent(proxy)
+        } else {
+            stateLock.lock()
+            let tapLoc = activeTapLocation
+            stateLock.unlock()
+            event.timestamp = DispatchTime.now().uptimeNanoseconds
+            event.post(tap: tapLoc)
         }
-        synthetic.flags = flags
-        synthetic.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagicTag)
-        synthetic.post(tap: tapLoc)
+    }
+
+    // 发生超时时系统可能已放行原始按下。不能再补按，或者吞掉后续真实松开。
+    private func interruptPress() {
+        stateLock.lock()
+        swallowedMouseDown = nil
+        if pendingClick != nil {
+            clearPendingClickLocked()
+            pendingReverse = nil
+            pendingRestorePrefetch?.cancel()
+            pendingOtherSpaceRestorePrefetch?.cancel()
+            pendingMinimizePrefetch?.cancel()
+        }
+        stateLock.unlock()
     }
 
     private func clearPendingClickLocked() {
@@ -753,22 +768,44 @@ public final class DockEventTapService {
     }
 
     private func releaseLongPress(generation: UInt64) {
+        // 轻点的按下和抬起可能已经一起在队列里，让排队的抬起按硬件时间判定。
+        let held = CGEventSource.buttonState(.hidSystemState, button: .left)
         stateLock.lock()
-        guard flipGeneration == generation, pendingClick != nil, let downLoc = swallowedMouseDownLocation else {
+        guard flipGeneration == generation, pendingClick != nil else {
             stateLock.unlock()
             return
         }
-        swallowedMouseDownLocation = nil
+        longPressTimer = nil
+        let down = held ? swallowedMouseDown?.copy() : nil
+        stateLock.unlock()
+        guard let down else { return }
+        let tag = (Self.longPressPrefix << 32) | Int64(UInt32(truncatingIfNeeded: generation))
+        replay(down, tag: tag)
+    }
+
+    // 投递期间若松开或拖动先到，它们已处理原始按下，迟到的副本必须丢弃。
+    private func acceptLongPress(_ event: CGEvent, tag: Int64) -> Unmanaged<CGEvent>? {
+        stateLock.lock()
+        guard pendingClick != nil, swallowedMouseDown != nil,
+              UInt32(truncatingIfNeeded: tag) == UInt32(truncatingIfNeeded: flipGeneration) else {
+            stateLock.unlock()
+            return nil
+        }
+        swallowedMouseDown = nil
         cancelUnrelatedActionsLocked(target: nil)
         stateLock.unlock()
         if let dragTap = dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
-        postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
+        return Unmanaged.passUnretained(event)
     }
 
     // MARK: - 按下记录 + 抬起触发（保序零竞态 + 完整支持拖动与长按）
 
-    private func handlePrimaryMouseEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handlePrimaryMouseEvent(
+        type: CGEventType, event: CGEvent, proxy: CGEventTapProxy? = nil
+    ) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            interruptPress()
+            if let dragTap = dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
             if let tap = eventTap, settings.configSnapshot().isEnabled && !isPaused() {
                 CGEvent.tapEnable(tap: tap, enable: true)
                 if !CGEvent.tapIsEnabled(tap: tap) {
@@ -779,12 +816,14 @@ public final class DockEventTapService {
             return Unmanaged.passUnretained(event)
         }
 
-        if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticEventMagicTag {
-            return Unmanaged.passUnretained(event)
+        let tag = event.getIntegerValueField(.eventSourceUserData)
+        if tag == Self.syntheticEventMagicTag { return Unmanaged.passUnretained(event) }
+        if type == .leftMouseDown, tag >> 32 == Self.longPressPrefix {
+            return acceptLongPress(event, tag: tag)
         }
 
         if type == .leftMouseUp {
-            return handleLeftMouseUpEvent(event)
+            return handleLeftMouseUpEvent(event, proxy: proxy)
         }
 
         if type == .leftMouseDown {
@@ -816,7 +855,7 @@ public final class DockEventTapService {
         pendingRestorePrefetch = nil
         pendingOtherSpaceRestorePrefetch = nil
         pendingMinimizePrefetch = nil
-        swallowedMouseDownLocation = nil
+        swallowedMouseDown = nil
         // 若上一击对本应用自身的收起已完成，或尚未执行便已被本次连点取消，立刻解除 reopen 抑制避免吞掉本击还原
         if selfFlipCompleted || pendingSelfFlipGeneration != nil {
             suppressSelfReopenUntil = 0
@@ -904,7 +943,13 @@ public final class DockEventTapService {
                config.flipAction == .minimize {
                 switch pending.intent {
                 case .flip, .restoreAllMinimized, .restoreFrontMinimized:
-                    swallowedMouseDownLocation = location
+                    guard let down = event.copy() else {
+                        clearPendingClickLocked()
+                        pendingReverse = nil
+                        stateLock.unlock()
+                        return
+                    }
+                    swallowedMouseDown = down
                     shouldSwallowDown = true
                     scheduleLongPressLocked(generation: downGeneration, downTime: now)
                 case .restoreOtherSpaceMRUMinimized:
@@ -1061,15 +1106,15 @@ public final class DockEventTapService {
         }
     }
 
-    private func handleLeftMouseUpEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleLeftMouseUpEvent(_ event: CGEvent, proxy: CGEventTapProxy?) -> Unmanaged<CGEvent>? {
         // 极速快路径：99.9% 非待确认点击直接放行，零坐标读取与零分配
         stateLock.lock()
-        let swallowedDownLoc = swallowedMouseDownLocation
-        swallowedMouseDownLocation = nil
+        let capturedDown = swallowedMouseDown
+        swallowedMouseDown = nil
         guard let pending = pendingClick else {
             stateLock.unlock()
             // 按住期间切走或换桌面，不能在新目标上重放旧坐标。
-            if swallowedDownLoc != nil {
+            if capturedDown != nil {
                 if let dragTap = dragTrackTap { CGEvent.tapEnable(tap: dragTap, enable: false) }
                 return nil
             }
@@ -1090,7 +1135,7 @@ public final class DockEventTapService {
         let moved = upLocation != pending.downLocation
         let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: upLocation)
         // 中途加修饰键也只能在原图标重放。按下已由 Dock 接收时，带键抬起直接放行。
-        let verifyTarget = moved && !dragged && (!modified || swallowedDownLoc != nil)
+        let verifyTarget = moved && !dragged && (!modified || capturedDown != nil)
         let leftTarget = !ruleIsCurrent(pending) || (verifyTarget && inspector.inspectDockApp(
             at: upLocation, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
         )?.pid != pending.pid)
@@ -1099,7 +1144,7 @@ public final class DockEventTapService {
         // 复核图标期间用户可能已切换桌面或应用，过期操作不能重新提交。
         guard flipGeneration == generation, pendingClick == pending else {
             stateLock.unlock()
-            return swallowedDownLoc != nil ? nil : Unmanaged.passUnretained(event)
+            return capturedDown != nil ? nil : Unmanaged.passUnretained(event)
         }
         let decision: DockClickDecision = (modified || leftTarget) ? .passThrough : decisionEngine.evaluateRelease(
             pending: pending,
@@ -1144,11 +1189,10 @@ public final class DockEventTapService {
             committedRestoreBox?.cancel()
             committedOtherSpaceRestoreBox?.cancel()
             committedMinimizeBox?.cancel()
-            if let downLoc = swallowedDownLoc {
+            if let down = capturedDown {
                 guard !leftTarget else { return nil }
-                postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc, flags: event.flags)
-                postSyntheticMouseEvent(type: .leftMouseUp, at: upLocation, flags: event.flags)
-                return nil
+                down.flags = event.flags
+                replay(down, before: proxy)
             }
             return Unmanaged.passUnretained(event)
 
@@ -1156,6 +1200,8 @@ public final class DockEventTapService {
             let restoreAll = pending.intent == .restoreAllMinimized
 
             if let restorer = self.flipper as? MinimizedWindowRestoring {
+                // 只有还原结果明确要求回退时才会用到这对事件。
+                let capturedUp = capturedDown == nil ? nil : event.copy()
                 let performRestore: ([AXUIElement]?) -> Void = { [weak self] cachedWindows in
                     autoreleasepool {
                         guard let self = self else { return }
@@ -1200,14 +1246,14 @@ public final class DockEventTapService {
                         // 且期间无新点击，则把本次点击重放给系统 Dock（Choice A：自然切去有窗口的其他桌面）。
                         if !restoreResult.restoredAny, restoreResult.shouldReplayClick, reverse == nil,
                            pending.effectiveConfig?.managedOnly != true,
-                           let downLoc = swallowedDownLoc, shouldContinue(),
+                           let down = capturedDown, let up = capturedUp, shouldContinue(),
                            self.currentFlipGeneration() == generation,
                            self.inspector.inspectDockApp(
-                               at: downLoc, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
+                               at: down.location, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
                            )?.pid == pid,
                            shouldContinue(), self.currentFlipGeneration() == generation {
-                            self.postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
-                            self.postSyntheticMouseEvent(type: .leftMouseUp, at: upLocation)
+                            self.replay(down)
+                            self.replay(up)
                             return
                         }
 
@@ -1232,7 +1278,7 @@ public final class DockEventTapService {
                 }
             }
 
-            return (swallowedDownLoc != nil) ? nil : Unmanaged.passUnretained(event)
+            return (capturedDown != nil) ? nil : Unmanaged.passUnretained(event)
 
         case let .restoreOtherSpaceMRUMinimized(pid):
             // 优先级 3/4：始终放行给系统 Dock（由系统自然跳去 MRU 桌面）；
@@ -1299,7 +1345,7 @@ public final class DockEventTapService {
             return Unmanaged.passUnretained(event)
 
         case let .flip(pid, action, minimizeScope, fallbackToHide):
-            let swallowedClick = (swallowedDownLoc != nil)
+            let swallowedClick = (capturedDown != nil)
             let executeFlip: () -> Void = { [weak self] in
                 autoreleasepool {
                     guard let self = self else { return }
@@ -1480,7 +1526,9 @@ public final class DockEventTapService {
         }
     }
 
-    private func handleDragTrackEvent(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
+    private func handleDragTrackEvent(
+        type: CGEventType, event: CGEvent, proxy: CGEventTapProxy? = nil
+    ) -> Unmanaged<CGEvent>? {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             stateLock.lock()
             let active = (pendingClick != nil)
@@ -1512,14 +1560,14 @@ public final class DockEventTapService {
         var cancelledRestoreBox: PrefetchBox<[AXUIElement]?>?
         var cancelledOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
         var cancelledMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
-        var replayDownLoc: CGPoint?
-        let hasSwallowedDown = (swallowedMouseDownLocation != nil)
+        var replayDown: CGEvent?
+        let hasSwallowedDown = (swallowedMouseDown != nil)
         if dragged {
             clearPendingClickLocked()
             pendingReverse = nil
             cancelUnrelatedActionsLocked(target: nil)
-            replayDownLoc = swallowedMouseDownLocation
-            swallowedMouseDownLocation = nil
+            replayDown = swallowedMouseDown
+            swallowedMouseDown = nil
             cancelledRestoreBox = pendingRestorePrefetch
             cancelledOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
             cancelledMinimizeBox = pendingMinimizePrefetch
@@ -1537,8 +1585,8 @@ public final class DockEventTapService {
             if let dragTap = dragTrackTap {
                 CGEvent.tapEnable(tap: dragTap, enable: false)
             }
-            if let downLoc = replayDownLoc {
-                postSyntheticMouseEvent(type: .leftMouseDown, at: downLoc)
+            if let down = replayDown {
+                replay(down, before: proxy)
             }
             return Unmanaged.passUnretained(event)
         }

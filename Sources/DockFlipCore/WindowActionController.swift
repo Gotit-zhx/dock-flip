@@ -427,8 +427,9 @@ public final class SystemDockItemInspector: DockItemInspecting {
     private static let dockBundleIdentifier = "com.apple.dock"
     private static let dockWindowLayer = 20
     private static let minimumVisibleWindowDimension: CGFloat = 40.0
-    /// Dock AX 单次查询超时（150ms：兼顾 Dock 弹出/放大动画期间的短时抖动与 EventTap 安全上限）
-    private static let dockMessagingTimeout: Float = 0.15
+    // 图标识别在鼠标回调线程上执行。前 75 ms 内可发起请求，最后一次调用最多再等 75 ms。
+    // 缓存的 Dock 句柄由多个线程读取，只在创建时设置固定超时。
+    private static let dockMessagingTimeout: Float = 0.075
 
     // 预分配静态 CFArray，热路径零内存分配；将 Role 合并进同一批 IPC，命中 AXDockItem 时少 1 次 Mach IPC 往返
     private static let dockItemAttributeNames: CFArray = [
@@ -493,7 +494,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
             return nil
         }
 
-        guard let resolved = resolvedDockAXElement() else {
+        let lastStart = DispatchTime.now() + Double(Self.dockMessagingTimeout)
+        guard let resolved = resolvedDockAXElement(), .now() < lastStart else {
             return nil
         }
 
@@ -505,18 +507,17 @@ public final class SystemDockItemInspector: DockItemInspecting {
             &hitElement
         )
 
-        // 若缓存的 Dock 句柄因 Dock 重启或休眠唤醒失效，立刻刷新缓存并重试一次，避免首击失效
-        if (copyErr == .invalidUIElement || copyErr == .cannotComplete) && resolved.fromCache {
+        // 仅缓存句柄明确失效时重试一次。Dock 无响应时放行这次点击，不再阻塞抬起。
+        if copyErr == .invalidUIElement && resolved.fromCache {
             invalidateDockCache()
-            if let fresh = resolvedDockAXElement() {
-                hitElement = nil
-                copyErr = AXUIElementCopyElementAtPosition(
-                    fresh.element,
-                    Float(point.x),
-                    Float(point.y),
-                    &hitElement
-                )
-            }
+            guard .now() < lastStart, let fresh = resolvedDockAXElement(), .now() < lastStart else { return nil }
+            hitElement = nil
+            copyErr = AXUIElementCopyElementAtPosition(
+                fresh.element,
+                Float(point.x),
+                Float(point.y),
+                &hitElement
+            )
         }
 
         if copyErr == .invalidUIElement || copyErr == .cannotComplete {
@@ -527,20 +528,9 @@ public final class SystemDockItemInspector: DockItemInspecting {
             return nil
         }
 
-        AXUIElementSetMessagingTimeout(element, Self.dockMessagingTimeout)
-
-        // 极速路径：绝大多数坐标命中直接就是 AXDockItem，单次批量 IPC 同时取得 Role/Subrole/Running/URL（减少 1 次 Mach IPC）
-        var itemAttrs = fetchDockItemAttributes(element)
-        if itemAttrs.role != "AXDockItem" {
-            guard let dockItem = resolveDockItemElement(from: element) else {
-                return nil
-            }
-            AXUIElementSetMessagingTimeout(dockItem, Self.dockMessagingTimeout)
-            itemAttrs = fetchDockItemAttributes(dockItem)
-        }
-
         // 1. 仅处理应用程序图标（排除文件夹、废纸篓、最小化窗口、分隔线、文件等）
-        guard let subrole = itemAttrs.subrole, subrole == "AXApplicationDockItem" else {
+        guard let itemAttrs = dockItemAttributes(from: element, before: lastStart),
+              itemAttrs.subrole == "AXApplicationDockItem" else {
             return nil
         }
 
@@ -644,7 +634,7 @@ public final class SystemDockItemInspector: DockItemInspecting {
 
         let newPID = dockApp.processIdentifier
         let newElement = AXUIElementCreateApplication(newPID)
-        AXUIElementSetMessagingTimeout(newElement, Self.dockMessagingTimeout)
+        guard AXUIElementSetMessagingTimeout(newElement, Self.dockMessagingTimeout) == .success else { return nil }
 
         os_unfair_lock_lock(&lock)
         cachedDockPID = newPID
@@ -661,23 +651,22 @@ public final class SystemDockItemInspector: DockItemInspecting {
         os_unfair_lock_unlock(&lock)
     }
 
-    private func resolveDockItemElement(from element: AXUIElement) -> AXUIElement? {
-        var current: AXUIElement = element
-        for _ in 0..<2 {
+    private func dockItemAttributes(from element: AXUIElement, before lastStart: DispatchTime) -> DockItemAttributes? {
+        var current = element
+        // 部分系统版本命中图标内的子元素，向上最多查两层。各层共用同一截止时间。
+        for depth in 0...2 {
+            guard .now() < lastStart,
+                  AXUIElementSetMessagingTimeout(current, Self.dockMessagingTimeout) == .success,
+                  let attributes = fetchDockItemAttributes(current, before: lastStart) else { return nil }
+            if attributes.role == "AXDockItem" { return attributes }
             var parentRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
+            guard depth < 2, .now() < lastStart,
+                  AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
                   let parent = parentRef,
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else {
                 return nil
             }
             current = parent as! AXUIElement
-            AXUIElementSetMessagingTimeout(current, Self.dockMessagingTimeout)
-            var roleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(current, kAXRoleAttribute as CFString, &roleRef) == .success,
-               let role = roleRef as? String,
-               role == "AXDockItem" {
-                return current
-            }
         }
         return nil
     }
@@ -689,7 +678,7 @@ public final class SystemDockItemInspector: DockItemInspecting {
         let url: URL?
     }
 
-    private func fetchDockItemAttributes(_ dockItem: AXUIElement) -> DockItemAttributes {
+    private func fetchDockItemAttributes(_ dockItem: AXUIElement, before lastStart: DispatchTime) -> DockItemAttributes? {
         var valuesRef: CFArray?
         let batchErr = AXUIElementCopyMultipleAttributeValues(
             dockItem,
@@ -708,32 +697,34 @@ public final class SystemDockItemInspector: DockItemInspecting {
             )
         }
 
-        // 批量查询失败时安全回退为逐项查询
+        // 不支持批量读取时保留逐项兼容路径。通信失败时不再发起下一次 IPC。
+        guard batchErr != .cannotComplete, batchErr != .invalidUIElement else { return nil }
+        func read(_ key: CFString, _ value: inout CFTypeRef?) -> Bool {
+            guard .now() < lastStart else { return false }
+            let result = AXUIElementCopyAttributeValue(dockItem, key, &value)
+            if result != .success { value = nil }
+            return result != .cannotComplete && result != .invalidUIElement
+        }
         var roleRef: CFTypeRef?
-        let role = (AXUIElementCopyAttributeValue(dockItem, kAXRoleAttribute as CFString, &roleRef) == .success)
-            ? (roleRef as? String)
-            : nil
+        guard read(kAXRoleAttribute as CFString, &roleRef) else { return nil }
+        let role = roleRef as? String
         guard role == "AXDockItem" else {
             return DockItemAttributes(role: role, subrole: nil, isRunning: nil, url: nil)
         }
 
         var subroleRef: CFTypeRef?
-        let subrole = (AXUIElementCopyAttributeValue(dockItem, kAXSubroleAttribute as CFString, &subroleRef) == .success)
-            ? (subroleRef as? String)
-            : nil
+        guard read(kAXSubroleAttribute as CFString, &subroleRef) else { return nil }
+        let subrole = subroleRef as? String
         guard subrole == "AXApplicationDockItem" else {
             return DockItemAttributes(role: role, subrole: subrole, isRunning: nil, url: nil)
         }
 
         var runningRef: CFTypeRef?
-        let isRunning = (AXUIElementCopyAttributeValue(dockItem, "AXIsApplicationRunning" as CFString, &runningRef) == .success)
-            ? (runningRef as? NSNumber)?.boolValue
-            : nil
-
         var urlRef: CFTypeRef?
-        let url = (AXUIElementCopyAttributeValue(dockItem, kAXURLAttribute as CFString, &urlRef) == .success)
-            ? urlRef.flatMap(extractURL(from:))
-            : nil
+        guard read("AXIsApplicationRunning" as CFString, &runningRef),
+              read(kAXURLAttribute as CFString, &urlRef) else { return nil }
+        let isRunning = (runningRef as? NSNumber)?.boolValue
+        let url = urlRef.flatMap(extractURL(from:))
 
         return DockItemAttributes(role: role, subrole: subrole, isRunning: isRunning, url: url)
     }

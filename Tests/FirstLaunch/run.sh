@@ -30,9 +30,10 @@ echo 'import Foundation
 extension Bundle { static let module = Bundle.main }' > core/Bundle.swift
 sed -e 's/CGEvent\.tap/MockTap.tap/g' -e 's/AXIsProcessTrusted()/MockTap.trusted/g' \
     -e 's/return AXIsProcessTrustedWithOptions(options)/_ = options; return MockTap.trusted/' \
-    -e 's/synthetic\.post(tap: tapLoc)/_ = tapLoc; fatalError("unexpected synthetic event")/' \
+    -e 's/event\.post(tap: tapLoc)/_ = tapLoc; fatalError("unexpected synthetic event")/' \
+    -e 's/event\.tapPostEvent(proxy)/_ = proxy; fatalError("unexpected synthetic event")/' \
     "$core/DockEventTapService.swift" > core/DockEventTapService.swift
-if grep -Eq 'CGEvent\.tap|AXIsProcessTrusted|synthetic\.post' core/DockEventTapService.swift; then exit 2; fi
+if grep -Eq 'CGEvent\.tap|AXIsProcessTrusted|\.(post|tapPostEvent)\(' core/DockEventTapService.swift; then exit 2; fi
 swiftc -module-cache-path "$SWIFT_MODULE_CACHE_PATH" -emit-library -emit-module -module-name DockFlipCore \
     -o "$work/libDockFlipCore.dylib" \
     core/*.swift "$here/../Interaction/Lifecycle/MockTap.swift"

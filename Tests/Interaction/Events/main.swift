@@ -22,6 +22,17 @@ func record(_ message: String) {
     lock.unlock()
 }
 
+// 只模拟物理按钮状态，不读取本机输入或向系统发送鼠标事件。
+private var held = false
+func probeButtonIsDown() -> Bool { lock.withLock { held } }
+func holdButton() { lock.withLock { held = true } }
+
+func recordReplay(_ event: CGEvent, ordered: Bool) {
+    let number = event.getIntegerValueField(.mouseEventNumber)
+    let clicks = event.getIntegerValueField(.mouseEventClickState)
+    record("number=\(number),clicks=\(clicks),ordered=\(ordered) replay-\(event.type.rawValue)")
+}
+
 final class FakeInspector: DockItemInspecting {
     var path: String?
     var minimized = false
@@ -116,6 +127,7 @@ func run(
     _ test: (DockEventTapService, FakeInspector, FakeFlipper) -> Void
 ) {
     timeline = []
+    lock.withLock { held = false }
     fakeFront = FakeFront(processIdentifier: 9123)
     settings.flipAction = action
     let inspector = FakeInspector()
@@ -135,6 +147,72 @@ func run(
         pairOK && actions == (expected.map { [$0] } ?? []) && flipper.focusChecks == focusChecks,
         title, timeline.joined(separator: ", ") + (flipper.needsFocusCheck ? " focus checks=\(flipper.focusChecks)" : ""))
     tap.stop()
+}
+
+for (device, ms, jitter) in [("trackpad tap", 12, 0.0), ("mouse", 80, 1.0), ("trackpad press", 170, 2.0)] {
+    run("C04 queued \(device) up uses hardware time", expected: "flip-9123-minimize-true", delivery: []) { t, _, _ in
+        let start = DispatchTime.now().uptimeNanoseconds - 600_000_000
+        t.probe(.leftMouseDown, at: start)
+        Thread.sleep(forTimeInterval: 0.08)
+        compare(!t.hasLongPressTimer, "C04 \(device) expired timer has run")
+        t.probe(.leftMouseUp, 100 + jitter, at: start + UInt64(ms) * 1_000_000)
+    }
+}
+for cause in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
+    run("C04 interrupted press cancels timer and permits next click", expected: "flip-9123-minimize-true",
+        delivery: ["pass-2"]) { t, _, _ in
+        t.probe(.leftMouseDown)
+        t.interrupt(cause)
+        compare(!t.hasLongPressTimer, "C04 no stale timer after interruption")
+        t.probe(.leftMouseUp)
+        t.probe(.leftMouseDown)
+        t.probe(.leftMouseUp)
+    }
+}
+run("C04 timeout and missed up never synthesize a lone down", delivery: []) { t, _, _ in
+    holdButton()
+    t.probe(.leftMouseDown)
+    t.interrupt(.tapDisabledByTimeout)
+    Thread.sleep(forTimeInterval: 0.53)
+}
+run("C04 original press precedes drag", delivery: ["replay-1","pass-6","pass-2"]) { t, _, _ in
+    t.probe(.leftMouseDown, number: 321, clicks: 2)
+    t.probe(.leftMouseDragged, 125, number: 321)
+    t.probe(.leftMouseUp, 125, number: 321)
+    compare(timeline.contains { $0.contains("number=321,clicks=2,ordered=true replay-1") },
+            "C04 drag preserves device event number and click count")
+}
+run("C04 release overtakes queued long press", delivery: ["replay-1", "pass-2"]) { t, _, _ in
+    holdButton()
+    let start = DispatchTime.now().uptimeNanoseconds
+    t.probe(.leftMouseDown, at: start)
+    let deliver = t.delayedLongPress()
+    t.probe(.leftMouseUp, at: start + 501_000_000)
+    deliver()
+}
+run("C04 drag overtakes queued long press", delivery: ["replay-1", "pass-6", "pass-2"]) { t, _, _ in
+    holdButton()
+    t.probe(.leftMouseDown)
+    let deliver = t.delayedLongPress()
+    t.probe(.leftMouseDragged, 125)
+    deliver()
+    t.probe(.leftMouseUp, 125)
+}
+run("C04 expired long press cannot replace a new tap", expected: "flip-9123-minimize-true",
+    delivery: []) { t, _, _ in
+    holdButton()
+    t.probe(.leftMouseDown)
+    let deliver = t.delayedLongPress()
+    t.interrupt(.tapDisabledByTimeout)
+    t.probe(.leftMouseDown)
+    deliver()
+    t.probe(.leftMouseUp)
+}
+run("C04 late release keeps the original pair", delivery: ["replay-1","pass-2"]) { t, _, _ in
+    t.probe(.leftMouseDown, number: 453)
+    t.probe(.leftMouseUp, flags: .maskShift, number: 453)
+    compare(timeline.contains { $0.contains("number=453,clicks=1,ordered=true replay-1") },
+            "C04 original down before real up")
 }
 
 run("same click", expected: "flip-9123-minimize-true") { t, _, _ in
@@ -178,7 +256,7 @@ run("command on down", nativePair: true) { t, _, _ in
     t.probe(.leftMouseDown, flags: .maskCommand)
     t.probe(.leftMouseUp)
 }
-run("command on up", delivery: ["replay-1", "replay-2"]) { t, _, _ in
+run("command on up", delivery: ["replay-1", "pass-2"]) { t, _, _ in
     t.probe(.leftMouseDown)
     t.probe(.leftMouseUp, flags: .maskCommand)
 }
@@ -186,7 +264,7 @@ run("command on up hide", .hide) { t, _, _ in
     t.probe(.leftMouseDown)
     t.probe(.leftMouseUp, flags: .maskCommand)
 }
-run("command on up restore", delivery: ["replay-1", "replay-2"]) { t, i, _ in
+run("command on up restore", delivery: ["replay-1", "pass-2"]) { t, i, _ in
     i.minimized = true
     t.probe(.leftMouseDown)
     t.probe(.leftMouseUp, flags: .maskCommand)
@@ -194,7 +272,7 @@ run("command on up restore", delivery: ["replay-1", "replay-2"]) { t, i, _ in
 for restore in [false, true] {
     for replaced in [false, true] {
         run("C02 Command on moved release, restore=\(restore) replacement=\(replaced)",
-            delivery: replaced ? [] : ["replay-1", "replay-2"]) { tap, inspector, _ in
+            delivery: replaced ? [] : ["replay-1", "pass-2"]) { tap, inspector, _ in
             inspector.minimized = restore
             inspector.replaceAfterPress = replaced
             tap.probe(.leftMouseDown)
@@ -227,17 +305,19 @@ run("out and back 14.1", delivery: ["replay-1", "pass-6", "pass-2"]) { t, _, _ i
     compare(!t.hasLongPressTimer, "C04 drag cancels timer immediately")
     t.probe(.leftMouseUp)
 }
-run("up 14.1", delivery: ["replay-1", "replay-2"]) { t, _, _ in
+run("up 14.1", delivery: ["replay-1", "pass-2"]) { t, _, _ in
     t.probe(.leftMouseDown)
     t.probe(.leftMouseUp, 114.1)
 }
 
-run("hold 550ms") { t, _, _ in
+run("hold 550ms", delivery: ["replay-1", "pass-2"]) { t, _, _ in
+    holdButton()
     t.probe(.leftMouseDown)
     Thread.sleep(forTimeInterval: 0.55)
     t.probe(.leftMouseUp)
 }
-run("hold 500ms with inspector delay 110ms") { t, i, _ in
+run("hold 500ms with inspector delay 110ms", delivery: ["replay-1", "pass-2"]) { t, i, _ in
+    holdButton()
     i.delay = 0.11
     t.probe(.leftMouseDown)
     Thread.sleep(forTimeInterval: 0.39)
@@ -373,7 +453,7 @@ run("C07 Space changes before mouse up", delivery: []) { t, _, _ in
     compare(!t.hasLongPressTimer, "C04 Space change cancels timer immediately")
     t.probe(.leftMouseUp)
 }
-run("C04 physical event time precedes a delayed down callback") { t, _, _ in
+run("C04 physical event time precedes a delayed down callback", delivery: ["replay-1", "pass-2"]) { t, _, _ in
     let up = DispatchTime.now().uptimeNanoseconds
     t.probe(.leftMouseDown, at: up - 501_000_000)
     t.probe(.leftMouseUp, at: up)
@@ -391,6 +471,7 @@ run("delayed hide then pause", .hide) { t, _, _ in
 }
 run("busy queue long press does not flip", delivery: ["replay-1", "pass-2"]) { t, _, _ in
     let sem = DispatchSemaphore(value: 0)
+    holdButton()
     t.blockPrefetch(sem)
     t.probe(.leftMouseDown)
     Thread.sleep(forTimeInterval: 0.6)
@@ -406,7 +487,7 @@ for i in 1...15 {
         t.probe(.leftMouseDown, flags: f)
         t.probe(.leftMouseUp, flags: f)
     }
-    run("mask \(i) during", delivery: ["replay-1", "replay-2"]) { t, _, _ in
+    run("mask \(i) during", delivery: ["replay-1", "pass-2"]) { t, _, _ in
         t.probe(.leftMouseDown)
         t.probe(.leftMouseUp, flags: f)
     }

@@ -35,10 +35,14 @@ case "${1:-}" in
         ;;
     events)
         cp "$core"/*.swift .
-        sed -e 's/synthetic\.post(tap: tapLoc)/_ = tapLoc; record("replay-\\(type.rawValue)")/' \
+        sed -e 's/event\.post(tap: tapLoc)/_ = tapLoc; probePosted(event)/' \
+            -e 's/event\.tapPostEvent(proxy)/_ = proxy; recordReplay(event, ordered: true)/' \
+            -e 's/CGEventSource\.buttonState(.hidSystemState, button: .left)/probeButtonIsDown()/' \
             -e 's/NSWorkspace\.shared\.frontmostApplication/fakeFront/' \
             "$core/DockEventTapService.swift" > DockEventTapService.swift
-        if grep -Fq '.post(' DockEventTapService.swift || ! grep -Fq 'record("replay-' DockEventTapService.swift; then
+        if grep -Eq '\.(post|tapPostEvent)\(|CGEventSource\.buttonState' DockEventTapService.swift ||
+           ! grep -Fq 'probePosted(event)' DockEventTapService.swift ||
+           ! grep -Fq 'recordReplay(event, ordered: true)' DockEventTapService.swift; then
             echo 'Event posting code changed. Check the adapter before running.' >&2
             exit 2
         fi
@@ -48,6 +52,7 @@ case "${1:-}" in
                 s/NSWorkspace/ProbeWorkspace/g
                 s/AXUIElementCopyElementAtPosition(/ProbeWorkspace.hit(/g
                 s/AXUIElementCopyMultipleAttributeValues(/ProbeWorkspace.attributes(/g
+                s/AXUIElementCopyAttributeValue(/ProbeWorkspace.attribute(/g
                 s/CGWindowListCopyWindowInfo(/ProbeWorkspace.windows(/g
             }
         ' "$core/WindowActionController.swift" > WindowActionController.swift

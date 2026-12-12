@@ -13,7 +13,8 @@ swiftc "$here/Fixture.swift" -o Fixture
 # focus changes. Replace the frontmost-app query with our nonactivating child.
 sed -e '/^    private func installTaps(/,/^    }$/c\
     private func installTaps(on runLoop: CFRunLoop) -> Bool { fatalError("no live taps") }
-' -e 's/synthetic\.post(tap: tapLoc)/_ = tapLoc; Fixture.block()/' \
+' -e 's/event\.post(tap: tapLoc)/_ = tapLoc; Fixture.block()/' \
+    -e 's/event\.tapPostEvent(proxy)/_ = proxy; Fixture.block()/' \
     -e 's/NSWorkspace\.shared\.frontmostApplication/Fixture.app/g' \
     "$src/DockEventTapService.swift" > DockEventTapService.swift
 cat >> DockEventTapService.swift <<'SWIFT'
@@ -59,7 +60,7 @@ cat >> SpaceWindowResolver.swift <<'SWIFT'
 }
 SWIFT
 
-if grep -Eq '\.post\(|CGEvent\.tapCreate|AXUIElement(SetAttributeValue|PerformAction)\(|\.activate\(|\.hide\(' ./*.swift; then
+if grep -Eq '\.(post|tapPostEvent)\(|CGEvent\.tapCreate|AXUIElement(SetAttributeValue|PerformAction)\(|\.activate\(|\.hide\(' ./*.swift; then
     echo "Check adapters before testing. A system operation is no longer isolated." >&2
     exit 2
 fi

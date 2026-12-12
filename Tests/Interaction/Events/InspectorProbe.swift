@@ -19,19 +19,49 @@ final class ProbeWorkspace {
     var runningApplications: [ProbeApplication] = []
     var iconURL: Any = NSNull()
     var canReadWindows = true
+    var hitErrors: [AXError] = []
+    var batchError: AXError = .success
+    var timeoutKey: String?
+    var hitDelay: TimeInterval = 0
+    var childHit = false
+    var hitCount = 0
+    var batchCount = 0
+    var singleReads: [String] = []
 
     static func hit(_ app: AXUIElement, _ x: Float, _ y: Float, _ out: inout AXUIElement?) -> AXError {
+        shared.hitCount += 1
+        if shared.hitDelay > 0 { Thread.sleep(forTimeInterval: shared.hitDelay) }
+        if !shared.hitErrors.isEmpty { return shared.hitErrors.removeFirst() }
         out = app
+        return .success
+    }
+
+    static func attribute(_ item: AXUIElement, _ key: CFString, _ value: inout CFTypeRef?) -> AXError {
+        let name = key as String
+        shared.singleReads.append(name)
+        if shared.timeoutKey == name { return .cannotComplete }
+        switch name {
+        case "AXRole": value = "AXDockItem" as CFString
+        case "AXSubrole": value = "AXApplicationDockItem" as CFString
+        case "AXIsApplicationRunning": value = kCFBooleanTrue
+        case "AXURL": value = shared.iconURL as AnyObject
+        case "AXParent": value = item
+        default: return .attributeUnsupported
+        }
         return .success
     }
 
     static func attributes(
         _ item: AXUIElement, _ keys: CFArray, _ options: AXCopyMultipleAttributeOptions, _ out: inout CFArray?
     ) -> AXError {
+        shared.batchCount += 1
+        guard shared.batchError == .success else { return shared.batchError }
         let attributes: [String: Any] = [
-            "AXRole": "AXDockItem", "AXSubrole": "AXApplicationDockItem", "AXTitle": "Twins",
+            "AXRole": shared.childHit ? "AXImage" : "AXDockItem",
+            "AXSubrole": "AXApplicationDockItem", "AXTitle": "Twins",
             "AXIsApplicationRunning": true, "AXURL": shared.iconURL,
         ]
+        shared.childHit = false
         out = (keys as! [String]).map { attributes[$0] ?? NSNull() } as CFArray
         return .success
     }
@@ -86,4 +116,28 @@ func verifyInspector(first: URL, second: URL) {
     compare(inspect(false)?.isFrontmost == true, "B02 raw path identifies front application")
     workspace.canReadWindows = false
     compare(inspect(true) == nil, "B02 unavailable window list cannot imply minimized")
+    workspace.canReadWindows = true
+    workspace.hitCount = 0
+    workspace.hitErrors = [.invalidUIElement]
+    compare(inspect(false)?.pid == 301 && workspace.hitCount == 2, "B03 stale cached Dock handle is retried once")
+    workspace.hitCount = 0
+    workspace.hitErrors = [.cannotComplete]
+    compare(inspect(false) == nil && workspace.hitCount == 1, "B04 timed-out hit stops without another Dock request")
+    workspace.batchError = .cannotComplete
+    compare(inspect(false) == nil && workspace.singleReads.isEmpty, "B05 batch timeout never starts individual reads")
+    workspace.batchError = .notImplemented
+    workspace.timeoutKey = "AXIsApplicationRunning"
+    compare(inspect(false) == nil && workspace.singleReads == ["AXRole", "AXSubrole", "AXIsApplicationRunning"],
+            "B06 individual timeout stops before URL lookup")
+    workspace.timeoutKey = nil
+    compare(inspect(false)?.pid == 301, "B07 unsupported batch still resolves using individual reads")
+    workspace.batchError = .success
+    workspace.childHit = true
+    workspace.singleReads.removeAll()
+    compare(inspect(false)?.pid == 301 && workspace.singleReads == ["AXParent"], "B08 resolve icon through child")
+    workspace.hitDelay = 0.10
+    workspace.batchCount = 0
+    compare(inspect(false) == nil && workspace.batchCount == 0, "B09 slow hit exhausts budget for follow-up reads")
+    workspace.hitDelay = 0
+    compare(inspect(false)?.pid == 301, "B10 next click gets a fresh budget")
 }

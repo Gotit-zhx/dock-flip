@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.6
+
+- 修复鼠标单击、触控板轻点或按压时，程序坞图标偶尔像被按住、进入拖动或没有响应的问题。
+- 减少程序坞忙碌时的重复查询。长按菜单、拖动排序和修饰键操作仍由 macOS 处理。
+
+Fixes missed clicks and stuck Dock icons when using a mouse or trackpad. Long presses, dragging and modifier clicks retain their native macOS behavior.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.5
 
 - 窗口较多时，点按程序坞图标可更快完成窗口筛选。智能收起与还原减少了重复的桌面查询，操作前仍会重新核对窗口状态。
