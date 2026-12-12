@@ -41,9 +41,14 @@ extension SpaceWindowResolver {
                 && !(s.spaces[number] ?? []).isDisjoint(with: s.active) ? number : nil
         })
     }
+    func allLayerZeroWindowIDs(for pid: pid_t, fallback: Set<CGWindowID>) -> Set<CGWindowID> {
+        s.windowLists += 1
+        return Set(s.windows.map { s.windowIDs[$0] ?? $0 })
+    }
     public func scanWindowServerSpaces(for pid: pid_t) -> WindowServerSpaceScan {
+        s.spaceScans += 1
         let onScreen = onScreenWindowIDs(for: pid)
-        let all = Set(s.windows.map { s.windowIDs[$0] ?? $0 })
+        let all = allLayerZeroWindowIDs(for: pid, fallback: onScreen)
         let offscreen = all.subtracting(onScreen)
         let spaces = offscreen.compactMap { s.spaces[$0] }.filter { !$0.isEmpty && !s.active.isEmpty }
         return WindowServerSpaceScan(

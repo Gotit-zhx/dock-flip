@@ -139,10 +139,21 @@ func run(
 
 run("same click", expected: "flip-9123-minimize-true") { t, _, _ in
     t.probe(.leftMouseDown)
+    compare(t.hasLongPressTimer, "C04 intercepted press arms long-press timer")
+    t.probe(.leftMouseUp)
+    compare(!t.hasLongPressTimer, "C04 released click cancels timer immediately")
+}
+run("C04 replayed events do not consume a newer press", expected: "flip-9123-minimize-true",
+    delivery: ["pass-1", "pass-2"]) { t, _, _ in
+    t.probe(.leftMouseDown)
+    t.probe(.leftMouseDown, 300, replayed: true)
+    t.probe(.leftMouseUp, 300, replayed: true)
+    compare(t.hasLongPressTimer, "C04 replay leaves current long-press timer armed")
     t.probe(.leftMouseUp)
 }
 run("same click hide", .hide, expected: "flip-9123-hide-true") { t, _, _ in
     t.probe(.leftMouseDown)
+    compare(!t.hasLongPressTimer, "C04 native press has no long-press timer")
     t.probe(.leftMouseUp)
 }
 
@@ -213,6 +224,7 @@ run("jitter 14", expected: "flip-9123-minimize-true") { t, _, _ in
 run("out and back 14.1", delivery: ["replay-1", "pass-6", "pass-2"]) { t, _, _ in
     t.probe(.leftMouseDown)
     t.probe(.leftMouseDragged, 114.1)
+    compare(!t.hasLongPressTimer, "C04 drag cancels timer immediately")
     t.probe(.leftMouseUp)
 }
 run("up 14.1", delivery: ["replay-1", "replay-2"]) { t, _, _ in
@@ -235,6 +247,7 @@ run("hold 500ms with inspector delay 110ms") { t, i, _ in
 run("pause during press", delivery: []) { t, _, _ in
     t.probe(.leftMouseDown)
     t.setPaused(true)
+    compare(!t.hasLongPressTimer, "C04 pause cancels timer immediately")
     t.probe(.leftMouseUp)
 }
 run("stop during press", delivery: []) { t, _, _ in
@@ -357,6 +370,7 @@ for switched in [false, true] {
 run("C07 Space changes before mouse up", delivery: []) { t, _, _ in
     t.probe(.leftMouseDown)
     t.recordActiveSpaceChanged()
+    compare(!t.hasLongPressTimer, "C04 Space change cancels timer immediately")
     t.probe(.leftMouseUp)
 }
 run("C04 physical event time precedes a delayed down callback") { t, _, _ in

@@ -809,10 +809,11 @@ public final class SystemDockItemInspector: DockItemInspecting {
     }
 
     private func scanOnScreenWindows(at point: CGPoint, targetPID: pid_t) -> WindowScanResult? {
+        // 保留系统字典，避免在命中前窗前把整屏窗口及其嵌套属性桥接成 Swift 字典。
         guard let infoList = CGWindowListCopyWindowInfo(
             [.optionOnScreenOnly, .excludeDesktopElements],
             kCGNullWindowID
-        ) as? [[String: Any]] else {
+        ) as? [NSDictionary] else {
             // 系统查询失败时无法判断遮挡和前窗，不把未知状态当成“所有窗口都已最小化”。
             return nil
         }
@@ -826,21 +827,21 @@ public final class SystemDockItemInspector: DockItemInspecting {
         // CGWindowListCopyWindowInfo 严格按从前到后 Z 序排列：
         // 先遍历所有 layer > 20 浮层，进入 layer == 0 后一旦命中目标应用可见窗口即可立刻提前结束循环
         for info in infoList {
-            let isOnscreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? true
+            let isOnscreen = (info.object(forKey: kCGWindowIsOnscreen) as? Bool) ?? true
             guard isOnscreen else { continue }
 
-            let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+            let layer = (info.object(forKey: kCGWindowLayer) as? Int) ?? 0
             if layer < 0 {
                 break
             }
             if layer > Self.dockWindowLayer {
-                let ownerPID = (info[kCGWindowOwnerPID as String] as? pid_t) ?? 0
+                let ownerPID = (info.object(forKey: kCGWindowOwnerPID) as? pid_t) ?? 0
                 if ownerPID == dockPID { continue }
 
-                let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
+                let alpha = (info.object(forKey: kCGWindowAlpha) as? Double) ?? 1.0
                 guard alpha > 0.01 else { continue }
 
-                if let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                if let boundsDict = info.object(forKey: kCGWindowBounds) as? NSDictionary,
                    let bounds = CGRect(dictionaryRepresentation: boundsDict),
                    bounds.contains(point) {
                     return WindowScanResult(
@@ -853,17 +854,17 @@ public final class SystemDockItemInspector: DockItemInspecting {
             }
 
             if layer == 0 {
-                guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+                guard let ownerPID = info.object(forKey: kCGWindowOwnerPID) as? pid_t,
                       ownerPID == targetPID else {
                     continue
                 }
-                if let wid = info[kCGWindowNumber as String] as? UInt32, wid != 0 {
+                if let wid = info.object(forKey: kCGWindowNumber) as? UInt32, wid != 0 {
                     onScreenTargetIDs.insert(wid)
                 }
-                let alpha = (info[kCGWindowAlpha as String] as? Double) ?? 1.0
+                let alpha = (info.object(forKey: kCGWindowAlpha) as? Double) ?? 1.0
                 guard alpha > 0.01 else { continue }
 
-                if let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+                if let boundsDict = info.object(forKey: kCGWindowBounds) as? NSDictionary,
                    let bounds = CGRect(dictionaryRepresentation: boundsDict),
                    bounds.width >= Self.minimumVisibleWindowDimension,
                    bounds.height >= Self.minimumVisibleWindowDimension {
@@ -1511,8 +1512,10 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &list) == .success,
               let windows = list as? [AXUIElement],
               !windows.contains(where: { CFEqual($0, app) }) else { return nil }
-        let scan = spaceResolver.scanWindowServerSpaces(for: pid)
-        guard scan.activeSpaceIDs == activeSpaces else { return nil }
+        // 下方逐窗复核实时桌面归属，这里只需核对窗口编号，不重复查所有离屏窗口的桌面。
+        guard spaceResolver.activeSpaceIDs() == activeSpaces else { return nil }
+        let onScreen = spaceResolver.onScreenWindowIDs(for: pid)
+        let allIDs = spaceResolver.allLayerZeroWindowIDs(for: pid, fallback: onScreen)
         // 部分应用的保存表单只作为焦点对象出现，不在普通窗口列表中。
         func blocksAction(_ value: CFTypeRef?) -> Bool {
             guard let value, CFGetTypeID(value) == AXUIElementGetTypeID(),
@@ -1537,7 +1540,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         var seen = Set<CGWindowID>()
         var candidates: [CGWindowID: AXUIElement] = [:]
         // 一方仍报告该窗、另一方暂时没有编号时，既不展开也不当成关闭，留待下次点击重新确认。
-        var unverified = restoring ? scan.allLayerZeroWindowIDs : []
+        var unverified = restoring ? allIDs : []
         for window in windows {
             guard shouldContinue() else { return nil }
             let wid = spaceResolver.windowID(for: window)
@@ -1552,11 +1555,11 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             }
             guard let wid, spaceResolver.ownerPID(of: window) == pid,
                   status == (restoring ? .minimized : .eligible) else { continue }
-            guard !spaces.isEmpty, scan.allLayerZeroWindowIDs.contains(wid) else {
+            guard !spaces.isEmpty, allIDs.contains(wid) else {
                 if restoring { unverified.insert(wid) }
                 continue
             }
-            guard restoring || scan.onScreenWindowIDs.contains(wid) else { continue }
+            guard restoring || onScreen.contains(wid) else { continue }
             candidates[wid] = window
         }
         return (candidates, unverified)
@@ -2272,7 +2275,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             )
             if onCurrent {
                 if let wid = wid {
-                    let resolvedSpace = winSpaces.intersection(activeSpaces).sorted().first ?? primarySpaceID
+                    let resolvedSpace = winSpaces.lazy.filter(activeSpaces.contains).min() ?? primarySpaceID
                     if let sid = resolvedSpace, sid > 0 {
                         windowSpacesByID[wid] = sid
                     }

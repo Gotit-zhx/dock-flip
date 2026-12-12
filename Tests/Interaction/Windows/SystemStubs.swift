@@ -20,6 +20,8 @@ struct State {
     var stillAnimating = Set<UInt32>()
     var animationFrames = [Set<UInt32>]()
     var animationPolls = 0
+    var windowLists = 0
+    var spaceScans = 0
     var interruptedEligibility: UInt32?
     var interruptedReads = 0
     var notificationsAvailable = true

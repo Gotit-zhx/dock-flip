@@ -66,6 +66,8 @@ public final class DockEventTapService {
 
     /// 按下时捕获的待抬起确认点击（一旦发生拖动或抬起即清空）
     private var pendingClick: PendingDockClick?
+    /// 只在接管按下期间计时。由 stateLock 保护，取消点击时一起撤销。
+    private var longPressTimer: DispatchSourceTimer?
     /// 单次点击独立的线程安全预取容器：抬起确认后所有权直接转移给执行闭包，
     /// 避免后续快速连点误取消或覆盖已提交任务的预取结果。
     private final class PrefetchBox<Value> {
@@ -242,7 +244,7 @@ public final class DockEventTapService {
         if pendingClick?.intent != .restoreOtherSpaceMRUMinimized {
             flipGeneration &+= 1
             queuedFlipPID = nil
-            pendingClick = nil
+            clearPendingClickLocked()
             pendingReverse = nil
             pendingRestorePrefetch?.cancel()
             pendingMinimizePrefetch?.cancel()
@@ -371,7 +373,7 @@ public final class DockEventTapService {
         pendingRestorePrefetch = nil
         pendingOtherSpaceRestorePrefetch = nil
         pendingMinimizePrefetch = nil
-        pendingClick = nil
+        clearPendingClickLocked()
         // 已吞掉的按下仍需配对丢弃在途的抬起。若系统直接停掉监听，新按下会清除该标记。
         inFlightFlipPIDs.removeAll()
         suppressSelfReopenUntil = 0
@@ -699,7 +701,7 @@ public final class DockEventTapService {
             lastMinimizeBatch = nil
         }
         if let pending = pendingClick, pending.pid != target {
-            pendingClick = nil
+            clearPendingClickLocked()
             pendingReverse = nil
             pendingRestorePrefetch?.cancel()
             pendingOtherSpaceRestorePrefetch?.cancel()
@@ -724,10 +726,16 @@ public final class DockEventTapService {
         synthetic.post(tap: tapLoc)
     }
 
-    private func scheduleLongPress(generation: UInt64, downTime: TimeInterval) {
-        let delay = downTime + DockClickDecisionEngine.defaultMaxClickDurationSeconds - monotonicUptimeSeconds()
+    private func clearPendingClickLocked() {
+        pendingClick = nil
+        longPressTimer?.cancel()
+        longPressTimer = nil
+    }
+
+    private func scheduleLongPressLocked(generation: UInt64, downTime: TimeInterval) {
         // 窗口查询可以阻塞 actionQueue；长按判定只依赖鼠标时间，须能独立交还 Dock。
-        DispatchQueue.global(qos: .userInteractive).asyncAfter(deadline: .now() + max(0, delay)) { [weak self] in
+        let timer = DispatchSource.makeTimerSource(queue: .global(qos: .userInteractive))
+        timer.setEventHandler { [weak self] in
             guard let self = self else { return }
             if let runLoop = self.currentTapRunLoop() {
                 CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
@@ -738,6 +746,10 @@ public final class DockEventTapService {
                 self.releaseLongPress(generation: generation)
             }
         }
+        let delay = downTime + DockClickDecisionEngine.defaultMaxClickDurationSeconds - monotonicUptimeSeconds()
+        timer.schedule(deadline: .now() + max(0, delay))
+        longPressTimer = timer
+        timer.resume()
     }
 
     private func releaseLongPress(generation: UInt64) {
@@ -784,7 +796,8 @@ public final class DockEventTapService {
 
     // 真实输入使用硬件时间戳，时间戳为空的合成事件在任何 AX 查询前取时。
     private func eventTime(_ event: CGEvent) -> TimeInterval {
-        event.timestamp == 0 ? monotonicUptimeSeconds() : Double(event.timestamp) / 1_000_000_000
+        let timestamp = event.timestamp
+        return timestamp == 0 ? monotonicUptimeSeconds() : Double(timestamp) / 1_000_000_000
     }
 
     private func handleLeftMouseDownEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
@@ -811,7 +824,7 @@ public final class DockEventTapService {
             pendingSelfFlipGeneration = nil
         }
         let hadPending = (pendingClick != nil)
-        pendingClick = nil
+        if hadPending { clearPendingClickLocked() }
         pendingReverse = nil
         let inDockZone = dockZones.isEmpty || DockHitZoneTester.contains(point: location, in: dockZones)
         if modified || !inDockZone { cancelUnrelatedActionsLocked(target: nil) }
@@ -893,6 +906,7 @@ public final class DockEventTapService {
                 case .flip, .restoreAllMinimized, .restoreFrontMinimized:
                     swallowedMouseDownLocation = location
                     shouldSwallowDown = true
+                    scheduleLongPressLocked(generation: downGeneration, downTime: now)
                 case .restoreOtherSpaceMRUMinimized:
                     break
                 }
@@ -930,10 +944,6 @@ public final class DockEventTapService {
 
             if pending != nil, let dragTap = dragTrackTap {
                 CGEvent.tapEnable(tap: dragTap, enable: true)
-            }
-
-            if shouldSwallowDown {
-                scheduleLongPress(generation: downGeneration, downTime: now)
             }
 
             // 按下瞬间在后台串行队列只读预取目标窗口句柄（零副作用），消除抬起后的 AX 发现延迟：
@@ -1101,7 +1111,7 @@ public final class DockEventTapService {
         let committedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
         let committedMinimizeBox = pendingMinimizePrefetch
         let reverse = pendingReverse
-        pendingClick = nil
+        clearPendingClickLocked()
         pendingReverse = nil
         lastMinimizeBatch = nil
         pendingRestorePrefetch = nil
@@ -1505,7 +1515,7 @@ public final class DockEventTapService {
         var replayDownLoc: CGPoint?
         let hasSwallowedDown = (swallowedMouseDownLocation != nil)
         if dragged {
-            pendingClick = nil
+            clearPendingClickLocked()
             pendingReverse = nil
             cancelUnrelatedActionsLocked(target: nil)
             replayDownLoc = swallowedMouseDownLocation

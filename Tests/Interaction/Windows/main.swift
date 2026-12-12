@@ -389,6 +389,8 @@ check(
     managedResult.restoredAny && !managedResult.shouldReplayClick && managedResult.expectedFrontWindow.map(id) == 503
         && s.calls == ["res(502)", "res(503)"] && s.focus == [503] && s.minimized == [501, 801]
         && !registry.hasManagedWindows(pid: pid) && s.observers.isEmpty)
+check("W-K02a both managed actions refresh window IDs, only discovery classifies offscreen spaces",
+      s.windowLists == 3 && s.spaceScans == 1)
 let manualOnly = restoreManaged()
 check(
     "W-K03 no batch, never replay a consumed click or expand a manual window",

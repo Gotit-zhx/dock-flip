@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.5
+
+- 窗口较多时，点按程序坞图标可更快完成窗口筛选。智能收起与还原减少了重复的桌面查询，操作前仍会重新核对窗口状态。
+- 鼠标抬起或开始拖动后立即取消长按计时，减少无效唤醒。长按和拖动操作保持不变。
+
+DockFlip now filters windows with less work and cancels pending long-press timers as soon as you release or drag. Click behavior, shortcuts and app rules are unchanged.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.4
 
 - 从「设置 → 关于」、应用菜单或菜单栏图标的右键菜单进入「关于 DockFlip」。可查看开发者主页、项目源码，并在 GitHub 上提问、建议功能或报告问题。

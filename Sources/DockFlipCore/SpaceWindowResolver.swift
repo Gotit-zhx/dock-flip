@@ -551,7 +551,7 @@ public final class SpaceWindowResolver {
                 return active
             }
         }
-        return activeSpaceIDs().sorted().first
+        return activeSpaceIDs().min()
     }
 
     /// 将 AXUIElement 窗口句柄映射到 CGWindowID
@@ -592,24 +592,49 @@ public final class SpaceWindowResolver {
               let infoList = CGWindowListCopyWindowInfo(
                   [.optionOnScreenOnly, .excludeDesktopElements],
                   kCGNullWindowID
-              ) as? [[String: Any]] else {
+              ) as? [NSDictionary] else {
             return []
         }
 
         var ids = Set<CGWindowID>()
         for info in infoList {
-            let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
+            let layer = (info.object(forKey: kCGWindowLayer) as? Int) ?? 0
             if layer < 0 { break }
             guard layer == 0,
-                  let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
+                  let ownerPID = info.object(forKey: kCGWindowOwnerPID) as? pid_t,
                   ownerPID == pid else {
                 continue
             }
-            let isOnscreen = (info[kCGWindowIsOnscreen as String] as? Bool) ?? true
+            let isOnscreen = (info.object(forKey: kCGWindowIsOnscreen) as? Bool) ?? true
             guard isOnscreen else { continue }
-            if let wid = info[kCGWindowNumber as String] as? UInt32, wid != 0 {
+            if let wid = info.object(forKey: kCGWindowNumber) as? UInt32, wid != 0 {
                 ids.insert(wid)
             }
+        }
+        return ids
+    }
+
+    /// 一次枚举收集目标进程的全部普通窗口。保留系统字典，只按需读取属性。
+    func allLayerZeroWindowIDs(
+        for pid: pid_t, fallback: Set<CGWindowID>,
+        inspect: (CGWindowID, NSDictionary) -> Void = { _, _ in }
+    ) -> Set<CGWindowID> {
+        guard pid > 0,
+              let allList = CGWindowListCopyWindowInfo(
+                  [.optionAll, .excludeDesktopElements],
+                  kCGNullWindowID
+              ) as? [NSDictionary] else { return fallback }
+
+        var ids = Set<CGWindowID>()
+        for info in allList {
+            let layer = (info.object(forKey: kCGWindowLayer) as? Int) ?? 0
+            guard layer == 0,
+                  let ownerPID = info.object(forKey: kCGWindowOwnerPID) as? pid_t,
+                  ownerPID == pid,
+                  let wid = info.object(forKey: kCGWindowNumber) as? UInt32,
+                  wid != 0 else { continue }
+            ids.insert(wid)
+            inspect(wid, info)
         }
         return ids
     }
@@ -621,56 +646,22 @@ public final class SpaceWindowResolver {
     ) -> WindowServerSpaceScan {
         let activeSpaces = activeSpaceIDs()
         let onScreenIDs = precomputedOnScreenIDs ?? onScreenWindowIDs(for: pid)
-
-        guard pid > 0,
-              let allList = CGWindowListCopyWindowInfo(
-                  [.optionAll, .excludeDesktopElements],
-                  kCGNullWindowID
-              ) as? [[String: Any]] else {
-            return WindowServerSpaceScan(
-                activeSpaceIDs: activeSpaces,
-                onScreenWindowIDs: onScreenIDs,
-                allLayerZeroWindowIDs: onScreenIDs,
-                hasOffScreenWindowOnActiveSpace: false,
-                hasWindowOnOtherSpace: false
-            )
-        }
-
-        var allLayerZero = Set<CGWindowID>()
         var hasOffScreenOnActive = false
         var hasOnOther = false
-
-        for info in allList {
-            let layer = (info[kCGWindowLayer as String] as? Int) ?? 0
-            guard layer == 0,
-                  let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
-                  ownerPID == pid,
-                  let wid = info[kCGWindowNumber as String] as? UInt32,
-                  wid != 0 else {
-                continue
-            }
-            allLayerZero.insert(wid)
-
-            if onScreenIDs.contains(wid) {
-                continue
-            }
-
-            guard let boundsDict = info[kCGWindowBounds as String] as? NSDictionary,
+        let allLayerZero = allLayerZeroWindowIDs(for: pid, fallback: onScreenIDs) { wid, info in
+            // 两类窗口都已命中时仍要收集后续编号，避免误清理最小化记录。
+            guard !activeSpaces.isEmpty, !(hasOffScreenOnActive && hasOnOther),
+                  !onScreenIDs.contains(wid),
+                  let boundsDict = info.object(forKey: kCGWindowBounds) as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: boundsDict),
                   bounds.width >= Self.minimumWindowDimension,
-                  bounds.height >= Self.minimumWindowDimension else {
-                continue
-            }
-
-            if !activeSpaces.isEmpty {
-                let winSpaces = spaces(for: wid)
-                if !winSpaces.isEmpty {
-                    if !winSpaces.isDisjoint(with: activeSpaces) {
-                        hasOffScreenOnActive = true
-                    } else {
-                        hasOnOther = true
-                    }
-                }
+                  bounds.height >= Self.minimumWindowDimension else { return }
+            let winSpaces = spaces(for: wid)
+            guard !winSpaces.isEmpty else { return }
+            if winSpaces.isDisjoint(with: activeSpaces) {
+                hasOnOther = true
+            } else {
+                hasOffScreenOnActive = true
             }
         }
 
