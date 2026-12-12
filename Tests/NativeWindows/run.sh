@@ -75,6 +75,7 @@ run_case() {
 if [[ "${1:-}" == "--cycles" ]]; then
     failed=0
     run_case 1 0 slow-reply || failed=1
+    run_case 1 0 busy || failed=1
     for count in 1 3 10; do
         run_case "$count" 0 idle || failed=1
         run_case "$count" 0 cycling || failed=1

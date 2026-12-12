@@ -178,10 +178,10 @@ enum Mode: String {
     case managed
     case managedAll = "managed-all"
     case managedRetake = "managed-retake"
-    case idle, cycling, burst
+    case idle, cycling, burst, busy
     case slowReply = "slow-reply"
 
-    var repeated: Bool { self == .idle || self == .cycling || self == .slowReply || self == .burst }
+    var repeated: Bool { self == .idle || self == .cycling || self == .slowReply || self == .burst || self == .busy }
 }
 
 func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
@@ -198,6 +198,8 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
     let pipe = Pipe()
     child.executableURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Fixture")
     child.arguments = [String(count), Fixture.uuid]
+    child.environment = ProcessInfo.processInfo.environment.merging(
+        ["DOCKFLIP_TEST_BUSY": mode == .busy ? "1" : "0"], uniquingKeysWith: { _, testValue in testValue })
     child.standardInput = pipe
     FileManager.default.createFile(atPath: Fixture.log.path, contents: nil)
     child.standardOutput = try FileHandle(forWritingTo: Fixture.log)
@@ -261,7 +263,7 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
     func click() -> Double {
         guard !screenLocked() else { tap.cancelPendingActions(); intercepted = false; return now() }
         let interceptedDown = tap.inject(.leftMouseDown)
-        Thread.sleep(forTimeInterval: 0.060)
+        Thread.sleep(forTimeInterval: mode == .busy ? 0.012 : 0.060)
         let start = now()
         let interceptedUp = tap.inject(.leftMouseUp)
         if !interceptedDown || !interceptedUp { intercepted = false }
@@ -364,6 +366,14 @@ func probe(count: Int, retap: Int, mode: Mode) throws -> Bool {
             RunLoop.current.run(until: Date(timeIntervalSinceNow: max(0, second + 0.340 - now())))
         }
         let restored = Fixture.events.filter { $0.name == "restore" }.count
+        if mode == .busy {
+            guard let resumed = Fixture.events.first(where: { $0.name == "responsive" }),
+                  resumed.time - second > 0.08, Fixture.restoreStarted else {
+                print("SKIP busy fixture did not delay the restore as expected")
+                return false
+            }
+            print("AX busy for \(Int((resumed.time - second) * 1000))ms after second release")
+        }
         print("Before third +\(Int((now()-second)*1000))ms after second, restoreStarted=\(Fixture.restoreStarted) restored=\(restored)/\(count)")
         _ = click()
         if mode == .slowReply { Fixture.releaseRestore.signal() }
@@ -428,9 +438,9 @@ let args = CommandLine.arguments
 guard (3...4).contains(args.count), let mode = Mode(rawValue: args.count == 4 ? args[3] : "normal"),
       let count = Int(args[1]), (([Mode.managed, .managedRetake].contains(mode) ? 2 : 1)...20).contains(count),
       let retap = Int(args[2]), [0, 340, 595].contains(retap), mode != .managedRetake || retap == 0,
-      mode != .slowReply || (count == 1 && retap == 0),
+      (mode != .slowReply && mode != .busy) || (count == 1 && retap == 0),
       mode != .burst || (count >= 10 && retap == 0) else {
-    print("usage: bash Tests/NativeWindows/run.sh [1..20 0|340|595 [normal|managed-all|managed|managed-retake|idle|cycling|slow-reply|burst]]")
+    print("usage: bash Tests/NativeWindows/run.sh [1..20 0|340|595 [normal|managed-all|managed|managed-retake|idle|cycling|slow-reply|busy|burst]]")
     exit(2)
 }
 let passed = try probe(count: count, retap: retap, mode: mode)

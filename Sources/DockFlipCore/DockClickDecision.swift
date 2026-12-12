@@ -164,7 +164,8 @@ public final class DockClickDecisionEngine {
         event: DockClickEventSnapshot,
         downLocation: CGPoint,
         clickedApp: DockClickedAppSnapshot?,
-        config: DockFlipConfig
+        config: DockFlipConfig,
+        restoringCurrentSpace: Bool = false
     ) -> PendingDockClick? {
         let config = config.resolved(for: clickedApp?.applicationPath)
         guard Self.shouldInspectClick(event: event, config: config) else {
@@ -181,9 +182,13 @@ public final class DockClickDecisionEngine {
         //      阻止系统 Dock 跳去其他桌面）；若当前桌面既无可见窗口也无最小化窗口，则放行给系统 Dock 正常切去其他桌面；
         //   2. 关闭「仅操作当前桌面窗口」且开启「一键还原全部最小化窗口」时：维持原有全桌面一键还原；
         // - 其余场景放行给 Dock 激活/还原并记录保护时间窗。
+        // WindowServer 可能已撤销最小化标记，第一扇窗口却还没显示。
+        // 只允许本服务正在还原的前台应用沿用收起路径，仍执行下面的防误触检查。
+        let appearing = restoringCurrentSpace && config.currentSpaceOnly && config.flipAction == .minimize
+            && (app.hasMinimizedWindowOnCurrentSpace || !app.hasWindowOnOtherSpace)
         guard app.isFrontmost,
               !app.isHidden,
-              app.hasVisibleWindowOnCurrentSpace else {
+              app.hasVisibleWindowOnCurrentSpace || appearing else {
             if config.flipAction == .minimize,
                app.pid > 0,
                !app.isHidden,

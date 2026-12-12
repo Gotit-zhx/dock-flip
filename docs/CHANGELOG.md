@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.9
+
+- 修复应用忙碌或窗口刚展开时，再次轻点程序坞图标偶尔没有响应的问题。
+- 还原后的防误触时间从松手算起。迟到的激活通知不会延长等待。
+
+Fixes missed trackpad taps and mouse clicks after a window reopens, especially when the app is busy. Delayed activation no longer restarts the double-click guard.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.8
 
 - 修复窗口展开后，多次点按程序坞图标仍无法再次收起的问题。

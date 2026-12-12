@@ -265,10 +265,13 @@ public final class DockEventTapService {
         guard pid > 0 else { return }
         let now = monotonicUptimeSeconds()
         stateLock.lock()
-        // 展开的窗口会陆续发送同一应用的激活通知。它们不代表用户已经切走。
-        let awaitingMinimize = recentRestore?.pid == pid && recentRestore?.minimizeGeneration != nil
-        if queuedFlipPID != pid && !awaitingMinimize { foregroundGeneration &+= 1 }
-        decisionEngine.recordApplicationActivated(pid: pid, at: now)
+        // 还原发出的激活通知可以比窗口晚到，甚至正好在下一次图标识别期间到达。
+        // 同一次还原已经在松手时计时。真正切走会在下方取消它，切回时仍走正常保护。
+        let restoring = recentRestore.map { $0.pid == pid && now < $0.deadline } ?? false
+        if !restoring {
+            if queuedFlipPID != pid { foregroundGeneration &+= 1 }
+            decisionEngine.recordApplicationActivated(pid: pid, at: now)
+        }
         cancelUnrelatedActionsLocked(target: pid)
         stateLock.unlock()
     }
@@ -988,21 +991,13 @@ public final class DockEventTapService {
                 event: clickSnapshot,
                 downLocation: location,
                 clickedApp: clickedApp,
-                config: config
+                config: config,
+                restoringCurrentSpace: recentRestore.map { $0.pid == clickedApp.pid && now < $0.visibleBy } ?? false
             )
             // 多窗分批动画时 WindowServer 仍报告部分可见。只接受通过冷却检查、
             // 命中同一前台应用的第二击；松手后再根据原批次的真实回执确认。
             var pending = candidatePending
-            if let candidate = candidatePending, let batch = recentRestore,
-               batch.pid == clickedApp.pid, clickedApp.isFrontmost, now < batch.visibleBy,
-               candidate.intent == .restoreAllMinimized || candidate.intent == .restoreFrontMinimized {
-                // 收完最后一扇到第一扇重新可见之间，系统仍返回全最小化。第三击不能再次提交还原。
-                pending = PendingDockClick(
-                    downLocation: location, downTime: now, pid: clickedApp.pid,
-                    action: .minimize, minimizeScope: config.minimizeScope,
-                    fallbackToHide: config.fallbackToHideOnNonMinimizable, currentSpaceOnly: true
-                )
-            } else if let candidate = candidatePending, case .flip = candidate.intent {
+            if let candidate = candidatePending, case .flip = candidate.intent {
                 if let batch = lastMinimizeBatch,
                    batch.pid == clickedApp.pid, batch.config == config, now < batch.deadline,
                    config.currentSpaceOnly, config.flipAction == .minimize, config.minimizeScope == .allWindows {
@@ -1191,7 +1186,7 @@ public final class DockEventTapService {
     // 只在明确收到第三击后等待。串行队列可随时处理其他应用，不阻塞监听或主线程。
     private func minimizeAfterRestore(
         _ batch: RestoreBatch, pending: PendingDockClick,
-        remaining: Int? = nil, stalledAt: TimeInterval = 0,
+        remaining: Int? = nil, stalledAt: TimeInterval = 0, retriedSnapshot: Bool = false,
         perform: @escaping (UInt64, PrefetchedMinimizeSnapshot?) -> Void
     ) {
         let current = { [weak self] in
@@ -1201,10 +1196,13 @@ public final class DockEventTapService {
             return app.processIdentifier == batch.pid && !app.isHidden
         }
         var waiting = false
-        func retry(_ missing: Int?, _ limit: TimeInterval) {
+        func retry(_ missing: Int?, _ limit: TimeInterval, refresh: Bool = false) {
             waiting = true
             actionQueue.asyncAfter(deadline: .now() + 0.10) { [weak self] in
-                self?.minimizeAfterRestore(batch, pending: pending, remaining: missing, stalledAt: limit, perform: perform)
+                self?.minimizeAfterRestore(
+                    batch, pending: pending, remaining: missing, stalledAt: limit,
+                    retriedSnapshot: retriedSnapshot || refresh, perform: perform
+                )
             }
         }
         defer {
@@ -1242,6 +1240,15 @@ public final class DockEventTapService {
             snapshot = flipper.prefetchMinimizableWindows(
                 pid: batch.pid, scope: batch.config.minimizeScope, currentSpaceOnly: true, shouldContinue: current
             )
+            // WindowServer 已显示窗口，AX 仍可能短暂返回已最小化或读取超时。
+            // 只重读一次，不重发写入，也不把无法确认的窗口降级为隐藏整个应用。
+            let stale = snapshot.map {
+                $0.eligibleWindows.isEmpty && !$0.hasFullScreenWindow && ($0.hasAlreadyMinimizedWindow || $0.isUncertain)
+            } ?? true
+            if missing == 0 && stale {
+                if !retriedSnapshot, current() { retry(missing, limit, refresh: true) }
+                return
+            }
         }
         guard current() else { return }
         let generation: UInt64? = stateLock.withLock {
@@ -1345,6 +1352,8 @@ public final class DockEventTapService {
                 stateLock.unlock()
                 return nil
             }
+            // 按下时已确认有效，不能在用户正常按压的过程中因记录过期而漏掉松开。
+            batch.deadline = max(batch.deadline, now + 0.6)
             afterRestore = batch
         } else {
             afterRestore = nil
@@ -1401,7 +1410,10 @@ public final class DockEventTapService {
                         guard self.currentRestoreLifecycleGeneration() == restoreGeneration else {
                             return
                         }
-                        guard self.ruleIsCurrent(pending) else { return }
+                        guard self.ruleIsCurrent(pending) else {
+                            self.discardRestore(restoreGeneration)
+                            return
+                        }
 
                         self.stateLock.lock()
                         // 第二击在等首批收完时，第三击已经确认。刚刚逐窗核实了收起状态，无须再展开一遍。
@@ -1415,8 +1427,8 @@ public final class DockEventTapService {
                         }
                         let inserted = self.restoreLifecycleGeneration == restoreGeneration
                             && self.inFlightFlipPIDs.insert(pid).inserted
-                        // 第三击按下时已通过保护期，不能被随后才开始的第二击追溯拦截。
-                        if inserted, reverse == nil, self.pendingClick?.pid != pid, self.recentRestore?.minimizeGeneration == nil {
+                        // 当前桌面已接管的还原以实际松手为准。AX 预取或动画等待不能重新开启保护期。
+                        if inserted, capturedDown == nil, self.pendingClick?.pid != pid {
                             self.decisionEngine.recordWindowAction(pid: pid, at: monotonicUptimeSeconds())
                         }
                         self.stateLock.unlock()

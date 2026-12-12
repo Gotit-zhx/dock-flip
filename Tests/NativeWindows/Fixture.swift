@@ -22,6 +22,7 @@ guard app.activationPolicy() == .prohibited, !app.isActive else { exit(3) }
 NSWindow.allowsAutomaticWindowTabbing = false
 let screenRight = (NSScreen.screens.map(\.frame.maxX).max() ?? 0) + 800
 private var windows = [FixtureWindow]()
+private var delayFirstMinimize = ProcessInfo.processInfo.environment["DOCKFLIP_TEST_BUSY"] == "1"
 var observers: [NSObjectProtocol] = []
 let center = NotificationCenter.default
 observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: app, queue: nil) { _ in
@@ -62,6 +63,12 @@ DispatchQueue.main.async {
         ] {
             observers.append(center.addObserver(forName: name, object: window, queue: nil) { _ in
                 write("\(action) \(window.windowNumber)")
+                if action == "min", delayFirstMinimize {
+                    // 模拟目标应用刚收起后主线程繁忙，第二击发起的跨进程读取会稍晚返回。
+                    delayFirstMinimize = false
+                    Thread.sleep(forTimeInterval: 0.62)
+                    write("responsive")
+                }
             })
         }
         window.orderBack(nil)

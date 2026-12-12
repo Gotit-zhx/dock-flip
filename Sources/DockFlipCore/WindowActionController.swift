@@ -487,12 +487,13 @@ public final class SystemDockItemInspector: DockItemInspecting {
         configuration: DockFlipConfig?
     ) -> DockClickedAppSnapshot? {
         // 第 0 层极速剪枝：仅收起前台应用模式（不需要识别后台最小化应用）时，无前台或已隐藏直接零 IPC 返回
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        let activeFrontmost: NSRunningApplication? = {
-            guard let app = frontmost, !app.isTerminated, !app.isHidden else { return nil }
+        func activeApplication() -> NSRunningApplication? {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  !app.isTerminated, !app.isHidden else { return nil }
             return app
-        }()
-        if !resolveNonFrontmost, activeFrontmost == nil {
+        }
+        let initialFront = resolveNonFrontmost ? nil : activeApplication()
+        if !resolveNonFrontmost, initialFront == nil {
             return nil
         }
 
@@ -549,6 +550,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
 
         // 同名应用、不同版本和开发副本可共用名称或标识。只认 Dock 指向的实际应用包。
         guard let itemURL = itemAttrs.url, ApplicationRule.isLocal(itemURL) else { return nil }
+        // 还原窗口可能在读取 Dock 图标的过程中成为前台。需要判断后台目标时延后取值。
+        let activeFrontmost = initialFront ?? activeApplication()
         let app: NSRunningApplication
         if let front = activeFrontmost, Self.matchesApplication(bundleURL: front.bundleURL, dockURL: itemURL) {
             app = front

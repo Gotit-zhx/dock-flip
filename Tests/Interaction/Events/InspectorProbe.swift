@@ -23,6 +23,7 @@ final class ProbeWorkspace {
     var batchError: AXError = .success
     var timeoutKey: String?
     var hitDelay: TimeInterval = 0
+    var onHit: (() -> Void)?
     var childHit = false
     var hitCount = 0
     var batchCount = 0
@@ -30,6 +31,7 @@ final class ProbeWorkspace {
 
     static func hit(_ app: AXUIElement, _ x: Float, _ y: Float, _ out: inout AXUIElement?) -> AXError {
         shared.hitCount += 1
+        shared.onHit?()
         if shared.hitDelay > 0 { Thread.sleep(forTimeInterval: shared.hitDelay) }
         if !shared.hitErrors.isEmpty { return shared.hitErrors.removeFirst() }
         out = app
@@ -91,6 +93,10 @@ func verifyInspector(first: URL, second: URL) {
     compare(inspect(false) == nil, "B02 click B never hides same-name A")
     let target = inspect(true)
     compare(target?.pid == 302 && target?.isFrontmost == false, "B02 B resolves to background B")
+    workspace.onHit = { workspace.frontmostApplication = b }
+    compare(inspect(true)?.isFrontmost == true, "B02 use the foreground app after resolving the restored icon")
+    workspace.onHit = nil
+    workspace.frontmostApplication = a
     let decision = DockClickDecisionEngine().evaluate(
         event: .init(modifiers: [], clickCount: 1, timestamp: 1),
         clickedApp: target, config: DockFlipConfig(flipAction: .minimize))
