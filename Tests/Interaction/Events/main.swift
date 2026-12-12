@@ -39,6 +39,7 @@ final class FakeInspector: DockItemInspecting {
     var minimized = false
     var frontWhileMinimized = false
     var visibilityGap = false
+    var otherSpace = false
     var delay: Double = 0
     var replaceAfterPress = false
     var duringInspection: (() -> Void)?
@@ -53,6 +54,7 @@ final class FakeInspector: DockItemInspecting {
             pid: replaceAfterPress && hits > 1 ? 321 : 9123,
             isRunning: true, isFrontmost: !minimized || frontWhileMinimized, isHidden: false,
             hasVisibleWindowOnCurrentSpace: !minimized, hasMinimizedWindowOnCurrentSpace: minimized && !visibilityGap,
+            hasWindowOnOtherSpace: otherSpace,
             applicationPath: path)
     }
 }
@@ -63,6 +65,24 @@ class FakeFlipper: AppFlipping, MinimizedWindowRestoring {
     var focusChecks = 0
     var queryFailed = false
     var noWindows = false
+    var otherSpaceMinimized = false
+
+    func prefetchOtherSpaceMRUMinimizedWindows(
+        pid: pid_t, shouldContinue: () -> Bool
+    ) -> PrefetchedOtherSpaceMinimizedSnapshot? {
+        guard otherSpaceMinimized, shouldContinue() else { return nil }
+        return .init(pid: pid, targetSpaceID: 2, sourceSpaceIDs: [1],
+                     targetSpaceMinimizedWindows: [AXUIElementCreateApplication(getpid())])
+    }
+
+    func restoreOtherSpaceMRUMinimizedWindows(
+        pid: pid_t, prefetched: PrefetchedOtherSpaceMinimizedSnapshot?,
+        shouldContinue: () -> Bool
+    ) -> MinimizedRestoreResult {
+        let ok = prefetched?.targetSpaceID == 2 && shouldContinue()
+        record("restore-mru-\(ok)")
+        return .init(restoredAny: ok, expectedFrontWindow: nil)
+    }
 
     func flip(pid: pid_t, action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool)
         -> Bool
@@ -518,6 +538,58 @@ checkRestoreActivation(.switchedBack)
 checkRestoreActivation(.expired)
 checkRestoreActivation(.protected)
 
+// 放行给原生 Dock 的还原仍须从松手起算。预取被同一串行队列的旧任务阻塞，
+// 松手后约 270ms 才轮到还原。两种模式都不能吞掉转交给系统的一对事件。
+func checkNativeRestore(mru: Bool, after ms: UInt64, activation: String = "none") {
+    timeline = []
+    fakeFront = .init(processIdentifier: 9123)
+    settings.currentSpaceOnly = mru
+    defer { settings.currentSpaceOnly = true }
+    let inspector = FakeInspector()
+    inspector.minimized = true
+    inspector.otherSpace = mru
+    inspector.visibilityGap = mru
+    let flipper = FakeFlipper()
+    flipper.otherSpaceMinimized = mru && activation != "ordinary"
+    let tap = DockEventTapService(settings: settings, inspector: inspector, flipper: flipper)
+    defer { tap.stop() }
+    let gate = DispatchSemaphore(value: 0)
+    tap.blockPrefetch(gate)
+    let release = DispatchTime.now().uptimeNanoseconds - 270_000_000
+    tap.probe(.leftMouseDown, at: release - 12_000_000)
+    tap.probe(.leftMouseUp, at: release)
+    if mru { tap.recordActiveSpaceChanged() }
+    gate.signal()
+    tap.drain()
+    inspector.minimized = false
+    inspector.otherSpace = false
+    if activation == "return" { tap.recordApplicationActivated(pid: 321) }
+    if activation == "during" {
+        inspector.duringInspection = { [weak tap] in tap?.recordApplicationActivated(pid: 9123) }
+    } else if activation != "none" {
+        tap.recordApplicationActivated(pid: 9123)
+    }
+    let third = release + ms * 1_000_000
+    tap.probe(.leftMouseDown, at: third)
+    tap.probe(.leftMouseUp, at: third + 12_000_000)
+    if !mru { Thread.sleep(forTimeInterval: 0.12) }
+    tap.drain()
+    let events = timeline.compactMap { $0.split(separator: " ").last.map(String.init) }
+    let native = ["pass-1", "pass-2"]
+    let accepted = ms >= 300 && activation != "return" && activation != "ordinary"
+    let actions = events.filter { $0.hasPrefix("restore-") || $0.hasPrefix("flip-") }
+    let input = events.filter { !actions.contains($0) }
+    let restores = activation == "ordinary" ? [] : [mru ? "restore-mru-true" : "restore-9123-true"]
+    compare(actions == restores + (accepted ? ["flip-9123-minimize-true"] : [])
+            && input == native + (accepted && mru ? ["swallow-1", "swallow-2"] : native),
+            "C06 native restore MRU=\(mru) third=\(ms)ms activation=\(activation)", timeline.joined(separator: ", "))
+}
+for mru in [false, true] {
+    for gap: UInt64 in [299, 300, 301, 380, 600] { checkNativeRestore(mru: mru, after: gap) }
+    for phase in ["late", "during", "return"] { checkNativeRestore(mru: mru, after: 380, activation: phase) }
+}
+checkNativeRestore(mru: true, after: 380, activation: "ordinary")
+
 verifyDockEventClock()
 
 // 事件间隔从上一击抬起算到下一击按下。仅改变时间戳，不等待真实动画。
@@ -678,6 +750,13 @@ final class SlowRestore: FakeFlipper {
     var completed = false
     var minimized: [pid_t] = []
 
+    override func restoreOtherSpaceMRUMinimizedWindows(
+        pid: pid_t, prefetched: PrefetchedOtherSpaceMinimizedSnapshot?, shouldContinue: () -> Bool
+    ) -> MinimizedRestoreResult {
+        restoreMinimizedWindowsDetailed(pid: pid, prefetchedWindows: prefetched?.targetSpaceMinimizedWindows,
+                                        restoreAll: true, currentSpaceOnly: false, shouldContinue: shouldContinue)
+    }
+
     override func restoreMinimizedWindowsDetailed(
         pid: pid_t, prefetchedWindows: [AXUIElement]?, restoreAll: Bool, currentSpaceOnly: Bool,
         shouldContinue: () -> Bool
@@ -696,7 +775,7 @@ final class SlowRestore: FakeFlipper {
 
 func duringRestore(
     _ label: String, offsets: [UInt64] = [375], expected: [pid_t] = [9123], completed: Bool = true,
-    settle: Bool = false, visible: Bool = true, visibilityGap: Bool = false,
+    settle: Bool = false, visible: Bool = true, visibilityGap: Bool = false, mru: Bool = false,
     interrupt: (DockEventTapService, FakeInspector, SlowRestore) -> Void = { _, _, _ in }
 ) {
     timeline = []
@@ -706,9 +785,14 @@ func duringRestore(
     let flipper = SlowRestore()
     let tap = DockEventTapService(settings: settings, inspector: inspector, flipper: flipper)
     inspector.minimized = true
+    inspector.otherSpace = mru
+    inspector.visibilityGap = mru
+    flipper.otherSpaceMinimized = mru
     tap.probe(.leftMouseDown)
     tap.probe(.leftMouseUp)
     let restoring = flipper.started.wait(timeout: .now() + 1) == .success
+    if mru { tap.recordActiveSpaceChanged() }
+    inspector.otherSpace = false
     inspector.minimized = !visible
     inspector.visibilityGap = visibilityGap
     inspector.frontWhileMinimized = true
@@ -727,6 +811,14 @@ func duringRestore(
     tap.stop()
 }
 duringRestore("single tap while restore is finishing")
+duringRestore("MRU still restoring, protected", offsets: [275], expected: [], mru: true)
+duringRestore("MRU still restoring, after protection", offsets: [380], mru: true)
+settings.currentSpaceOnly = false
+duringRestore("native global restore is still finishing", settle: true)
+duringRestore("native global restore cancelled on space change", expected: [], completed: false, settle: true) {
+    tap, _, _ in tap.recordActiveSpaceChanged()
+}
+settings.currentSpaceOnly = true
 duringRestore("no window visible yet during restore", visible: false)
 duringRestore("no visible or minimized window during restore", visible: false, visibilityGap: true)
 duringRestore("no window yet, keep real double-click protection", offsets: [225], expected: [],

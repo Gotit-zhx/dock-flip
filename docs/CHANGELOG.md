@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.1.10
+
+- 修复跨桌面或批量还原窗口时，应用响应较慢可能让下一次点击失效的问题。
+- 统一鼠标和触控板在双击、轻点和长按临界时刻的判断。
+
+Restoring windows across desktops no longer extends the click guard when an app responds slowly. Click and long-press timing is more consistent when switching between a mouse and a trackpad.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.9
 
 - 修复部分 Mac 上用触控板轻点程序坞图标后，十几秒内再次点击没有响应的问题。

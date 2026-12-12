@@ -159,6 +159,26 @@ public final class DockClickDecisionEngine {
         return true
     }
 
+    // 24 MHz Mach 刻度和纳秒混用时，两端最多相差一个刻度。另计两端转换为
+    // Double 秒的舍入误差。仅在判断边界时容差，保留原始时间戳和负时长检查。
+    private static func clockTolerance(_ start: TimeInterval, _ end: TimeInterval) -> TimeInterval {
+        1.0 / 24_000_000 + 2 * max(start.ulp, end.ulp)
+    }
+
+    private static func isProtected(at time: TimeInterval, since start: TimeInterval?, for interval: TimeInterval) -> Bool {
+        guard let start, time >= start else { return false }
+        return interval - (time - start) > clockTolerance(start, time)
+    }
+
+    private func pressIsProtected(pid: pid_t, at time: TimeInterval) -> Bool {
+        isWithinActionGuard(at: time, since: lastActionTimestamps[pid])
+            || Self.isProtected(at: time, since: lastActivationOrRestoreTimestamps[pid], for: activationGraceInterval)
+    }
+
+    func isWithinActionGuard(at time: TimeInterval, since release: TimeInterval?) -> Bool {
+        Self.isProtected(at: time, since: release, for: debounceInterval)
+    }
+
     /// 按下阶段评估：判断当前是否具备触发资格并生成待抬起确认状态（不写入防抖，避免拖动取消后影响后续正常点击）
     public func evaluatePress(
         event: DockClickEventSnapshot,
@@ -214,16 +234,7 @@ public final class DockClickDecisionEngine {
                 }
 
                 if let intent = restoreIntent {
-                    if let lastFlip = lastActionTimestamps[app.pid],
-                       (event.timestamp - lastFlip) >= 0,
-                       (event.timestamp - lastFlip) < debounceInterval {
-                        return nil
-                    }
-                    if let lastActivated = lastActivationOrRestoreTimestamps[app.pid],
-                       (event.timestamp - lastActivated) >= 0,
-                       (event.timestamp - lastActivated) < activationGraceInterval {
-                        return nil
-                    }
+                    guard !pressIsProtected(pid: app.pid, at: event.timestamp) else { return nil }
                     return PendingDockClick(
                         downLocation: downLocation,
                         downTime: event.timestamp,
@@ -239,17 +250,7 @@ public final class DockClickDecisionEngine {
             return nil
         }
 
-        if let lastTime = lastActionTimestamps[app.pid],
-           (event.timestamp - lastTime) >= 0,
-           (event.timestamp - lastTime) < debounceInterval {
-            return nil
-        }
-
-        if let lastActivated = lastActivationOrRestoreTimestamps[app.pid],
-           (event.timestamp - lastActivated) >= 0,
-           (event.timestamp - lastActivated) < activationGraceInterval {
-            return nil
-        }
+        guard !pressIsProtected(pid: app.pid, at: event.timestamp) else { return nil }
 
         return PendingDockClick(
             downLocation: downLocation,
@@ -282,13 +283,11 @@ public final class DockClickDecisionEngine {
         }
 
         let duration = upTime - pending.downTime
-        guard duration >= 0 && duration <= maxClickDurationSeconds else {
+        guard duration >= 0, duration <= maxClickDurationSeconds + Self.clockTolerance(pending.downTime, upTime) else {
             return .passThrough
         }
 
-        if let lastTime = lastActionTimestamps[pending.pid],
-           (upTime - lastTime) >= 0,
-           (upTime - lastTime) < debounceInterval {
+        if isWithinActionGuard(at: upTime, since: lastActionTimestamps[pending.pid]) {
             return .passThrough
         }
 
@@ -302,9 +301,7 @@ public final class DockClickDecisionEngine {
                 fallbackToHide: fallbackToHide
             )
         case .restoreAllMinimized, .restoreFrontMinimized, .restoreOtherSpaceMRUMinimized:
-            if let lastActivated = lastActivationOrRestoreTimestamps[pending.pid],
-               (upTime - lastActivated) >= 0,
-               (upTime - lastActivated) < activationGraceInterval {
+            if Self.isProtected(at: upTime, since: lastActivationOrRestoreTimestamps[pending.pid], for: activationGraceInterval) {
                 return .passThrough
             }
             recordApplicationActivated(pid: pending.pid, at: upTime)
@@ -320,7 +317,7 @@ public final class DockClickDecisionEngine {
         return decision
     }
 
-    /// 延迟还原在动作真正开始时重新计算保护期，避免排队等待耗尽动画保护。
+    /// 记录确认动作的原始松手时间。跨桌面还原可能稍后才收到成功回执。
     func recordWindowAction(pid: pid_t, at timestamp: TimeInterval) {
         lastActionTimestamps[pid] = timestamp
         if lastActionTimestamps.count > 32 {

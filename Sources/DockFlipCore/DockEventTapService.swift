@@ -151,6 +151,14 @@ public final class DockEventTapService {
     private var restoreTargetPID: pid_t?
     private var restorePressGeneration: UInt64 = 0
     private var restoreFollowsDock = false
+    // 放行给 Dock 的还原不接管按下/松开，也不按当前桌面过滤窗口。
+    // 只关联这次松手和随之而来的同一应用激活通知。
+    private var nativeRestoreRelease: TimeInterval?
+
+    private func isNativeRestoreLocked(_ pid: pid_t, at time: TimeInterval) -> Bool {
+        guard restoreTargetPID == pid, let nativeRestoreRelease else { return false }
+        return time < nativeRestoreRelease + 1.2
+    }
 
     // AX 接受还原请求时，窗口可能仍在逐个展开。只为同一前台应用保留一次后续收起。
     // 状态由 stateLock 保护，不持有窗口对象，也不在无点击时启动轮询。
@@ -287,7 +295,7 @@ public final class DockEventTapService {
         // 还原发出的激活通知可以比窗口晚到，甚至正好在下一次图标识别期间到达。
         // 同一次还原已经在松手时计时。真正切走会在下方取消它，切回时仍走正常保护。
         let restoring = recentRestore.map { $0.pid == pid && now < $0.deadline } ?? false
-        if !restoring {
+        if !restoring && !isNativeRestoreLocked(pid, at: now) {
             if queuedFlipPID != pid { foregroundGeneration &+= 1 }
             decisionEngine.recordApplicationActivated(pid: pid, at: now)
         }
@@ -1026,7 +1034,11 @@ public final class DockEventTapService {
                         currentSpaceOnly: true
                     )
                 } else if inFlightFlipPIDs.contains(clickedApp.pid), recentRestore?.pid != clickedApp.pid {
-                    pending = nil
+                    // 跨桌面还原在成功后才补记动作。在回执到达前也要保留原始保护期。
+                    if !isNativeRestoreLocked(clickedApp.pid, at: now)
+                        || decisionEngine.isWithinActionGuard(at: now, since: nativeRestoreRelease) {
+                        pending = nil
+                    }
                 }
             }
             pending?.applicationPath = clickedApp.applicationPath
@@ -1197,7 +1209,10 @@ public final class DockEventTapService {
 
     private func discardRestore(_ generation: UInt64) {
         stateLock.withLock {
-            if restoreLifecycleGeneration == generation { recentRestore = nil }
+            if restoreLifecycleGeneration == generation {
+                recentRestore = nil
+                nativeRestoreRelease = nil
+            }
         }
     }
 
@@ -1373,6 +1388,11 @@ public final class DockEventTapService {
             // 按下时已确认有效，不能在用户正常按压的过程中因记录过期而漏掉松开。
             batch.deadline = max(batch.deadline, now + 0.6)
             afterRestore = batch
+        } else if case .flip = decision, inFlightFlipPIDs.contains(pending.pid),
+                  isNativeRestoreLocked(pending.pid, at: pending.downTime) {
+            // 原生还原也在同一串行队列。让它收尾，后续收起仍按原配置和前台状态执行。
+            nativeRestoreRelease = nil
+            afterRestore = nil
         } else {
             afterRestore = nil
             restoreLifecycleGeneration &+= 1
@@ -1388,6 +1408,7 @@ public final class DockEventTapService {
             restoreTargetPID = pending.pid
             restorePressGeneration = generation
             restoreFollowsDock = pending.intent == .restoreOtherSpaceMRUMinimized
+            nativeRestoreRelease = capturedDown == nil ? now : nil
             if !restoreFollowsDock, capturedDown != nil, pending.pid != selfPID, let config = pending.effectiveConfig {
                 recentRestore = RestoreBatch(pid: pending.pid, config: config, now: now)
             }
@@ -1445,10 +1466,6 @@ public final class DockEventTapService {
                         }
                         let inserted = self.restoreLifecycleGeneration == restoreGeneration
                             && self.inFlightFlipPIDs.insert(pid).inserted
-                        // 当前桌面已接管的还原以实际松手为准。AX 预取或动画等待不能重新开启保护期。
-                        if inserted, capturedDown == nil, self.pendingClick?.pid != pid {
-                            self.decisionEngine.recordWindowAction(pid: pid, at: monotonicUptimeSeconds())
-                        }
                         self.stateLock.unlock()
                         guard inserted else {
                             return
@@ -1531,6 +1548,7 @@ public final class DockEventTapService {
             // 若后台预取已明确返回 .some(nil)（优先级 3：其他桌面存在可见窗口），直接零开销退出，绝不干预；
             // 否则在 actionQueue 确认是否属于优先级 4（其他桌面全为最小化窗口）并仅展开 MRU 目标桌面的全部最小化窗口。
             if let peeked = committedOtherSpaceRestoreBox?.peekValue(), peeked == nil {
+                discardRestore(restoreGeneration)
                 return Unmanaged.passUnretained(event)
             }
 
@@ -1541,6 +1559,7 @@ public final class DockEventTapService {
 
                         let prefetchedResult = committedOtherSpaceRestoreBox?.takeValue()
                         if case .some(nil) = prefetchedResult {
+                            self.discardRestore(restoreGeneration)
                             return
                         }
 
@@ -1566,7 +1585,6 @@ public final class DockEventTapService {
                             return self.currentRestoreLifecycleGeneration() == restoreGeneration && self.ruleIsCurrent(pending)
                         }
 
-                        let startTime = monotonicUptimeSeconds()
                         let restoreResult = restorer.restoreOtherSpaceMRUMinimizedWindows(
                             pid: pid,
                             prefetched: prefetchedResult ?? nil,
@@ -1575,10 +1593,14 @@ public final class DockEventTapService {
 
                         if restoreResult.restoredAny {
                             self.stateLock.lock()
-                            if self.restoreLifecycleGeneration == restoreGeneration {
-                                self.decisionEngine.recordWindowAction(pid: pid, at: startTime)
+                            // 系统切桌面会推进 flipGeneration，但同一次还原仍然有效。
+                            // 已接受后续收起时标记已清空，不能再覆盖那次点击。
+                            if self.restoreLifecycleGeneration == restoreGeneration, self.nativeRestoreRelease != nil {
+                                self.decisionEngine.recordWindowAction(pid: pid, at: now)
                             }
                             self.stateLock.unlock()
+                        } else {
+                            self.discardRestore(restoreGeneration)
                         }
                         self.confirmRestoredFront(
                             restoreResult, restorer: restorer, pending: pending,
