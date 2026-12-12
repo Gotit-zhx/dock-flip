@@ -1,6 +1,6 @@
 cask "dockflip" do
-  version "1.1.7"
-  sha256 "4ebeb388f5eef1decaada0efb129c57e6f616980d8cb87b799264d747dc76dbb"
+  version "1.1.8"
+  sha256 "46c701c17601eede00c1107282de5a2ba18f4064dd5391655814cd3b913fa677"
 
   url "https://github.com/Gotit-zhx/dock-flip/releases/download/v#{version}/DockFlip-#{version}.dmg"
   name "DockFlip"
