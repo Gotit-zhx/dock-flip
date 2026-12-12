@@ -1,4 +1,30 @@
 private var capturePosted: ((CGEvent) -> Void)?
+
+// 固定时基，确保 Intel 和 Apple Silicon 构建都能覆盖实机复现的 24 MHz 输入。
+func verifyDockEventClock() {
+    let base = 365_300.0
+    let scale = 125.0 / 3
+    let ticks: UInt64 = 365_300 * 24_000_000
+    let nanos: UInt64 = 365_300 * 1_000_000_000
+    let arrival = base + 0.65
+    let down = DockEventClock.seconds(ticks, now: arrival, scale: scale)
+    let up = DockEventClock.seconds(ticks + 288_000, now: arrival, scale: scale)
+    compare(abs(down - base) < 1e-8 && abs(up - down - 0.012) < 1e-8,
+            "C06 queued 12ms trackpad tap retains hardware duration")
+    for (label, value, factor) in [("ticks", ticks + 7_224_000, scale),
+                                   ("nanoseconds", nanos + 301_000_000, scale),
+                                   ("Intel", nanos + 301_000_000, 1.0)] {
+        let next = DockEventClock.seconds(value, now: arrival, scale: factor)
+        compare(abs(next - down - 0.301) < 1e-8, "C06 301ms in " + label)
+    }
+    let later = DockEventClock.seconds(ticks + 302_640_000, now: base + 12.63, scale: scale)
+    compare(abs(later - down - 12.61) < 1e-8, "C06 12.61 seconds must not collapse to 303ms")
+    for value in [UInt64(0), UInt64.max, ticks] {
+        let fallback = DockEventClock.seconds(value, now: arrival, scale: 1)
+        compare(fallback == arrival, "C06 unusable timestamp falls back to arrival", String(value))
+    }
+}
+
 extension DockEventTapService {
     // 模拟从监听链头返回。测试可暂存回调，让真实松开或拖动先执行。
     func probePosted(_ event: CGEvent) {

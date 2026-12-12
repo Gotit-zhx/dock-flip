@@ -33,6 +33,25 @@ private func monotonicUptimeSeconds() -> TimeInterval {
     Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000.0
 }
 
+// 同一监听器可能收到以纳秒或 Mach 时钟刻度表示的时间戳。
+// 逐个事件与系统运行时间对齐，不能按上一次输入设备推断，也不能丢失排队前的按压时长。
+enum DockEventClock {
+    private static let nanosecondsPerTick: Double = {
+        var scale = mach_timebase_info_data_t()
+        guard mach_timebase_info(&scale) == KERN_SUCCESS, scale.denom != 0 else { return 1 }
+        return Double(scale.numer) / Double(scale.denom)
+    }()
+
+    static func seconds(_ timestamp: UInt64, now: TimeInterval, scale: Double = nanosecondsPerTick) -> TimeInterval {
+        guard timestamp != 0 else { return now }
+        let nanos = Double(timestamp) / 1_000_000_000
+        let ticks = nanos * scale
+        let closest = abs(ticks - now) < abs(nanos - now) ? ticks : nanos
+        // 两种解释都远离本机时钟时，避免异常输入污染后续的冷却和长按计时。
+        return abs(closest - now) <= 30 ? closest : now
+    }
+}
+
 /// 全局鼠标左键 CGEventTap 服务（独立高优先级 HID 线程 + 抬起触发 + 拖拽/长按保护 + 极低唤醒）
 ///
 /// 交互与稳定性设计：
@@ -910,10 +929,9 @@ public final class DockEventTapService {
         return Unmanaged.passUnretained(event)
     }
 
-    // 真实输入使用硬件时间戳，时间戳为空的合成事件在任何 AX 查询前取时。
+    // 在任何 AX 查询前取时。长按定时器、激活通知和点击必须使用同一个时间基准。
     private func eventTime(_ event: CGEvent) -> TimeInterval {
-        let timestamp = event.timestamp
-        return timestamp == 0 ? monotonicUptimeSeconds() : Double(timestamp) / 1_000_000_000
+        DockEventClock.seconds(event.timestamp, now: monotonicUptimeSeconds())
     }
 
     private func handleLeftMouseDownEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {

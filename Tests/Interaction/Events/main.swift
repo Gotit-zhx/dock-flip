@@ -2,6 +2,7 @@ import AppKit
 import ApplicationServices
 import Combine
 import CoreGraphics
+import Darwin
 import Foundation
 
 extension Bundle { static var module: Bundle { Bundle.main } }
@@ -516,6 +517,65 @@ checkRestoreActivation(.duringInspection)
 checkRestoreActivation(.switchedBack)
 checkRestoreActivation(.expired)
 checkRestoreActivation(.protected)
+
+verifyDockEventClock()
+
+// 事件间隔从上一击抬起算到下一击按下。仅改变时间戳，不等待真实动画。
+func checkHardwareClicks(
+    _ title: String, gaps: [UInt64] = [400, 400], holdMS: UInt64 = 12, jitter: CGFloat = 0,
+    nanosecondClicks: Set<Int> = [], lastHoldMS: UInt64? = nil, drag: Bool = false,
+    native: [String] = []
+) {
+    timeline = []
+    lock.withLock { held = false }
+    started = DispatchTime.now().uptimeNanoseconds
+    fakeFront = .init(processIdentifier: 9123)
+    settings.flipAction = .minimize
+    let inspector = FakeInspector()
+    let tap = DockEventTapService(settings: settings, inspector: inspector, flipper: FakeFlipper())
+    defer { tap.stop() }
+    var info = mach_timebase_info_data_t()
+    precondition(mach_timebase_info(&info) == KERN_SUCCESS)
+    let numer = UInt64(info.numer), denom = UInt64(info.denom)
+    let count = gaps.count + 1
+    let span = (gaps.reduce(0, +) + UInt64(gaps.count) * holdMS + (lastHoldMS ?? holdMS)) * 1_000_000
+    var up = started > span ? started - span : started
+    for n in 1...count {
+        func stamp(_ ns: UInt64) -> UInt64 {
+            if nanosecondClicks.contains(n) { return ns }
+            return (ns / numer) * denom + (ns % numer) * denom / numer
+        }
+        inspector.minimized = n.isMultiple(of: 2)
+        let down = up + (n == 1 ? 0 : gaps[n - 2] * 1_000_000)
+        up = down + (n == count ? lastHoldMS ?? holdMS : holdMS) * 1_000_000
+        let number = Int64(n)
+        tap.probe(.leftMouseDown, at: stamp(down), number: number, clicks: number)
+        let dragging = drag && n == count
+        if dragging {
+            tap.probe(.leftMouseDragged, 125, at: stamp(down + (up - down) / 2), number: number)
+        }
+        tap.probe(.leftMouseUp, dragging ? 125 : 100 + jitter, at: stamp(up), number: number, clicks: number)
+        tap.drain()
+    }
+    let events = timeline.compactMap { $0.split(separator: " ").last.map(String.init) }
+    let actions = events.filter { $0.hasPrefix("flip-") || $0.hasPrefix("restore-") }
+    let delivery = events.filter { $0.hasPrefix("pass-") || $0.hasPrefix("replay-") }
+    let expected = (1...(native.isEmpty ? count : count - 1)).map {
+        $0.isMultiple(of: 2) ? "restore-9123-true" : "flip-9123-minimize-true"
+    }
+    compare(actions == expected && delivery == native, "C06 \(title)", timeline.joined(separator: ", "))
+}
+
+checkHardwareClicks("Mach trackpad 299ms", gaps: [400, 299], native: ["pass-1", "pass-2"])
+checkHardwareClicks("Mach trackpad 301ms", gaps: [400, 301])
+checkHardwareClicks("Mach trackpad 400ms")
+checkHardwareClicks("Mach mouse 400ms", holdMS: 80, jitter: 1)
+checkHardwareClicks("Mach trackpad press 400ms", holdMS: 170, jitter: 2)
+checkHardwareClicks("Mach taps over 12.6s", gaps: Array(repeating: 408, count: 30))
+checkHardwareClicks("Mach → ns → Mach", nanosecondClicks: [2])
+checkHardwareClicks("ns → Mach → ns", nanosecondClicks: [1, 3])
+checkHardwareClicks("Mach long press", lastHoldMS: 520, native: ["replay-1", "pass-2"])
+checkHardwareClicks("Mach drag", drag: true, native: ["replay-1", "pass-6", "pass-2"])
 
 // WindowServer 已显示窗口，但 AX 在动画尾声才更新可操作状态。
 final class LateWindowState: FakeFlipper, BounceRecoverableAppFlipping {
