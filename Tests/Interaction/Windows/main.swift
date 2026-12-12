@@ -828,6 +828,27 @@ DispatchQueue.global().async {
                   s.animationPolls == 2 && s.calls == ["res(503)", "res(502)"] && s.focus == [502])
         }
     }
+
+    prepareInterruptedRead(restoring: false)
+    s.interruptedEligibility = nil
+    s.animationFrames = [[501, 503]]
+    s.failures[503] = .cannotComplete
+    s.appliedBeforeTimeout = [503]
+    let stalled = minimizeManaged()
+    check("W-Q17 stalled multi-window animation limits snapshots and still checks the write via AX",
+          (1...5).contains(s.animationPolls) && s.shortReads == [503] && s.animationReadbacks.isEmpty
+              && s.calls == ["min(502)", "min(501)", "timeout(503)"]
+              && stalled?.minimizedAXWindows.map(id) == [503, 501, 502], "snapshots=\(s.animationPolls)")
+
+    prepareInterruptedRead(restoring: true)
+    s.interruptedEligibility = nil
+    s.animationFrames = [[502], [501, 502], [501, 502, 503]]
+    s.failures[503] = .cannotComplete
+    restoreManaged { s.animationPolls < 2 }
+    check("W-Q18 cancel while a batch winds down, no extra readback, snapshot or focus",
+          s.animationPolls == 2 && s.shortReads.isEmpty && s.animationReadbacks.isEmpty
+              && s.calls == ["res(502)", "res(501)", "failed(503)"] && s.focus.isEmpty
+              && registry.recordedWindowIDs(for: pid, in: [5]) == [503])
 }
 animationDone.wait()
 

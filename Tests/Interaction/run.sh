@@ -60,7 +60,7 @@ case "${1:-}" in
         swiftc "$here/Report.swift" ./*.swift "$here"/Events/{InspectorProbe,main}.swift -o probe
         ./probe
         ;;
-    lifecycle)
+    lifecycle|tap-lifecycle)
         cp "$core"/*.swift .
         echo 'import Foundation
 extension Bundle { static let module = Bundle.main }' > Bundle.swift
@@ -69,6 +69,17 @@ extension Bundle { static let module = Bundle.main }' > Bundle.swift
         if grep -Eq 'CGEvent\.tap|AXIsProcessTrusted\(' DockEventTapService.swift; then
             echo 'System listeners must be stubbed.' >&2
             exit 2
+        fi
+        if [[ "$1" == tap-lifecycle ]]; then
+            sed -i '' -e 's/guard let loop = CFRunLoopGetCurrent()/Workers.enter(); defer { Workers.leave() }; guard let loop = CFRunLoopGetCurrent()/' \
+                -e 's/event\.post(tap: tapLoc)/_ = tapLoc; fatalError("unexpected event")/' \
+                -e 's/event\.tapPostEvent(proxy)/_ = proxy; fatalError("unexpected event")/' DockEventTapService.swift
+            if ! grep -q 'Workers.enter()' DockEventTapService.swift ||
+               grep -Eq '\.(post|tapPostEvent)\(' DockEventTapService.swift; then exit 2; fi
+            cat "$here/TapLifecycle/Probe.swift" >> DockEventTapService.swift
+            swiftc "$here/Report.swift" ./*.swift "$here/Lifecycle/MockTap.swift" "$here/TapLifecycle/main.swift" -o probe
+            ./probe
+            exit
         fi
         swiftc -emit-library -emit-module -module-name DockFlipCore -o "$work/libDockFlipCore.dylib" \
             ./*.swift "$here/Lifecycle/MockTap.swift"
@@ -103,7 +114,7 @@ extension Bundle { static let module = Bundle(path: FileManager.default.currentD
         ./probe
         ;;
     *)
-        echo 'Usage: bash Tests/Interaction/run.sh {windows|events|settings|lifecycle}' >&2
+        echo 'Usage: bash Tests/Interaction/run.sh {windows|events|settings|lifecycle|tap-lifecycle}' >&2
         exit 2
         ;;
 esac

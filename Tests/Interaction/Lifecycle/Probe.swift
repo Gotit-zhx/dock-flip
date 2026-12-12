@@ -83,44 +83,73 @@ extension AppDelegate {
         MockTap.acceptsEnable = false
         eventTapService.ensureHealthy(forceReinstall: true)
         compare(
-            wait { !self.isEventTapRunning && self.tapRetryWorkItem != nil && MockTap.activeCount == 0 },
+            wait { !self.isEventTapRunning && self.recoveryTimer != nil && MockTap.activeCount == 0 },
             "L06 failed wake updates status and schedules retry")
         MockTap.acceptsEnable = true
         compare(
-            wait { self.isEventTapRunning && MockTap.activeCount == 1 && self.tapRetryWorkItem == nil },
+            wait { self.isEventTapRunning && MockTap.activeCount == 1 && self.recoveryTimer == nil },
             "L07 recovers without another wake", "attempts=\(MockTap.activationCount)")
         MockTap.trusted = false
         eventTapService.ensureHealthy(forceReinstall: true)
         compare(
             wait { !self.isEventTapRunning && !self.isAccessibilityTrusted && MockTap.activeCount == 0 },
             "L08 revoke stops listening")
+        let previousTimer = recoveryTimer
+        for _ in 0..<7 { recoveryTimer?.fire() }
+        compare(retryReason == .permission && (recoveryTimer?.fireDate.timeIntervalSinceNow ?? 0) > 299
+                && previousTimer?.isValid == false, "L19 denied background caps at five minutes")
+        let slow = recoveryTimer
+        scheduleRecovery()
+        compare(recoveryTimer === slow, "L20 repeat update preserves deadline")
+        handleSuspension(.locked, entering: true)
+        compare(recoveryTimer == nil && slow?.isValid == false, "L21 locked session cancels denied fallback")
         settings.isEnabled = false
+        handleSuspension(.locked, entering: false)
+        compare(recoveryTimer == nil, "L22 disabled and denied has no polling")
         MockTap.trusted = true
         pollAccessibilityStatus()
         compare(isAccessibilityTrusted && !isEventTapRunning && MockTap.activeCount == 0, "L09 regrant respects pause")
         MockTap.acceptsEnable = false
         settings.isEnabled = true
-        compare(wait { self.tapRetryWorkItem != nil && !self.isEventTapRunning }, "L10 rejected enable stays stopped")
+        compare(wait { self.recoveryTimer != nil && !self.isEventTapRunning }, "L10 rejected enable stays stopped")
         settings.isEnabled = false
-        compare(tapRetryWorkItem == nil && !eventTapService.isRunning, "L11 pause cancels retry")
+        compare(recoveryTimer == nil && !eventTapService.isRunning, "L11 pause cancels retry")
         MockTap.acceptsEnable = true
         settings.isEnabled = true
         compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L12 manual recovery")
         MockTap.acceptsEnable = false
         eventTapService.ensureHealthy(forceReinstall: true)
-        compare(wait { !self.isEventTapRunning && self.tapRetryWorkItem != nil }, "L13 retry pending")
+        compare(wait { !self.isEventTapRunning && self.recoveryTimer != nil }, "L13 retry pending")
+        for _ in 0..<7 { recoveryTimer?.fire() }
+        compare(retryReason == .listener && (recoveryTimer?.fireDate.timeIntervalSinceNow ?? 0) > 299,
+                "L26 startup failure backs off without losing manual retry")
         MockTap.acceptsEnable = true
         retryMonitoring()
         compare(
-            isEventTapRunning && tapRetryWorkItem == nil && MockTap.activeCount == 1,
+            isEventTapRunning && recoveryTimer == nil && MockTap.activeCount == 1,
             "L14 manual retry replaces automatic retry")
-        handleSystemWakeOrSessionActive()
+        handleSuspension(.locked, entering: true)
+        handleSuspension(.sleep, entering: true)
+        handleSuspension(.locked, entering: false)
+        pollAccessibilityStatus()
+        compare(wait { MockTap.activeCount == 0 } && !isEventTapRunning && recoveryTimer == nil,
+                "L23 overlapping suspensions stay paused through partial wake")
+        handleSuspension(.sleep, entering: false)
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L24 immediate resume")
+        let count = MockTap.activationCount
+        let firstWake = wakeRecoveryWorkItem
+        handleSuspension(.sleep, entering: false)
+        compare(firstWake != nil && wakeRecoveryWorkItem === firstWake
+                && wait({ self.wakeRecoveryWorkItem == nil }, timeout: 3) && count == MockTap.activationCount,
+                "L25 coalesced wake verifies healthy tap without reinstallation")
+        handleSuspension(.display, entering: true)
+        handleSuspension(.display, entering: false)
         let recovery = wakeRecoveryWorkItem
-        cancelSessionActions()
-        compare(recovery?.isCancelled == true && wakeRecoveryWorkItem == nil && tapRetryWorkItem == nil,
+        handleSuspension(.locked, entering: true)
+        compare(recovery?.isCancelled == true && wakeRecoveryWorkItem == nil && recoveryTimer == nil,
                 "L16 screen lock cancels queued wake work and retries")
         settings.isEnabled = false
-        handleSystemWakeOrSessionActive()
+        handleSuspension(.locked, entering: false)
         compare(wait({ self.wakeRecoveryWorkItem == nil }, timeout: 3) && !settings.isEnabled
                 && !isEventTapRunning && MockTap.activeCount == 0, "L17 unlock preserves pause")
         settings.isEnabled = true

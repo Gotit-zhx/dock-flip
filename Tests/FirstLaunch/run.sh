@@ -45,6 +45,7 @@ sed -e 's/RegisterEventHotKey(/StubHotKeys.register(/g' \
     -e '/guard ensureEventHandler()/d' "$ui/GlobalHotKeyMonitor.swift" > HotKeys.swift
 sed -e 's/com\.dockflip\.app/local.firstlaunch/g' \
     -e 's/NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)/Trial.instances(bundleID)/' \
+    -e 's/CGSessionCopyCurrentDictionary() as? \[String: Any\]/Trial.sessionInfo()/g' \
     -e 's/DistributedNotificationCenter.default()/Trial.notifications/g' \
     -e 's/NSWorkspace.shared.notificationCenter/Trial.workspace/g' \
     -e 's/NSApp.activationPolicy()/Trial.policy/g' \
@@ -84,7 +85,7 @@ swiftc -module-cache-path "$SWIFT_MODULE_CACHE_PATH" -parse-as-library -I . -L .
 
 # Relaunch is a new process reading the random disposable bundle's defaults.
 failed=0
-for scenario in first grant silent-revoke dismiss hidden hide-success configure manual quit upgrade relaunch damaged conflict; do
+for scenario in first locked grant silent-revoke dismiss hidden hide-success configure manual quit upgrade relaunch damaged conflict; do
     case "$scenario" in
         first|hidden|relaunch) "$app/MacOS/Probe" "$scenario" || failed=1 ;;
         *) "$app/MacOS/Probe" "$scenario" --open-settings || failed=1 ;;

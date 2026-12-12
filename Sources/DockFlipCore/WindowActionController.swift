@@ -919,27 +919,32 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         if let pendingWrite { tracked.insert(pendingWrite) }
         let start = DispatchTime.now().uptimeNanoseconds
         guard start < deadline else { return false }
-        var lastChange = start
+        let stallLimit: UInt64 = 450_000_000
+        var limit = min(hardDeadline, start + stallLimit)
         var previous: Set<CGWindowID>?
-        while shouldContinue(), spaceResolver.activeSpaceIDs() == spaces,
-              !minimizing || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
-            let now = DispatchTime.now().uptimeNanoseconds
-            guard now < hardDeadline, now - lastChange < 450_000_000 else { return false }
+        while shouldContinue() {
+            guard DispatchTime.now().uptimeNanoseconds < limit,
+                  !minimizing || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+                  spaceResolver.activeSpaceIDs() == spaces else { return false }
             let onScreen = spaceResolver.onScreenWindowIDs(for: pid)
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < limit, shouldContinue() else { return false }
             let pending = minimizing ? tracked.intersection(onScreen) : tracked.subtracting(onScreen)
             guard !confirmed.isSubset(of: pending) else { return false }
             if let previous {
                 guard pending.isSubset(of: previous) else { return false }
                 if pending.isEmpty {
                     deadline = min(hardDeadline, deadline + (now - start))
-                    return shouldContinue()
+                    return true
                 }
-                if pending.count < previous.count { lastChange = now }
+                if pending.count < previous.count { limit = min(hardDeadline, now + stallLimit) }
             } else if pending.isEmpty {
                 return false
             }
             previous = pending
-            Thread.sleep(forTimeInterval: 0.05)
+            // 多窗串行动画期间减少全屏窗口列表查询。只剩一扇时恢复原精度，等待不超出剩余预算。
+            let interval: UInt64 = pending.count > 1 ? 100_000_000 : 50_000_000
+            Thread.sleep(forTimeInterval: Double(min(interval, limit - now)) / 1_000_000_000)
         }
         return false
     }

@@ -15,7 +15,7 @@ test:
 		DockFlipTests
 
 test-interactions:
-	@set -e; for group in events windows settings lifecycle; do \
+	@set -e; for group in events windows settings lifecycle tap-lifecycle; do \
 		bash Tests/Interaction/run.sh "$$group"; \
 	done
 

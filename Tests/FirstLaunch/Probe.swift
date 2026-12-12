@@ -15,6 +15,10 @@ private extension NotificationCenter {
     static var duplicate = false
     static var terminated = false
     static var hidden = false
+    static var locked = false
+    static func sessionInfo() -> [String: Any]? {
+        ["CGSSessionScreenIsLocked": locked, kCGSessionOnConsoleKey as String: true]
+    }
     static var windows = 0
     static var readyBeforePresentation = true
     static var announcements: [String] = []
@@ -74,13 +78,24 @@ private extension AppDelegate {
         compare(Trial.wait { self.isAccessibilityTrusted == granted }, "Permission notification \(granted)")
     }
 
+    func verifyLockedLaunch() {
+        compare(deferredLaunch && systemSuspended && recoveryTimer == nil && Trial.windows == 0
+                && !isEventTapRunning && MockTap.activationCount == 0, "Locked launch does not poll or present")
+        applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        compare(systemSuspended && Trial.windows == 0, "Still locked on activation")
+        Trial.locked = false
+        applicationDidBecomeActive(Notification(name: NSApplication.didBecomeActiveNotification))
+        compare(!systemSuspended && !deferredLaunch && Trial.windows == 1 && retryReason == .guide,
+                "Real activation recovers a missed unlock and presents once")
+    }
+
     func verifyDeniedLaunch(_ scenario: String) {
         guard let guide = permissionOnboarding, let window = guide.trialWindow else {
             compare(false, "Missing guidance on denied launch")
             return
         }
         compare(!isAccessibilityTrusted && !isEventTapRunning && MockTap.activationCount == 0
-                && permissionTimer != nil && settingsWindow == nil, "Untrusted launch does not listen")
+                && recoveryTimer != nil && settingsWindow == nil, "Untrusted launch does not listen")
         compare(Trial.windows == 1 && !window.isVisible && Trial.opened.isEmpty,
                 "One offscreen guide, no automatic trip to System Settings")
         switch scenario {
@@ -89,13 +104,20 @@ private extension AppDelegate {
                     && Trial.statusVisible && Trial.policy == .accessory, "Clean English defaults")
             showPermissionOnboarding()
             compare(permissionOnboarding?.trialWindow === window, "Repeated permission requests reuse the guide")
+            compare(retryReason == .guide && (recoveryTimer?.fireDate.timeIntervalSinceNow ?? 1) <= 0.5,
+                    "Guide responds within half a second")
+            for _ in 0..<145 { recoveryTimer?.fire() }
+            compare((recoveryTimer?.fireDate.timeIntervalSinceNow ?? 0) > 29,
+                    "An unattended guide slows down without losing recovery")
+            checkPermissionOnActivation()
+            compare(retryAttempt == 0 && retryReason == .guide, "Opening System Settings restores the quick check")
             guide.trialModel.onOpenSystemSettings?()
             compare(Trial.opened.first?.absoluteString.hasSuffix("Privacy_Accessibility") == true
                     && Trial.opened.last?.lastPathComponent == "System Settings.app",
                     "Rejected deep link falls back to System Settings")
             MockTap.trusted = true
-            permissionTimer?.fire()
-            compare(Trial.wait { self.permissionOnboarding == nil } && permissionTimer == nil
+            recoveryTimer?.fire()
+            compare(Trial.wait { self.permissionOnboarding == nil } && recoveryTimer == nil
                     && settingsWindow == nil && isEventTapRunning && Trial.announcements == ["Accessibility Enabled"],
                     "Timer recovers missed notification without forcing settings")
         case "grant":
@@ -118,19 +140,22 @@ private extension AppDelegate {
                     && !isEventTapRunning, "Revocation updates the open settings and disables taps")
         case "silent-revoke":
             permission(true)
-            compare(guide.trialModel.isAuthorized && permissionTimer == nil, "Success before silent revocation")
+            compare(guide.trialModel.isAuthorized && recoveryTimer == nil, "Success before silent revocation")
             MockTap.trusted = false // No system notification during the success delay.
             compare(Trial.wait { !self.isAccessibilityTrusted && MockTap.activeCount == 0 }
-                    && permissionTimer != nil && permissionOnboarding === guide && guide.trialWindow === window
+                    && recoveryTimer != nil && permissionOnboarding === guide && guide.trialWindow === window
                     && !guide.trialModel.isAuthorized && pendingOpenSettingsAfterAuth && settingsWindow == nil,
                     "Silent revocation keeps the guide open and restores polling")
             MockTap.trusted = true
-            permissionTimer?.fire()
+            recoveryTimer?.fire()
             compare(Trial.wait { self.settingsWindow != nil } && permissionOnboarding == nil
                     && !pendingOpenSettingsAfterAuth && Trial.windows == 2,
                     "Retry after silent revocation opens the requested settings once")
         case "dismiss":
+            let oldTimer = recoveryTimer
             guide.trialModel.onDismiss?()
+            compare(oldTimer?.isValid == false && retryReason == .permission,
+                    "Closing guide cancels fast checking")
             compare(permissionOnboarding == nil && !pendingOpenSettingsAfterAuth && Trial.opened.isEmpty,
                     "Dismissing the guide cancels deferred settings")
             _ = applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false)
@@ -233,7 +258,7 @@ private extension AppDelegate {
         }
         compare(Trial.readyBeforePresentation && Trial.windows > 0, "Windows have frames before presentation")
         compare(Trial.wait { MockTap.activeCount == 0 } && StubHotKeys.active.isEmpty
-                && permissionTimer == nil && tapRetryWorkItem == nil && permissionOnboarding == nil
+                && recoveryTimer == nil && retryReason == nil && permissionOnboarding == nil
                 && settingsWindow == nil && workspaceObservers.isEmpty && distributedObservers.isEmpty,
                 "Termination releases windows, timers, listeners and observers")
     }
@@ -270,10 +295,12 @@ private extension AppDelegate {
         case "relaunch": break
         default: defaults.set("zh-Hans", forKey: "dockflip.appLanguage")
         }
+        Trial.locked = scenario == "locked"
         let delegate = AppDelegate()
         delegate.launch()
         switch scenario {
         case "upgrade", "relaunch": delegate.verifyUpgrade(scenario)
+        case "locked": delegate.verifyLockedLaunch()
         case "damaged": delegate.verifyDamaged()
         case "conflict": delegate.verifyConflict()
         default: delegate.verifyDeniedLaunch(scenario)

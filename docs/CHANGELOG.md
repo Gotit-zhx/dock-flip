@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.1.7
+
+- 等待辅助功能授权时逐步降低检查频率。锁屏或睡眠时暂停监听，解锁后复用正常监听。
+- 减少同时收起或还原多个窗口时的重复查询，保留原有的长按、拖动和连点行为。
+- 修复监听启动超时后可能残留后台线程的问题。
+
+DockFlip now checks less often while waiting for permission, reuses healthy listeners after wake and makes fewer window queries during animations.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.6
 
 - 修复鼠标单击、触控板轻点或按压时，程序坞图标偶尔像被按住、进入拖动或没有响应的问题。
