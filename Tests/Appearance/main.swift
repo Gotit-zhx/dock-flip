@@ -399,9 +399,19 @@ private typealias AccessibleItem = (node: AnyObject, name: String, value: String
                 guard window.frame == collapsed else { throw Failure(reason: "Rule options did not collapse") }
             }
             if tab == .general && !long {
+                let originalSize = window.frame.size
                 settings.hideStatusBarIcon = true
                 try capture("general-hidden", window: window, surface: frame)
                 try verifyPane(window, tab: tab)
+                guard window.frame.size == originalSize else {
+                    throw Failure(reason: "Menu bar visibility changed the General window size")
+                }
+                if language == "zh-Hans" {
+                    settings.appLanguage = L10n.systemLanguageOption
+                    try capture("general-system", window: window, surface: frame)
+                    try verifyPane(window, tab: tab)
+                    settings.appLanguage = language
+                }
                 settings.hideStatusBarIcon = false
                 let saved = settings.settingsHotKey
                 state.shortcutRecorder.clearGlobalSettingsHotKey()

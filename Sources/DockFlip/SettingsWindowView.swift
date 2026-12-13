@@ -92,7 +92,6 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
             .store(in: &observers)
         view.launchAtLogin.objectWillChange
             .merge(with: view.appState.$hotKeyRegistrationError.removeDuplicates().dropFirst().map { _ in () },
-                   view.settings.$hideStatusBarIcon.removeDuplicates().dropFirst().map { _ in () },
                    view.appState.$isEventTapRunning.removeDuplicates().dropFirst().map { _ in () },
                    view.settings.$isEnabled.removeDuplicates().dropFirst().map { _ in () },
                    view.recorder.$feedbackResult.dropFirst().map { _ in () })
@@ -142,7 +141,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
         let tab = selected ?? pane.navigation.selectedTab
         // 分组表单能够滚动。规则页的搜索框、添加按钮和说明在列表外，需要为它们保留空间。
         let top = frame.maxY
-        let minimum = NSSize(width: 560, height: tab == .rules ? 260 : 128)
+        let minimum = NSSize(width: 560, height: tab == .rules ? 260 : (tab == .behavior ? 96 : 128))
         if contentMinSize != minimum { contentMinSize = minimum }
         var size = manualSize ?? pane.size(for: tab)
         size.height = max(size.height, minimum.height)
@@ -238,14 +237,14 @@ struct SettingsWindowView: View {
         let height: CGFloat
         switch tab {
         case .behavior:
-            if settings.flipAction == .minimize { height = 308 }
-            else if minimizeRuleCount > 0 { height = navigation.showingMinimizeRules ? 302 : 196 }
-            else { height = 128 }
+            if settings.flipAction == .minimize { height = 252 }
+            else if minimizeRuleCount > 0 { height = navigation.showingMinimizeRules ? 250 : 156 }
+            else { height = 96 }
         case .rules: height = 384
         case .general:
             let loginHint: CGFloat = launchAtLogin.lastErrorMessage != nil ? 52 : (launchAtLogin.needsApproval ? 20 : 0)
             let shortcutHint: CGFloat = settingsHotKeyFeedback == nil ? 0 : 28
-            height = 388 + loginHint + shortcutHint + (settings.hideStatusBarIcon ? 20 : 0) + (listenerStopped ? 20 : 0)
+            height = 388 + loginHint + shortcutHint + (listenerStopped ? 20 : 0)
         case .about: height = 188
         }
         return NSSize(width: 680, height: height)
@@ -299,13 +298,9 @@ struct SettingsWindowView: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
+                .help(L10n.string(settings.flipAction == .hide ? "behavior.hint.hide" : "behavior.hint.restore"))
             }
             .padding(.vertical, 2)
-        } footer: {
-            Text(L10n.string(settings.flipAction == .hide ? "behavior.hint.hide" : "behavior.hint.restore"))
-                .fixedSize(horizontal: false, vertical: true)
-                .id(settings.flipAction)
-                .transition(transition)
         }
         if settings.flipAction == .minimize {
             Section { minimizeOptions }
@@ -330,7 +325,7 @@ struct SettingsWindowView: View {
                           hint: L10n.string("behavior.restore_all_minimized.subtitle"),
                           isOn: $settings.restoreAllMinimizedOnClick)
         settingsToggleRow(symbol: "rectangle.split.3x1", title: L10n.string("behavior.current_space_only.title"),
-                          subtitle: L10n.string("behavior.current_space_only.subtitle"),
+                          hint: L10n.string("behavior.current_space_only.subtitle"),
                           isOn: $settings.currentSpaceOnly)
         settingsToggleRow(symbol: "eye.slash", title: L10n.string("behavior.fallback_hide.title"),
                           hint: L10n.string("behavior.fallback_hide.subtitle"),
@@ -429,7 +424,6 @@ struct SettingsWindowView: View {
             settingsToggleRow(
                 symbol: "menubar.rectangle",
                 title: L10n.string("settings.show_menubar"),
-                subtitle: settings.hideStatusBarIcon ? menuBarHint : nil,
                 hint: menuBarHint,
                 isOn: Binding(get: { !settings.hideStatusBarIcon }, set: { settings.hideStatusBarIcon = !$0 })
             )
@@ -462,6 +456,12 @@ struct SettingsWindowView: View {
         }
     }
 
+    // macOS 26 起，菜单箭头的可见边缘比同一表单内的开关内缩 3.5 pt。
+    private var languageMenuTrailingInset: CGFloat {
+        if #available(macOS 26, *) { return -3.5 }
+        return 0
+    }
+
     private var languageSelectorRow: some View {
         HStack(spacing: 10) {
             SettingsRowIcon(symbol: "globe")
@@ -478,7 +478,8 @@ struct SettingsWindowView: View {
             }
             .pickerStyle(.menu)
             .labelsHidden()
-            .frame(width: 142)
+            .fixedSize()
+            .padding(.trailing, languageMenuTrailingInset)
             .help(settings.appLanguage == L10n.systemLanguageOption
                 ? L10n.format("general.language.subtitle.system", L10n.nativeDisplayName(forLocalization: L10n.systemResolvedLanguageCode))
                 : L10n.string("general.language.subtitle.manual"))
