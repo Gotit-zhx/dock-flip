@@ -5,99 +5,88 @@
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  <strong>再点一下程序坞图标，就能把当前应用收起来。</strong><br>
-  给 macOS 补上那个顺手的窗口收放习惯——再点一下收起，再点一下回来。
+  点按程序坞图标收起当前应用，再点一下还原。
 </p>
 
 <p align="center">
   <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><img src="https://img.shields.io/github/v/release/Gotit-zhx/dock-flip?label=%E6%9C%80%E6%96%B0%E7%89%88&color=0EA5E9&style=flat-square" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-334155?style=flat-square" alt="macOS 13+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon%20%26%20Intel-334155?style=flat-square" alt="支持 Apple Silicon 与 Intel">
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E5%85%8D%E8%B4%B9%E5%BC%80%E6%BA%90-MIT-16A34A?style=flat-square" alt="MIT 开源协议"></a>
-  <img src="https://img.shields.io/badge/%E7%BA%AF%E5%8E%9F%E7%94%9F%20Swift-%E9%9B%B6%E7%AC%AC%E4%B8%89%E6%96%B9%E4%BE%9D%E8%B5%96-0284C7?style=flat-square" alt="纯原生 Swift 零第三方依赖">
-  <img src="https://img.shields.io/badge/%E7%BA%AF%E6%9C%AC%E5%9C%B0%E8%BF%90%E8%A1%8C-%E9%9B%B6%E8%81%94%E7%BD%91-0F766E?style=flat-square" alt="纯本地运行">
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><strong>直接下载安装包</strong></a> ·
-  <a href="#看看效果">看看效果</a> ·
-  <a href="#怎么安装">怎么安装</a> ·
-  <a href="#第一次打开怎么用">第一次上手</a> ·
-  <a href="docs/GUIDE.md">详细指南</a> ·
-  <a href="#同系列小工具">同系列搭档</a> ·
+  <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><strong>下载</strong></a> ·
+  <a href="#看看效果">界面与功能</a> ·
+  <a href="#怎么安装">安装</a> ·
+  <a href="docs/GUIDE.md">使用指南</a> ·
   <a href="docs/README_EN.md">English</a>
 </p>
 
-<br>
-
 <p align="center">
-  <a href="docs/assets/settings-window.png">
+  <a href="docs/assets/app-rules.png">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-window-dark.png">
-      <source media="(prefers-color-scheme: light)" srcset="docs/assets/settings-window.png">
-      <img src="docs/assets/settings-window.png" alt="DockFlip 的点击行为设置" width="620">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-rules-dark.png">
+      <img src="docs/assets/app-rules.png" width="792" alt="DockFlip 应用规则，访达保留系统行为，预览使用智能收起，邮件只最小化前窗">
     </picture>
   </a>
 </p>
 
-<br>
-
----
-
-## 为什么会需要它？
-
-用过 Windows 的人换到 Mac 后，大概都干过同一件事：鼠标往程序坞图标上再点一下，以为能把眼前的窗口收下去，结果屏幕纹丝不动。
-
-平时看网页、查资料，临时想把浏览器藏起来看一眼底下的文档，要么抬手按 `⌘H`，要么费劲去点左上角那颗小小的黄色按钮。**DockFlip** 把这件事变回一次顺手的点击——当前正在用的应用，再点一下它的程序坞图标就收起，再点一下就回来。
-
-它只安静地待在顶部菜单栏里，不弹广告、不联网，也不会改动系统原本的右键菜单、长按或拖拽图标排序。
-
----
-
 ## 看看效果
 
-在「设置 → 点击行为」里选「隐藏应用」「最小化全部」或「最小化前窗」。选择最小化后还能设置桌面范围和还原方式。
+默认点按会隐藏整个应用。在「应用规则」里，你可以让「邮件」只收起最前面的窗口，让「访达」保留系统原有的点击方式。
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/demo-hide-zh.svg" alt="隐藏应用演示" width="100%">
-      <br>
-      <strong>隐藏应用（默认）</strong><br>
-      <sub>干脆利落地把整个应用藏到后台，程序坞右侧不会多出一排缩略图。再点一次立刻回来。</sub>
+    <th width="50%" align="center">点击行为</th>
+    <th width="50%" align="center">通用设置</th>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="middle">
+      <a href="docs/assets/settings-window.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/settings-window-dark.png">
+          <img src="docs/assets/settings-window.png" width="420" alt="选择最小化全部，并设置还原方式和桌面范围">
+        </picture>
+      </a>
     </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/demo-minimize-zh.svg" alt="最小化窗口演示" width="100%">
-      <br>
-      <strong>最小化窗口</strong><br>
-      <sub>像点左上角黄色按钮一样，把窗口收进程序坞。支持一次全收，也可以每次只收最前面那一扇。</sub>
+    <td width="50%" align="center" valign="middle">
+      <a href="docs/assets/general.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/assets/general-dark.png">
+          <img src="docs/assets/general.png" width="420" alt="开关菜单栏和程序坞图标，设置打开偏好的快捷键">
+        </picture>
+      </a>
     </td>
   </tr>
 </table>
 
-### 每个应用，可以按不同习惯来
+- **最小化**　可以收起全部窗口，也可以只收起最前面的一个。开启「仅当前桌面」后，其他桌面的窗口保持原样。
+- **智能收起**　用「预览」对照两份 PDF 时，把它们一起收起，再点一下就只还原这两份。先前手动最小化的文档会留在程序坞。
+- **保留系统操作**　右键、长按、按住修饰键点按和拖动图标排序都照常可用。
 
-在「设置 → 应用规则」点「添加应用…」或按 `⌘N`，为每个应用单独选择点击行为。选「跟随默认」可取消这条规则。
+在「应用规则」中按 `⌘N` 添加应用，也可以把 `.app` 拖进列表。选「跟随默认」即可移除单独设置的规则。[了解应用规则](docs/GUIDE.md#给不同应用设置不同的行为)
 
-| 规则 | 适合什么场景 | 点按图标后会怎样 |
-| --- | --- | --- |
-| **隐藏应用** | 浏览器、聊天软件、微信等 | 把这个应用的所有窗口一起藏起来，程序坞清清爽爽 |
-| **最小化全部 / 最小化前窗** | 备忘录、计算器、多文档对比 | 收起当前桌面的窗口，或一次只收掉最上面那一份，露出后面那一份 |
-| **智能收起** | 预览（PDF）、访达、经常开很多窗的软件 | 只收起当前还摊在桌上的窗口；再点一下时，**只还原上次由它收起的那一批** |
-| **系统原生** | 访达等希望保持原样的应用 | 完全交给 macOS 自己处理，DockFlip 不插手 |
+<details>
+<summary>查看操作动画示意</summary>
 
-<p align="center">
-  <img src="docs/assets/demo-smart-minimize-zh.svg" alt="智能收起演示：只还原上次收起的文档，不打扰手动最小化的窗口" width="68%">
-  <br>
-  <sub><strong>什么是「智能收起」？</strong>比如你用「预览」开了好几份 PDF，其中一份是之前特意手动最小化的。用智能收起时，再点图标只会把刚刚一起收下去的那几份带回来，不会把早就收起来的旧文档也一股脑全弹出来。</sub>
-</p>
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="docs/assets/demo-hide-zh.svg" width="100%" alt="隐藏应用"><br>
+      <sub>隐藏应用</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/assets/demo-minimize-zh.svg" width="100%" alt="最小化窗口"><br>
+      <sub>最小化窗口</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="docs/assets/demo-smart-minimize-zh.svg" width="100%" alt="智能收起与还原"><br>
+      <sub>智能收起与还原</sub>
+    </td>
+  </tr>
+</table>
 
-> [!TIP]
-> 右键点图标、按住 `⌘ / ⌥ / ⌃ / ⇧` 点图标、长按呼出菜单，或者拖拽图标排序，全都照常交给 macOS。将 `.app` 拖入「应用规则」后，按提示为每个新应用选择点击行为。多桌面和多显示器的具体行为，可以看 [使用指南](docs/GUIDE.md#多桌面和多显示器)。
-
-### 后台运行
-
-DockFlip 会先检查点击位置，程序坞以外的点击直接交给系统。只有在判断一次点按是否变成拖动时才会跟踪拖动。关闭欢迎窗口或设置后会释放对应视图。
+</details>
 
 ---
 
@@ -141,11 +130,12 @@ brew install --cask dockflip
 未授权时只有欢迎窗口。关闭这个窗口会退出 DockFlip。
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/onboarding-sheet-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/onboarding-sheet.png">
-    <img src="docs/assets/onboarding-sheet.png" alt="DockFlip 欢迎窗口与授权入口" width="380">
-  </picture>
+  <a href="docs/assets/onboarding-sheet.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/onboarding-sheet-dark.png">
+      <img src="docs/assets/onboarding-sheet.png" width="480" alt="DockFlip 欢迎窗口与前往系统设置授权按钮">
+    </picture>
+  </a>
 </p>
 
 1. 点「前往系统设置授权」或按回车。

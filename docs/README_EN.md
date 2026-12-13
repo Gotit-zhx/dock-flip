@@ -5,96 +5,87 @@
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  <strong>Click an active app’s Dock icon to tuck it out of the way.</strong><br>
-  Brings click-to-hide and click-to-minimize to the macOS Dock — one click to put it away, one click to bring it back.
+  Click the active app’s Dock icon to hide its windows. Click again to bring them back.
 </p>
 
 <p align="center">
   <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><img src="https://img.shields.io/github/v/release/Gotit-zhx/dock-flip?label=release&color=0EA5E9&style=flat-square" alt="Latest Release"></a>
   <img src="https://img.shields.io/badge/macOS-13%2B-334155?style=flat-square" alt="macOS 13+">
-  <img src="https://img.shields.io/badge/Apple%20Silicon%20%26%20Intel-334155?style=flat-square" alt="Apple Silicon and Intel">
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-16A34A?style=flat-square" alt="MIT License"></a>
-  <img src="https://img.shields.io/badge/Native%20Swift-0%20Dependencies-0284C7?style=flat-square" alt="Native Swift Zero Dependencies">
-  <img src="https://img.shields.io/badge/100%25%20local-no%20tracking-0F766E?style=flat-square" alt="100% Local">
 </p>
 
 <p align="center">
   <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><strong>Download</strong></a> ·
-  <a href="#see-how-it-works">See it in action</a> ·
+  <a href="#see-how-it-works">Screenshots</a> ·
   <a href="#install">Install</a> ·
-  <a href="#first-time-setup">First-time setup</a> ·
-  <a href="#companion-app">Companion app</a> ·
-  <a href="../README.md">简体中文</a>
+  <a href="../README.md">中文</a>
 </p>
 
-<br>
-
 <p align="center">
-  <a href="assets/settings-window-en.png">
+  <a href="assets/app-rules-en.png">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/settings-window-en-dark.png">
-      <source media="(prefers-color-scheme: light)" srcset="assets/settings-window-en.png">
-      <img src="assets/settings-window-en.png" alt="DockFlip Behavior settings" width="620">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/app-rules-en-dark.png">
+      <img src="assets/app-rules-en.png" width="792" alt="DockFlip App Rules with macOS behavior for Finder, Smart Minimize for Preview and Minimize Front for Mail">
     </picture>
   </a>
 </p>
 
-<br>
-
----
-
-## Why DockFlip?
-
-If you’ve ever used Windows, you’ve probably clicked an active app’s icon on the macOS Dock expecting it to tuck away — only for nothing to happen. When you just want to peek at the document behind your browser, reaching for `⌘H` or aiming at the tiny yellow traffic-light button breaks your flow.
-
-**DockFlip** fixes that small daily paper cut. Click the active app’s Dock icon to hide or minimize it; click again to bring it right back. It sits quietly in your menu bar, runs completely offline, and leaves right-clicks, long-presses, and drag-and-drop untouched.
-
----
-
 ## See how it works
 
-In **Settings → Behavior**, choose **Hide App**, **Minimize All**, or **Minimize Front**. Choosing a minimize action reveals options for Spaces and window restoration.
+DockFlip hides the whole app by default. To minimize just the front window in Mail and keep Finder’s usual behavior, choose a separate action for each in **App Rules**.
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="assets/demo-hide.svg" alt="Hide App mode demo" width="100%">
-      <br>
-      <strong>Hide App (default)</strong><br>
-      <sub>Tucks every window of the app away cleanly without cluttering the right side of the Dock. Click again to bring it back.</sub>
+    <th width="50%" align="center">Behavior</th>
+    <th width="50%" align="center">General</th>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="middle">
+      <a href="assets/settings-window-en.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/settings-window-en-dark.png">
+          <img src="assets/settings-window-en.png" width="420" alt="Minimize All with options for restoring windows and limiting the action to the current desktop">
+        </picture>
+      </a>
     </td>
-    <td width="50%" align="center">
-      <img src="assets/demo-minimize.svg" alt="Minimize Windows mode demo" width="100%">
-      <br>
-      <strong>Minimize Windows</strong><br>
-      <sub>Sends windows into the Dock just like the yellow button. Choose between minimizing all visible windows or just the front one.</sub>
+    <td width="50%" align="center" valign="middle">
+      <a href="assets/general-en.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/general-en-dark.png">
+          <img src="assets/general-en.png" width="420" alt="Menu bar and Dock icon visibility, language and the shortcut for opening Settings">
+        </picture>
+      </a>
     </td>
   </tr>
 </table>
 
-### Different rules for different apps
+- **Minimize** all windows or just the front one. Turn on **Current Desktop Only** to leave other Spaces alone.
+- **Smart Minimize** remembers which windows it put away. If you’re comparing two PDFs in Preview and a third was already minimized, only those two come back.
+- **Dock controls** still work as usual, including right-clicks, long presses, modifier-clicks and dragging to reorder icons.
 
-In **Settings → App Rules**, click **Add App…** or press `⌘N` to choose an action for one app. Choose **Use Default** to remove the rule.
+Press `⌘N` in **App Rules** or drag an `.app` into the list. Choose **Use Default** to remove its rule.
 
-| Rule | Works well for | What happens when you click its Dock icon |
-| --- | --- | --- |
-| **Hide App** | Browsers, messaging apps | Hides the entire app cleanly with no extra Dock thumbnails |
-| **Minimize All / Minimize Front** | Notes, Calculator, side-by-side docs | Minimizes windows on the current desktop, or peels away only the front document |
-| **Smart Minimize** | Preview, document-heavy apps | Minimizes visible windows on this desktop; clicking again **restores only the batch DockFlip minimized** |
-| **Use macOS** | Finder or apps you want untouched | Hands clicks straight back to macOS |
+<details>
+<summary>View animated examples</summary>
 
-<p align="center">
-  <img src="assets/demo-smart-minimize.svg" alt="Smart Minimize demo: restores only DockFlip's last minimized batch, leaving manually minimized windows alone" width="68%">
-  <br>
-  <sub><strong>What makes Smart Minimize handy?</strong> Say you have a few PDFs open in Preview, plus one older PDF you already minimized by hand. Smart Minimize collapses the visible ones and brings only those back — the one you tucked away earlier stays quietly parked.</sub>
-</p>
+<table>
+  <tr>
+    <td width="33%" align="center">
+      <img src="assets/demo-hide.svg" width="100%" alt="Hide an app"><br>
+      <sub>Hide an app</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/demo-minimize.svg" width="100%" alt="Minimize windows"><br>
+      <sub>Minimize windows</sub>
+    </td>
+    <td width="33%" align="center">
+      <img src="assets/demo-smart-minimize.svg" width="100%" alt="Smart Minimize and restore"><br>
+      <sub>Smart Minimize and restore</sub>
+    </td>
+  </tr>
+</table>
 
-> [!TIP]
-> Right-clicks, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), long-press menus, and icon dragging keep their normal macOS behavior. Drop one or more `.app` bundles onto **App Rules** and choose an action for each new app. Existing rules stay unchanged.
-
-### Background activity
-
-DockFlip passes clicks outside the Dock straight to macOS. It tracks dragging only while checking a potential Dock click and releases the welcome and Settings views when you close them.
+</details>
 
 ---
 
@@ -138,11 +129,12 @@ For upgrading or uninstalling, see [Homebrew & Verification (中文)](HOMEBREW.m
 Until you grant access, only the welcome window is available. Closing it quits DockFlip.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-en-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/onboarding-sheet-en.png">
-    <img src="assets/onboarding-sheet-en.png" alt="DockFlip welcome window and access request" width="380">
-  </picture>
+  <a href="assets/onboarding-sheet-en.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-en-dark.png">
+      <img src="assets/onboarding-sheet-en.png" width="480" alt="DockFlip welcome window with Allow in System Settings">
+    </picture>
+  </a>
 </p>
 
 1. Click **Allow in System Settings** or press Return.
@@ -210,7 +202,7 @@ DockFlip and [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) are sister
 
 ## Feedback & docs
 
-Use the links below or choose a form from [**Settings → About**](assets/about.png) under **Feedback**. GitHub issues are public, so please leave out personal information.
+Use the links below or choose a form from [**Settings → About**](assets/about-en.png) under **Feedback**. GitHub issues are public, so please leave out personal information.
 
 - [Ask a question](https://github.com/Gotit-zhx/dock-flip/issues/new?template=question.md) · [Suggest a feature](https://github.com/Gotit-zhx/dock-flip/issues/new?template=feature_request.md) · [Report a bug](https://github.com/Gotit-zhx/dock-flip/issues/new?template=bug_report.md) · [Browse issues](https://github.com/Gotit-zhx/dock-flip/issues)
 
