@@ -63,12 +63,16 @@ public enum DockHitZoneTester {
         }
     }
 
-    /// 检测给定 Quartz 点位是否落入任一屏幕的 Dock 边缘预过滤带
+    /// 检测给定 Quartz 点位是否落入任一屏幕的 Dock 边缘预过滤带（纯索引循环，零堆分配）
+    @inline(__always)
     public static func contains(point: CGPoint, in zones: [ScreenDockZone]) -> Bool {
-        for zone in zones {
-            if zone.contains(point) {
+        var index = 0
+        let count = zones.count
+        while index < count {
+            if zones[index].contains(point) {
                 return true
             }
+            index &+= 1
         }
         return false
     }

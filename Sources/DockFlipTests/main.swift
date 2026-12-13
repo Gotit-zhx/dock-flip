@@ -1,6 +1,61 @@
 import CoreGraphics
+import Darwin
 import DockFlipCore
 import Foundation
+import os
+
+private typealias MallocLoggerFn = @convention(c) (
+    UInt32, UInt, UInt, UInt, UInt, UInt32
+) -> Void
+
+private struct ThreadAllocState {
+    var active: Int32 = 0
+    var count: Int64 = 0
+    var targetThread: pthread_t? = nil
+    var prev: MallocLoggerFn? = nil
+}
+
+private let threadAllocStatePtr: UnsafeMutablePointer<ThreadAllocState> = {
+    let p = UnsafeMutablePointer<ThreadAllocState>.allocate(capacity: 1)
+    p.initialize(to: ThreadAllocState())
+    return p
+}()
+
+private var threadAllocLock = os_unfair_lock_s()
+
+private let countingMallocLogger: MallocLoggerFn = { typeFlags, a1, a2, a3, res, frames in
+    let st = threadAllocStatePtr
+    if let prev = st.pointee.prev { prev(typeFlags, a1, a2, a3, res, frames) }
+    if st.pointee.active != 0 && (typeFlags & 2) != 0,
+       let target = st.pointee.targetThread,
+       pthread_equal(pthread_self(), target) != 0 {
+        st.pointee.count &+= 1
+    }
+}
+
+private func countThreadHeapAllocations(_ body: () -> Void) -> UInt64? {
+    guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "malloc_logger") else { return nil }
+    let loggerPtr = sym.assumingMemoryBound(to: MallocLoggerFn?.self)
+    os_unfair_lock_lock(&threadAllocLock)
+    defer { os_unfair_lock_unlock(&threadAllocLock) }
+    let st = threadAllocStatePtr
+    st.pointee.targetThread = pthread_self()
+    st.pointee.count = 0
+    st.pointee.prev = loggerPtr.pointee
+    OSMemoryBarrier()
+    st.pointee.active = 1
+    OSMemoryBarrier()
+    loggerPtr.pointee = countingMallocLogger
+    body()
+    st.pointee.active = 0
+    OSMemoryBarrier()
+    loggerPtr.pointee = st.pointee.prev
+    OSMemoryBarrier()
+    let total = UInt64(max(0, st.pointee.count))
+    st.pointee.prev = nil
+    st.pointee.targetThread = nil
+    return total
+}
 
 private var passedCount = 0
 private var failedCount = 0
@@ -710,6 +765,46 @@ runTest("Per-app rules - precedence, isolation, persistence and recovery") {
 runTest("Interaction scenarios - state matrix, gesture boundaries, displays and preferences") {
     runInteractionScenarios { passed, message in
         expect(passed, message)
+    }
+}
+
+runTest("Hot-path performance guardrails - TapAutoRestartThrottle & 0-heap-allocation core") {
+    var throttle = TapAutoRestartThrottle(windowSeconds: 60, maxRestarts: 3)
+    expect(throttle.shouldAllowRestart(at: 10), "1st auto-restart allowed")
+    expect(throttle.shouldAllowRestart(at: 20), "2nd auto-restart allowed")
+    expect(throttle.shouldAllowRestart(at: 30), "3rd auto-restart allowed")
+    expect(!throttle.shouldAllowRestart(at: 40), "4th auto-restart within 60s window must cool down")
+    expect(throttle.shouldAllowRestart(at: 71), "Restart allowed once oldest timestamp ages out")
+    throttle.reset()
+    expect(throttle.shouldAllowRestart(at: 72), "Reset clears cooldown history")
+
+    let zones = DockHitZoneTester.computeDockZones(
+        screenQuartzRects: [CGRect(x: 0, y: 0, width: 1728, height: 1117)],
+        orientation: .bottom,
+        bandThickness: 180
+    )
+    let engine = DockClickDecisionEngine(debounceInterval: 0.18)
+    let config = DockFlipConfig(isEnabled: true, flipAction: .hide)
+    let clicked = DockClickedAppSnapshot(
+        pid: 9001, isRunning: true, isFrontmost: true, isHidden: false, hasVisibleWindowOnCurrentSpace: true
+    )
+    // 预热消除首次元数据初始化
+    var t = 100.0
+    for _ in 0..<10 {
+        _ = DockHitZoneTester.contains(point: CGPoint(x: 500, y: 400), in: zones)
+        t += 0.25
+        _ = engine.evaluate(event: DockClickEventSnapshot(timestamp: t), clickedApp: clicked, config: config)
+    }
+    if let allocs = countThreadHeapAllocations({
+        var i = 0
+        while i < 2_000 {
+            _ = DockHitZoneTester.contains(point: CGPoint(x: Double(i % 1500), y: 400), in: zones)
+            t += 0.25
+            _ = engine.evaluate(event: DockClickEventSnapshot(modifiers: ModifierKeyMask(rawValue: 0), clickCount: 1, timestamp: t), clickedApp: clicked, config: config)
+            i &+= 1
+        }
+    }) {
+        expect(allocs == 0, "Pure Dock hot-path (hit-zone + decision) must perform 0 heap allocations, got \(allocs)")
     }
 }
 

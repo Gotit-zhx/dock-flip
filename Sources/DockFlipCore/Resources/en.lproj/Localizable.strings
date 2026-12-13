@@ -206,9 +206,22 @@
 "onboarding.open_settings" = "Open System Settings";
 "action.later" = "Not Now";
 "onboarding.configure" = "Set up Dock clicks without granting access";
+"onboarding.welcome.title" = "Welcome to DockFlip";
+"onboarding.welcome.subtitle" = "Click an active app’s Dock icon again to hide it or tuck its windows away.";
+"onboarding.feature1.title" = "One Click to Hide or Minimize";
+"onboarding.feature1.detail" = "Bring the familiar toggle-on-click rhythm to the macOS Dock without lifting a hand to shortcuts.";
+"onboarding.feature2.title" = "Per-App Rules & Smart Minimize";
+"onboarding.feature2.detail" = "Choose Hide, Minimize, Smart Minimize, or Native macOS behavior for each app individually.";
+"onboarding.feature3.title" = "Native Gestures Untouched";
+"onboarding.feature3.detail" = "Right-clicks, modifier clicks, long-press menus, and icon dragging pass straight through to macOS.";
+"onboarding.waiting" = "Waiting for Accessibility access…";
+"onboarding.authorized.detail" = "All set — DockFlip is ready in your menu bar.";
+"onboarding.reopen_settings" = "Open System Settings Again";
 "rules.inherit" = "Use Global";
 "rules.manage" = "Manage App Rules…";
 "rules.default.action" = "Default Dock Action";
+"rules.drop_hint" = "Tip: You can also drag .app icons directly onto this list.";
+"menu.copy_diagnostics" = "Copy Diagnostic Summary";
 
 "settings.show_menubar" = "Show in Menu Bar";
 "settings.reset.title" = "Restore DockFlip’s default settings?";

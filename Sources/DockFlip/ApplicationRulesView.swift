@@ -79,8 +79,14 @@ struct ApplicationRulesView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     addButton.padding(.top, 4)
+                    Text(L10n.string("rules.drop_hint"))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                    handleAppDrop(providers)
+                }
             } else {
                 HStack {
                     Text(L10n.format("rules.list", String(settings.applicationRules.count)))
@@ -113,7 +119,7 @@ struct ApplicationRulesView: View {
                         editor.revealPath = nil
                     }
                 }
-                Text(L10n.format("rules.default", defaultBehavior.title))
+                Text(L10n.format("rules.default", defaultBehavior.title) + " " + L10n.string("rules.drop_hint"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -121,6 +127,9 @@ struct ApplicationRulesView: View {
             }
         }
         .padding(20)
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            handleAppDrop(providers)
+        }
         .task(id: settings.applicationRules.isEmpty) {
             if settings.applicationRules.isEmpty { editor.query = "" }
         }
@@ -134,6 +143,24 @@ struct ApplicationRulesView: View {
         }) {
             RuleSelectionSheet(editor: editor, settings: settings)
         }
+    }
+
+    private func handleAppDrop(_ providers: [NSItemProvider]) -> Bool {
+        var accepted = false
+        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
+            accepted = true
+            _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                guard let url, url.isFileURL, url.pathExtension.lowercased() == "app" else { return }
+                Task { @MainActor in
+                    let resolved = url.resolvingSymlinksInPath()
+                    if settings.applicationRule(for: resolved) == nil {
+                        settings.setApplicationRule(for: resolved, behavior: defaultBehavior)
+                    }
+                    editor.revealPath = resolved.path
+                }
+            }
+        }
+        return accepted
     }
 
     private func ruleRow(_ rule: ApplicationRule) -> some View {

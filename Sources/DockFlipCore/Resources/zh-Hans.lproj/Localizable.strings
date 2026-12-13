@@ -206,9 +206,22 @@
 "onboarding.open_settings" = "打开系统设置";
 "action.later" = "稍后再说";
 "onboarding.configure" = "无需授权，先设置点击行为";
+"onboarding.welcome.title" = "欢迎使用 DockFlip";
+"onboarding.welcome.subtitle" = "再点一下程序坞图标，就能把当前应用顺手收起，再点一下立刻回来。";
+"onboarding.feature1.title" = "再点即收，再点即回";
+"onboarding.feature1.detail" = "为 macOS 程序坞补上顺手的窗口收放节奏，不用抬手按 ⌘H 或寻找黄色按钮。";
+"onboarding.feature2.title" = "按应用独立定制规则";
+"onboarding.feature2.detail" = "可为每个软件单独选择隐藏、最小化、智能收起或保持系统原生行为。";
+"onboarding.feature3.title" = "原生手势零干扰";
+"onboarding.feature3.detail" = "右键菜单、修饰键点按、长按与拖拽图标排序全部原样交由系统处理。";
+"onboarding.waiting" = "正在等待系统授权…";
+"onboarding.authorized.detail" = "一切就绪，DockFlip 已在顶部菜单栏运行。";
+"onboarding.reopen_settings" = "再次打开系统设置";
 "rules.inherit" = "跟随全局";
 "rules.manage" = "管理应用规则…";
 "rules.default.action" = "默认点击行为";
+"rules.drop_hint" = "提示：也可以直接把 .app 应用图标拖入此列表添加规则。";
+"menu.copy_diagnostics" = "复制诊断摘要";
 
 "settings.show_menubar" = "在菜单栏中显示图标";
 "settings.reset.title" = "恢复 DockFlip 的默认设置？";

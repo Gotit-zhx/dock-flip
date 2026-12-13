@@ -136,6 +136,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         deferredLaunch = false
         let trusted = isAccessibilityTrusted
         let requestedSettings = CommandLine.arguments.contains("--open-settings")
+        #if DEBUG
+        if CommandLine.arguments.contains("--preview-welcome") {
+            showPermissionOnboarding()
+            return
+        }
+        #endif
         if !trusted {
             pendingOpenSettingsAfterAuth = requestedSettings
             showPermissionOnboarding()
@@ -933,7 +939,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
             return
         }
 
-        if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+        if event.modifierFlags.contains(.option) {
+            closeAndReleasePopover()
+            showDiagnosticsMenu()
+        } else if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
             closeAndReleasePopover()
             showContextMenu()
         } else {
@@ -1003,6 +1012,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPo
         command(L10n.string("menu.about"), SettingsTab.about.symbol, #selector(menuOpenAbout))
         command(L10n.string("action.quit_app"), "power", #selector(menuQuit), key: "q")
         return menu
+    }
+
+    private func showDiagnosticsMenu() {
+        guard let item = statusItem, let button = item.button else { return }
+        pollAccessibilityStatus()
+        let menu = NSMenu()
+        func add(_ title: String, _ symbol: String, _ action: Selector) {
+            let entry = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        }
+        add(L10n.string("menu.copy_diagnostics"), "doc.on.doc", #selector(menuCopyDiagnostics))
+        add(L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
+        menu.addItem(.separator())
+        add(L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow))
+        add(L10n.string("action.quit_app"), "power", #selector(menuQuit))
+        item.menu = menu
+        button.performClick(nil)
+        item.menu = nil
+    }
+
+    @objc private func menuCopyDiagnostics() {
+        let config = settings.configSnapshot()
+        let zones = DockHitZoneTester.currentDockZones()
+        let orientation = DockOrientation.current()
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        let lines = [
+            "DockFlip \(version) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
+            "AccessibilityTrusted: \(isAccessibilityTrusted), EventTapRunning: \(isEventTapRunning)",
+            "Enabled: \(config.isEnabled), Action: \(config.flipAction.rawValue), Scope: \(config.minimizeScope.rawValue), CurrentSpaceOnly: \(config.currentSpaceOnly)",
+            "RulesCount: \(settings.applicationRules.count)",
+            "DockOrientation: \(orientation.rawValue), DockZones: \(zones.count), Screens: \(NSScreen.screens.count)"
+        ]
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
     }
 
     @objc private func menuRetry() { retryMonitoring() }

@@ -46,7 +46,7 @@ sed 's/NSHostingController(rootView: view)/NSHostingController(rootView: Preview
     "$ui/SettingsWindowView.swift" > Settings.swift
 grep -q 'Preview(display:' Settings.swift
 swiftc -I . -L . -lDockFlipCore State.swift Login.swift "$here/../Interaction/Settings/ServiceStubs.swift" \
-    Permission.swift Settings.swift "$ui"/{AboutView,ApplicationRulesView,DesignComponents,SettingsPopoverView,ShortcutRecorderComponents}.swift \
+    Permission.swift Settings.swift "$ui"/{AboutView,ApplicationRulesView,DesignComponents,SettingsPopoverView,ShortcutRecorderComponents,WelcomeArtworkView}.swift \
     "$here/main.swift" -o "$contents/MacOS/DockFlip"
 # These are argument-domain overrides in the isolated preview, never defaults writes.
 case "${DOCKFLIP_TEST_ACCENT:-system}" in

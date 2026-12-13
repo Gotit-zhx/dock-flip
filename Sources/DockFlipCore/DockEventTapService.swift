@@ -27,6 +27,30 @@ private final class UnfairLock {
     }
 }
 
+/// EventTap 自动重拉起熔断器（参考 Mos Interceptor 防自锁设计：窗口期内连续超时重启超限即冷却）
+public struct TapAutoRestartThrottle: Equatable, Sendable {
+    public let windowSeconds: TimeInterval
+    public let maxRestarts: Int
+    private var timestamps: [TimeInterval] = []
+
+    public init(windowSeconds: TimeInterval = 60.0, maxRestarts: Int = 3) {
+        self.windowSeconds = windowSeconds
+        self.maxRestarts = maxRestarts
+    }
+
+    public mutating func shouldAllowRestart(at now: TimeInterval) -> Bool {
+        let cutoff = now - windowSeconds
+        timestamps.removeAll { $0 <= cutoff }
+        guard timestamps.count < maxRestarts else { return false }
+        timestamps.append(now)
+        return true
+    }
+
+    public mutating func reset() {
+        timestamps.removeAll(keepingCapacity: true)
+    }
+}
+
 /// 纳秒级单调运行时间（直接读取用户态时钟，零 ObjC/Foundation 分配开销）
 @inline(__always)
 private func monotonicUptimeSeconds() -> TimeInterval {
@@ -231,6 +255,9 @@ public final class DockEventTapService {
     private var dragTrackTap: CFMachPort?
     private var trackingDrag = false
     private var dragTrackRunLoopSource: CFRunLoopSource?
+    private var autoRestartThrottle = TapAutoRestartThrottle()
+    /// 单槽位分应用配置解析缓存：同一配置版本下连点同一应用免去字典拷贝与路径归一化
+    private var resolvedConfigCache: (version: UInt64, path: String?, config: DockFlipConfig)?
 
     // 低频合并健康检查（2 分钟周期 + 30 秒弹性，含 Tap 失活自动拉起）
     private let healthQueue = DispatchQueue(label: "com.dockflip.tap-health", qos: .background)
@@ -693,6 +720,7 @@ public final class DockEventTapService {
         }
         eventTap = nil
         runLoopSource = nil
+        autoRestartThrottle.reset()
     }
 
     // MARK: - 极低频合并健康检查与自愈
@@ -912,8 +940,12 @@ public final class DockEventTapService {
             interruptPress()
             setDragTracking(false)
             if let tap = eventTap, settings.configSnapshot().isEnabled, let generation = activeGeneration() {
-                CGEvent.tapEnable(tap: tap, enable: true)
-                if !CGEvent.tapIsEnabled(tap: tap) {
+                if autoRestartThrottle.shouldAllowRestart(at: monotonicUptimeSeconds()) {
+                    CGEvent.tapEnable(tap: tap, enable: true)
+                    if !CGEvent.tapIsEnabled(tap: tap) {
+                        updateTapHealth(false, generation: generation)
+                    }
+                } else {
                     updateTapHealth(false, generation: generation)
                 }
             }
@@ -979,7 +1011,7 @@ public final class DockEventTapService {
         if hadPending { setDragTracking(false) }
 
         guard !modified, inDockZone else { return Unmanaged.passUnretained(event) }
-        let global = settings.configSnapshot()
+        let (global, configVersion) = settings.configSnapshotWithVersion()
         guard global.isEnabled, !isPaused() else { return Unmanaged.passUnretained(event) }
         let now = eventTime(event)
         let clickCount = event.getIntegerValueField(.mouseEventClickState)
@@ -997,7 +1029,18 @@ public final class DockEventTapService {
                 return
             }
 
-            let config = global.resolved(for: clickedApp.applicationPath)
+            let config: DockFlipConfig
+            if !global.hasRules {
+                config = global
+            } else if let cached = resolvedConfigCache,
+                      cached.version == configVersion,
+                      cached.path == clickedApp.applicationPath {
+                config = cached.config
+            } else {
+                let resolved = global.resolved(for: clickedApp.applicationPath)
+                resolvedConfigCache = (configVersion, clickedApp.applicationPath, resolved)
+                config = resolved
+            }
             let clickSnapshot = DockClickEventSnapshot(
                 modifiers: [],
                 clickCount: clickCount,

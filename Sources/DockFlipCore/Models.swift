@@ -216,6 +216,7 @@ public final class DockFlipSettings: ObservableObject {
     private let syncsGlobalLanguage: Bool
     private var snapshotLock = os_unfair_lock_s()
     private var cachedConfig: DockFlipConfig
+    private var cachedConfigVersion: UInt64 = 1
 
     @Published public private(set) var applicationRules: [ApplicationRule] {
         didSet {
@@ -396,6 +397,15 @@ public final class DockFlipSettings: ObservableObject {
         return snapshot
     }
 
+    /// 获取配置快照与单调版本号，供热路径单槽位缓存做 O(1) 命中校验
+    internal func configSnapshotWithVersion() -> (config: DockFlipConfig, version: UInt64) {
+        os_unfair_lock_lock(&snapshotLock)
+        let snapshot = cachedConfig
+        let version = cachedConfigVersion
+        os_unfair_lock_unlock(&snapshotLock)
+        return (snapshot, version)
+    }
+
     private static func loadSettingsHotKey(from defaults: UserDefaults) -> KeyCombo? {
         func storedInteger(_ key: String) -> Int? {
             guard let value = defaults.object(forKey: key) as? NSNumber,
@@ -447,6 +457,7 @@ public final class DockFlipSettings: ObservableObject {
         )
         os_unfair_lock_lock(&snapshotLock)
         cachedConfig = next
+        cachedConfigVersion &+= 1
         os_unfair_lock_unlock(&snapshotLock)
     }
 }

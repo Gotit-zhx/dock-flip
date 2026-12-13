@@ -14,6 +14,7 @@
   <img src="https://img.shields.io/badge/macOS-13%2B-334155?style=flat-square" alt="macOS 13+">
   <img src="https://img.shields.io/badge/Apple%20Silicon%20%26%20Intel-334155?style=flat-square" alt="Apple Silicon and Intel">
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-16A34A?style=flat-square" alt="MIT License"></a>
+  <img src="https://img.shields.io/badge/Native%20Swift-0%20Dependencies-0284C7?style=flat-square" alt="Native Swift Zero Dependencies">
   <img src="https://img.shields.io/badge/100%25%20local-no%20tracking-0F766E?style=flat-square" alt="100% Local">
 </p>
 
@@ -84,7 +85,13 @@ Not every app works best the same way. While an app is in front, open DockFlip f
 </p>
 
 > [!TIP]
-> Right-clicks, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), long-press menus, and icon dragging keep their normal macOS behavior.
+> Right-clicks, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), long-press menus, and icon dragging keep their normal macOS behavior. You can also drag `.app` bundles directly onto the **App Rules** list to add rules.
+
+### Built to stay invisible
+
+- **Nanosecond, zero-allocation hot path** — 99%+ non-Dock clicks fast-reject on a dedicated EventTap thread (`~6 ns/op` under `-O`, verified with `malloc_logger` **0 heap allocations** in tests).
+- **On-demand listeners & self-lockout guard** — Drag tracking stays completely disabled at idle (0 wakeups), and automatic tap recovery is throttled to never freeze system input.
+- **Zero idle UI footprint** — The menu bar card is pure AppKit (no SwiftUI runtime loaded on click), and both the animated welcome flow and Settings window release all views and layers immediately on close.
 
 ---
 
@@ -125,14 +132,20 @@ For upgrading or uninstalling, see [Homebrew & Verification (中文)](HOMEBREW.m
 
 ## First-time setup
 
-1. **Explore first if you like** — On first launch, you can configure click behavior even before granting permissions.
-2. **Grant Accessibility access** — Click **Open System Settings** in the onboarding window and turn on **DockFlip**.
+1. **Explore first if you like** — First launch opens an animated native welcome flow introducing the core features; you can configure click behavior before granting permissions.
+2. **Side-by-side Accessibility setup** — Click **Open System Settings** and DockFlip automatically docks neatly beside System Settings as a companion guide. Turn on **DockFlip** (or drag its icon directly into the list).
    - On **macOS 27 or later**, look under **Privacy & Security → Device Control and Data Access**.
    - On **earlier macOS versions**, look under **Privacy & Security → Accessibility**.
-   - If DockFlip isn’t listed yet, drag its icon from the onboarding window into the list, or click `+` to add it from Applications.
 3. **Give it a click** — Once the menu bar popover shows **Running**, open any window and click its active Dock icon.
 
-> Press `⌃⌥⌘.` from anywhere to open Settings, or click/right-click the menu bar icon to pause or change per-app rules.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-en-dark.png">
+    <img src="assets/onboarding-sheet-en.png" alt="DockFlip welcome and Accessibility onboarding window" width="440">
+  </picture>
+</p>
+
+> Press `⌃⌥⌘.` from anywhere to open Settings, click/right-click the menu bar icon to pause or change per-app rules, or **Option-click** the menu bar icon to copy a quick diagnostic summary.
 
 ---
 
