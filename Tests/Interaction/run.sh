@@ -88,7 +88,7 @@ extension Bundle { static let module = Bundle.main }' > Bundle.swift
             "$ui/AppDelegate.swift" >> Delegate.swift
         cat "$here/Lifecycle/Probe.swift" >> Delegate.swift
         swiftc -parse-as-library -I . -L . -lDockFlipCore "$here/Report.swift" Delegate.swift \
-            "$ui"/{AboutView,ApplicationRulesView,DesignComponents,GlobalHotKeyMonitor,LaunchAtLoginManager,PermissionOnboardingController,SettingsPopoverView,SettingsWindowView,ShortcutRecorderComponents,WelcomeArtworkView}.swift -o probe
+            "$ui"/{AboutView,ApplicationRulesView,DesignComponents,GlobalHotKeyMonitor,LaunchAtLoginManager,PermissionGuide,PermissionOnboardingController,SettingsWindowView,ShortcutRecorderComponents,WelcomeArtworkView}.swift -o probe
         ./probe
         ;;
     settings)
@@ -109,7 +109,7 @@ extension Bundle { static let module = Bundle(path: FileManager.default.currentD
             echo 'Review settings adapters before using system services.' >&2
             exit 2
         fi
-        swiftc "$here/Report.swift" -I . -L . -lDockFlipCore "$ui"/{DesignComponents,SettingsPopoverView}.swift \
+        swiftc "$here/Report.swift" -I . -L . -lDockFlipCore "$ui/DesignComponents.swift" \
             Recorder.swift Login.swift HotKeys.swift "$here"/Settings/*.swift -o probe
         ./probe
         ;;

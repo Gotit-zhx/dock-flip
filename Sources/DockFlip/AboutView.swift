@@ -31,10 +31,10 @@ struct AboutView: View {
     var body: some View {
         Section {
             HStack(spacing: 14) {
-                AppBrandIconView(size: 72)
+                AppBrandIconView(size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
-                        Text(L10n.string("app.name")).font(.title2.bold())
+                        Text(L10n.string("app.name")).font(.title3.weight(.semibold))
                         if let version {
                             Text(version).font(.callout).foregroundStyle(.secondary)
                         }
@@ -53,32 +53,22 @@ struct AboutView: View {
                 .fixedSize()
             }
             .padding(.vertical, 4)
-        }
-        Section {
-            feedback(.question, "about.question", symbol: "questionmark.bubble")
-            feedback(.feature, "about.feature", symbol: "lightbulb")
-            feedback(.bug, "about.bug", symbol: "ladybug")
-        } header: {
-            Text(L10n.string("about.feedback"))
-        } footer: {
-            Text(L10n.string("about.public"))
+            HStack(spacing: 12) {
+                Text(L10n.string("about.public"))
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Menu(L10n.string("about.feedback")) { feedbackLinks }
+                    .fixedSize()
+                    .accessibilityHint(L10n.string("about.public"))
+            }
         }
     }
 
-    private func feedback(_ link: AboutLink, _ key: String, symbol: String) -> some View {
-        Link(destination: link.url) {
-            HStack(spacing: 10) {
-                SettingsRowIcon(symbol: symbol)
-                Text(L10n.string(key)).foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.vertical, 2)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(L10n.string("about.public"))
+    @ViewBuilder var feedbackLinks: some View {
+        Link(L10n.string("about.question"), destination: AboutLink.question.url)
+        Link(L10n.string("about.feature"), destination: AboutLink.feature.url)
+        Link(L10n.string("about.bug"), destination: AboutLink.bug.url)
     }
 }

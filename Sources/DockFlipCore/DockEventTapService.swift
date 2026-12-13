@@ -118,6 +118,8 @@ public final class DockEventTapService {
 
     /// 按下时捕获的待抬起确认点击（一旦发生拖动或抬起即清空）
     private var pendingClick: PendingDockClick?
+    /// 切换桌面会撤销 pendingClick，但仍须按原编号和归一化时间配对已拦截的按下。
+    private var pressEvent: (number: Int64, time: TimeInterval) = (0, 0)
     /// 只在接管按下期间计时。由 stateLock 保护，取消点击时一起撤销。
     private var longPressTimer: DispatchSourceTimer?
     /// 单次点击独立的线程安全预取容器：抬起确认后所有权直接转移给执行闭包，
@@ -592,7 +594,8 @@ public final class DockEventTapService {
 
     private func activateTaps(on runLoop: CFRunLoop, forceReinstall: Bool = false) -> Bool {
         guard settings.configSnapshot().isEnabled, !isPaused() else { return false }
-        if !forceReinstall, let tap = eventTap, CFMachPortIsValid(tap) {
+        if !forceReinstall, let tap = eventTap, CFMachPortIsValid(tap),
+           let drag = dragTrackTap, CFMachPortIsValid(drag) {
             if !CGEvent.tapIsEnabled(tap: tap) {
                 interruptPress()
                 setDragTracking(false)
@@ -680,21 +683,26 @@ public final class DockEventTapService {
             let service = Unmanaged<DockEventTapService>.fromOpaque(userInfo).takeUnretainedValue()
             return service.handleDragTrackEvent(type: type, event: event, proxy: proxy)
         }
-        if let dragTap = CGEvent.tapCreate(
+        guard let dragTap = CGEvent.tapCreate(
             tap: tapLocation,
             place: .headInsertEventTap,
             options: .defaultTap,
             eventsOfInterest: dragMask,
             callback: dragCallback,
             userInfo: refcon
-        ),
-        let dragSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, dragTap, 0) {
-            self.dragTrackTap = dragTap
-            self.dragTrackRunLoopSource = dragSource
-            CFRunLoopAddSource(runLoop, dragSource, .commonModes)
-            CGEvent.tapEnable(tap: dragTap, enable: false)
+        ) else {
+            // 没有拖动保护时，不能只接管按下和松开。
+            teardownTaps(on: runLoop)
+            return false
         }
-
+        self.dragTrackTap = dragTap
+        guard let dragSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, dragTap, 0) else {
+            teardownTaps(on: runLoop)
+            return false
+        }
+        self.dragTrackRunLoopSource = dragSource
+        CFRunLoopAddSource(runLoop, dragSource, .commonModes)
+        CGEvent.tapEnable(tap: dragTap, enable: false)
         return true
     }
 
@@ -1087,6 +1095,7 @@ public final class DockEventTapService {
             pending?.applicationPath = clickedApp.applicationPath
             pending?.effectiveConfig = config
             pendingClick = pending
+            if pending != nil { pressEvent = (event.getIntegerValueField(.mouseEventNumber), now) }
             if pending == nil, let batch = recentRestore, batch.pid == clickedApp.pid,
                batch.minimizeGeneration != nil, clickedApp.isFrontmost, !clickedApp.isHidden {
                 // 保护期内的补点不改变上一击已确认的意图。
@@ -1145,7 +1154,13 @@ public final class DockEventTapService {
             }
             stateLock.unlock()
 
-            if pending != nil { setDragTracking(true) }
+            if pending != nil {
+                setDragTracking(true)
+                if dragTrackTap != nil && !trackingDrag {
+                    shouldSwallowDown = false
+                    return
+                }
+            }
 
             // 按下瞬间在后台串行队列只读预取目标窗口句柄（零副作用），消除抬起后的 AX 发现延迟：
             // - 批量/单窗还原：目标应用尚处于空闲态、零动画竞争，抬起时 0ms 同帧展开；
@@ -1368,15 +1383,28 @@ public final class DockEventTapService {
         // 极速快路径：99.9% 非待确认点击直接放行，零坐标读取与零分配
         stateLock.lock()
         let capturedDown = swallowedMouseDown
+        guard pendingClick != nil || capturedDown != nil else {
+            stateLock.unlock()
+            return Unmanaged.passUnretained(event)
+        }
+        // 迟到的其他松开不能提交本次手势，也不能取消它的长按或拖动。
+        // 部分输入工具不填配对编号，此时只排除明确早于按下的松开。
+        let releaseNumber = event.getIntegerValueField(.mouseEventNumber)
+        let numbered = pressEvent.number != 0 && releaseNumber != 0
+        let now = eventTime(event)
+        let unrelated = numbered
+            ? releaseNumber != pressEvent.number
+            : pressEvent.time - now > DockClickDecisionEngine.clockTolerance(pressEvent.time, now)
+        if unrelated {
+            stateLock.unlock()
+            return Unmanaged.passUnretained(event)
+        }
         swallowedMouseDown = nil
         guard let pending = pendingClick else {
             stateLock.unlock()
             // 按住期间切走或换桌面，不能在新目标上重放旧坐标。
-            if capturedDown != nil {
-                setDragTracking(false)
-                return nil
-            }
-            return Unmanaged.passUnretained(event)
+            setDragTracking(false)
+            return nil
         }
         let generation = flipGeneration
         stateLock.unlock()
@@ -1384,7 +1412,6 @@ public final class DockEventTapService {
         setDragTracking(false)
 
         let upLocation = event.location
-        let now = eventTime(event)
         let selfPID = ProcessInfo.processInfo.processIdentifier
         let currentSpaceOnly = pending.currentSpaceOnly
         let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
@@ -1850,6 +1877,8 @@ public final class DockEventTapService {
         guard let tap = dragTrackTap, trackingDrag != enabled else { return }
         CGEvent.tapEnable(tap: tap, enable: enabled)
         trackingDrag = enabled && CGEvent.tapIsEnabled(tap: tap)
+        // 监听已安装，但本次启用失败时交还原生点击，下一次按下重新尝试。
+        if enabled && !trackingDrag { interruptPress() }
     }
 
     private func handleDragTrackEvent(

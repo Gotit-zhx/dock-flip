@@ -29,10 +29,9 @@
 
 <br>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/overview-en-dark.jpg">
-  <img src="assets/overview-en-light.jpg" alt="DockFlip settings window and menu bar popover" width="100%">
-</picture>
+<p align="center">
+  <a href="assets/settings-window-en.png"><img src="assets/settings-window-en.png" alt="DockFlip Behavior settings" width="620"></a>
+</p>
 
 <br>
 
@@ -48,7 +47,7 @@ If you’ve ever used Windows, you’ve probably clicked an active app’s icon 
 
 ## See how it works
 
-Pick between hiding the whole app or minimizing its windows — you can switch anytime right from the menu bar.
+In **Settings → Behavior**, choose **Hide App**, **Minimize All**, or **Minimize Front**. Choosing a minimize action reveals options for Spaces and window restoration.
 
 <table>
   <tr>
@@ -69,14 +68,14 @@ Pick between hiding the whole app or minimizing its windows — you can switch a
 
 ### Different rules for different apps
 
-Not every app works best the same way. While an app is in front, open DockFlip from the menu bar and pick a rule just for it:
+In **Settings → App Rules**, click **Add App…** or press `⌘N` to choose an action for one app. Choose **Use Default** to remove the rule.
 
 | Rule | Works well for | What happens when you click its Dock icon |
 | --- | --- | --- |
 | **Hide App** | Browsers, messaging apps | Hides the entire app cleanly with no extra Dock thumbnails |
-| **Minimize All / Front** | Notes, Calculator, side-by-side docs | Minimizes windows on the current desktop, or peels away only the front document |
+| **Minimize All / Minimize Front** | Notes, Calculator, side-by-side docs | Minimizes windows on the current desktop, or peels away only the front document |
 | **Smart Minimize** | Preview, document-heavy apps | Minimizes visible windows on this desktop; clicking again **restores only the batch DockFlip minimized** |
-| **System Default** | Finder or apps you want untouched | Hands clicks straight back to macOS |
+| **Use macOS** | Finder or apps you want untouched | Hands clicks straight back to macOS |
 
 <p align="center">
   <img src="assets/demo-smart-minimize.svg" alt="Smart Minimize demo: restores only DockFlip's last minimized batch, leaving manually minimized windows alone" width="68%">
@@ -85,13 +84,11 @@ Not every app works best the same way. While an app is in front, open DockFlip f
 </p>
 
 > [!TIP]
-> Right-clicks, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), long-press menus, and icon dragging keep their normal macOS behavior. You can also drag `.app` bundles directly onto the **App Rules** list to add rules.
+> Right-clicks, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), long-press menus, and icon dragging keep their normal macOS behavior. Drop one or more `.app` bundles onto **App Rules** and choose an action for each new app. Existing rules stay unchanged.
 
-### Built to stay invisible
+### Background activity
 
-- **Nanosecond, zero-allocation hot path** — 99%+ non-Dock clicks fast-reject on a dedicated EventTap thread (`~6 ns/op` under `-O`, verified with `malloc_logger` **0 heap allocations** in tests).
-- **On-demand listeners & self-lockout guard** — Drag tracking stays completely disabled at idle (0 wakeups), and automatic tap recovery is throttled to never freeze system input.
-- **Zero idle UI footprint** — The menu bar card is pure AppKit (no SwiftUI runtime loaded on click), and both the animated welcome flow and Settings window release all views and layers immediately on close.
+DockFlip passes clicks outside the Dock straight to macOS. It tracks dragging only while checking a potential Dock click and releases the welcome and Settings views when you close them.
 
 ---
 
@@ -132,20 +129,28 @@ For upgrading or uninstalling, see [Homebrew & Verification (中文)](HOMEBREW.m
 
 ## First-time setup
 
-1. **Explore first if you like** — First launch opens an animated native welcome flow introducing the core features; you can configure click behavior before granting permissions.
-2. **Side-by-side Accessibility setup** — Click **Open System Settings** and DockFlip automatically docks neatly beside System Settings as a companion guide. Turn on **DockFlip** (or drag its icon directly into the list).
-   - On **macOS 27 or later**, look under **Privacy & Security → Device Control and Data Access**.
-   - On **earlier macOS versions**, look under **Privacy & Security → Accessibility**.
-3. **Give it a click** — Once the menu bar popover shows **Running**, open any window and click its active Dock icon.
+Until you grant access, only the welcome window is available. Closing it quits DockFlip.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-en-dark.png">
-    <img src="assets/onboarding-sheet-en.png" alt="DockFlip welcome and Accessibility onboarding window" width="440">
-  </picture>
+  <img src="assets/onboarding-sheet-en.png" alt="DockFlip welcome window and access request" width="380">
 </p>
 
-> Press `⌃⌥⌘.` from anywhere to open Settings, click/right-click the menu bar icon to pause or change per-app rules, or **Option-click** the menu bar icon to copy a quick diagnostic summary.
+1. Click **Allow in System Settings** or press Return.
+2. Turn on **DockFlip** in the permission list. If it’s missing, drag the DockFlip row from the guide into the list or click `+` to add the app. Make sure its switch is on.
+3. When you see **Access granted**, click **Get Started**. If you previously paused DockFlip, click **Resume** first.
+4. Click the frontmost app’s Dock icon to hide it. Click again to bring it back.
+
+If the pane doesn’t open, go to **System Settings → Privacy & Security**. Choose **Device Control and Data Access** on macOS 27 or later, or **Accessibility** on earlier versions.
+
+Granting access unlocks Settings. DockFlip then uses your preferences for its menu bar icon and global shortcut. If you revoke access, DockFlip stops monitoring, closes Settings, hides its icons, and returns to the welcome window.
+
+### Menu bar controls
+
+- **Click** the icon to pause or resume DockFlip, open **Settings…** (`⌘,`), or choose **Quit DockFlip** (`⌘Q`). If monitoring stops unexpectedly, choose **Restart Monitoring**.
+- **Right-click** or **Control-click** to choose **Hide App**, **Minimize All**, **Minimize Front**, or **Manage App Rules…**.
+- **Option-click** to choose **Copy Diagnostic Summary**.
+
+The default global shortcut for Settings is `⌃⌥⌘.`. If you hide the menu bar icon, you can also reopen DockFlip from Applications or Spotlight.
 
 ---
 
@@ -156,7 +161,7 @@ For upgrading or uninstalling, see [Homebrew & Verification (中文)](HOMEBREW.m
 
 macOS requires Accessibility access for an app to tell which Dock icon you clicked and to hide or minimize another app’s windows.
 
-DockFlip runs **100% locally on your Mac**: no internet access, no analytics, no crash reports, no keystroke logging, no clipboard access, and no screen recording. Full details live in [Security & Privacy (中文)](SECURITY.md).
+DockFlip runs locally without analytics or automatic crash reporting. It doesn’t record keystrokes, read your clipboard, or capture the screen. For details, see [Security & Privacy (中文)](SECURITY.md).
 
 </details>
 
@@ -170,10 +175,9 @@ Native macOS full-screen windows can’t be minimized directly. To avoid unexpec
 <details>
 <summary><strong>Clicking a Dock icon didn’t do anything — what should I check?</strong></summary>
 
-Open the DockFlip menu bar popover to check its status:
-- **Permission required** → Click **Open System Settings** to re-enable Accessibility (occasionally needed after updating).
-- **Paused** → Toggle **Enable DockFlip** back on.
-- **Running** → Make sure the app you clicked is currently in front and isn’t set to **System Default**.
+1. If the menu bar icon is missing, reopen DockFlip from Applications. Complete the welcome steps if prompted.
+2. Check that DockFlip is enabled in **Settings → General**. Choose **Restart Monitoring** in the menu bar if it appears.
+3. Make sure the app is in front and its rule in **Settings → App Rules** isn’t set to **Use macOS**.
 
 </details>
 
@@ -196,7 +200,7 @@ DockFlip and [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) are sister
 
 ## Feedback & docs
 
-Questions, feature ideas, or bug reports are always welcome — open them directly below or from **Settings → About** inside the app (GitHub issues are public, so please leave out personal info):
+Use the links below or choose a form from [**Settings → About**](assets/about.png) under **Feedback**. GitHub issues are public, so please leave out personal information.
 
 - [Ask a question](https://github.com/Gotit-zhx/dock-flip/issues/new?template=question.md) · [Suggest a feature](https://github.com/Gotit-zhx/dock-flip/issues/new?template=feature_request.md) · [Report a bug](https://github.com/Gotit-zhx/dock-flip/issues/new?template=bug_report.md) · [Browse issues](https://github.com/Gotit-zhx/dock-flip/issues)
 

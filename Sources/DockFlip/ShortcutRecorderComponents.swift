@@ -47,7 +47,9 @@ final class ShortcutRecorderController: ObservableObject {
     }
 
     func startRecording() {
-        guard settings?.enableSettingsHotKey == true else { return }
+        // Recording a new shortcut can start while the previous one is disabled.
+        // Only a successfully registered candidate enables it again.
+        guard settings != nil else { return }
         stopRecording()
         isRecordingGlobalHotKey = true
         liveModifierPreview = []
@@ -106,7 +108,7 @@ final class ShortcutRecorderController: ObservableObject {
     }
 
     private func handleLocalEvent(_ event: NSEvent) -> NSEvent? {
-        guard isRecordingGlobalHotKey, settings?.enableSettingsHotKey == true else {
+        guard isRecordingGlobalHotKey, settings != nil else {
             return event
         }
 
@@ -121,6 +123,14 @@ final class ShortcutRecorderController: ObservableObject {
             let code = UInt32(event.keyCode)
             if code == 53 && currentModifiers.isEmpty { // Esc 取消录制
                 stopRecording()
+                return nil
+            }
+            if code == 48 && currentModifiers.subtracting(.shift).isEmpty { // Tab 保留焦点导航
+                stopRecording()
+                return event
+            }
+            if (code == 51 || code == 117) && currentModifiers.isEmpty {
+                clearGlobalSettingsHotKey()
                 return nil
             }
             if KeyCodeFormatter.isModifierKey(code) {
@@ -150,9 +160,15 @@ struct ShortcutRecorderButton: View {
     let keys: [String]
     let placeholder: String
     let isRecording: Bool
+    let enabled: Bool
     let recordingHint: String
     let onTap: () -> Void
     @Environment(\.colorSchemeContrast) private var contrast
+
+    private var hint: String {
+        if isRecording { return L10n.string("shortcuts.recording.cancel") }
+        return L10n.string(enabled ? "shortcuts.recording.label" : "shortcuts.recording.enable")
+    }
 
     private var spokenValue: Text {
         if isRecording { return Text(recordingHint).speechAlwaysIncludesPunctuation() }
@@ -171,6 +187,7 @@ struct ShortcutRecorderButton: View {
                     Text(placeholder)
                 } else {
                     KeycapComboBadge(keys: keys)
+                        .foregroundStyle(enabled ? .primary : .secondary)
                 }
             }
             // 给两种语言的录制提示都留出空间，按下修饰键时不挪动旁边的控件。
@@ -180,10 +197,10 @@ struct ShortcutRecorderButton: View {
         .buttonStyle(.bordered)
         .controlSize(.regular)
         .tint(isRecording && contrast != .increased ? Color.accentColor : nil)
-        .help(L10n.string(isRecording ? "shortcuts.recording.cancel" : "shortcuts.recording.label"))
+        .help(hint)
         .accessibilityLabel(L10n.string("shortcuts.recording.label"))
         .accessibilityValue(spokenValue)
-        .accessibilityHint(isRecording ? L10n.string("shortcuts.recording.cancel") : "")
+        .accessibilityHint(hint)
     }
 }
 

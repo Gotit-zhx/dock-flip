@@ -2,6 +2,9 @@ import AppKit
 import DockFlipCore
 import SwiftUI
 
+// Select the property wrapper explicitly. The command-line SDK lacks SwiftUI's State macro plug-in.
+typealias ViewState<Value> = SwiftUI.State<Value>
+
 /// Resolve system preferences at render time, including when a visible window changes appearance.
 /// A preview can supply the same values locally without writing the user's accessibility settings.
 struct InterfaceDisplay: Equatable {
@@ -42,9 +45,10 @@ struct SettingsRowIcon: View {
 
 /// 交给 AppKit 选择合适的图标表示，保留不同屏幕缩放比例所需的图像。
 enum AppIconLoader {
+    private static let appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+        .flatMap(NSImage.init(contentsOf:))
+
     static func loadSmallIcon(pointSize: CGFloat) -> NSImage? {
-        let appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns") != nil
-            ? NSImage(named: NSImage.applicationIconName) : nil
         guard let image = appIcon?.copy() as? NSImage else { return nil }
         image.size = NSSize(width: pointSize, height: pointSize)
         return image
@@ -54,14 +58,12 @@ enum AppIconLoader {
         switch status {
         case .running: return runningIcon
         case .paused: return pausedIcon
-        case .permissionNeeded: return permissionIcon
         case .stopped: return stoppedIcon
         }
     }
 
     private static let runningIcon = makeMenuBarIcon(.running)
     private static let pausedIcon = makeMenuBarIcon(.paused)
-    private static let permissionIcon = makeMenuBarIcon(.permissionNeeded)
     private static let stoppedIcon = makeMenuBarIcon(.stopped)
 
     /// 各状态保留窗口和程序坞轮廓。只绘制模板蒙版，由 AppKit 处理菜单栏底色和按下状态。
@@ -101,11 +103,6 @@ enum AppIconLoader {
             case .paused:
                 capsule(8, 5.5, 2, 8.5)
                 capsule(12, 5.5, 2, 8.5)
-            case .permissionNeeded:
-                capsule(9, 8, 4, 5.5)
-                context.strokePath()
-                context.addPath(CGPath(roundedRect: CGRect(x: 7.5, y: 5.5, width: 7, height: 4.75),
-                                       cornerWidth: 1, cornerHeight: 1, transform: nil))
             case .stopped:
                 capsule(9.9, 9, 2.2, 5.25)
                 capsule(9.9, 5.5, 2.2, 2.2)
@@ -135,35 +132,16 @@ struct AppBrandIconView: View {
 }
 
 enum MonitoringStatus: String {
-    case permissionNeeded = "status.permission_needed"
     case paused = "status.paused"
     case running = "status.active"
     case stopped = "status.stopped"
 
-    init(isTrusted: Bool, isEnabled: Bool, isRunning: Bool) {
-        if !isTrusted { self = .permissionNeeded }
-        else if !isEnabled { self = .paused }
+    init(isEnabled: Bool, isRunning: Bool) {
+        if !isEnabled { self = .paused }
         else { self = isRunning ? .running : .stopped }
     }
 
     var title: String { L10n.string(rawValue) }
-
-    var symbol: String {
-        switch self {
-        case .running: return "checkmark.circle.fill"
-        case .paused: return "pause.circle.fill"
-        case .permissionNeeded: return "lock.fill"
-        case .stopped: return "exclamationmark.triangle.fill"
-        }
-    }
-
-    var color: NSColor {
-        switch self {
-        case .running: return .systemGreen
-        case .paused: return .secondaryLabelColor
-        case .permissionNeeded, .stopped: return .systemOrange
-        }
-    }
 }
 
 struct KeycapComboBadge: View {

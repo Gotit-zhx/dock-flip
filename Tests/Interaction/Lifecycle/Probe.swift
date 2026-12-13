@@ -2,6 +2,8 @@
 extension AppDelegate {
     func verifyMenus() {
         let application = NSApplication.shared
+        isAccessibilityTrusted = true
+        defer { isAccessibilityTrusted = false }
         setupMainMenu()
         let items = application.mainMenu?.items.compactMap(\.submenu).flatMap(\.items) ?? []
         func has(_ key: String, _ action: Selector, _ modifiers: NSEvent.ModifierFlags = .command) -> Bool {
@@ -9,7 +11,12 @@ extension AppDelegate {
         }
         compare(has(",", #selector(menuOpenSettingsWindow)) && has("q", #selector(NSApplication.terminate(_:))),
                 "M01 settings and quit")
-        compare(has("w", #selector(NSWindow.performClose(_:))) && application.windowsMenu != nil, "M02 window menu")
+        let file = application.mainMenu?.items.compactMap(\.submenu).first { $0.title == L10n.string("menu.file") }
+        let windowActions = application.windowsMenu?.items.compactMap(\.action) ?? []
+        compare(file?.items.first?.action == #selector(NSWindow.performClose(_:))
+                && has("w", #selector(NSWindow.performClose(_:))) && has("m", #selector(NSWindow.performMiniaturize(_:)))
+                && windowActions.contains(#selector(NSWindow.performZoom(_:)))
+                && windowActions.contains(#selector(NSApplication.arrangeInFront(_:))), "M02 native File and Window commands")
         compare(has("a", #selector(NSText.selectAll(_:))) && has("c", #selector(NSText.copy(_:)))
                 && has("x", #selector(NSText.cut(_:))) && has("v", #selector(NSText.paste(_:))), "M03 field editing")
         compare(has("z", Selector(("undo:"))) && has("z", Selector(("redo:")), [.command, .shift]), "M04 undo and redo")
@@ -22,37 +29,66 @@ extension AppDelegate {
     }
 
     func verifyContextMenu() {
+        func makeContextMenu(_ mode: StatusMenuMode = .context) -> NSMenu {
+            let menu = NSMenu()
+            populateStatusMenu(menu, mode: mode)
+            return menu
+        }
         func matches(_ item: NSMenuItem?, _ title: String, _ symbol: String, _ action: Selector, _ key: String = "") -> Bool {
             guard let item, let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.tiffRepresentation
             else { return false }
             return item.target === self && item.action == action && item.title == title && item.image?.tiffRepresentation == image
                 && item.keyEquivalent == key && (key.isEmpty || item.keyEquivalentModifierMask == .command)
         }
-        let grant = makeContextMenu().items
-        compare(matches(grant.first, L10n.string("menu.grant_accessibility"), "lock.open", #selector(menuOpenAccessibility))
-                && !grant.contains { $0.action == #selector(menuRetry) }, "M07 missing permission takes priority over retry")
+        compare(makeContextMenu().items.isEmpty, "M07 no menu commands before authorization")
         isAccessibilityTrusted = true
-        compare(matches(makeContextMenu().items.first, L10n.string("action.retry"), "arrow.clockwise", #selector(menuRetry)),
+        compare(matches(makeContextMenu().items.first, L10n.string("menu.retry"), "arrow.clockwise", #selector(menuRetry)),
                 "M08 retry is first when monitoring has stopped")
+        let retry = makeContextMenu(.standard)
         isEventTapRunning = true
+        let compact = makeContextMenu(.standard)
+        let entries = compact.items
+        let native = entries.count == 4 && entries.allSatisfy { $0.view == nil && $0.submenu == nil }
+            && matches(entries[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
+            && entries[1].isSeparatorItem
+            && matches(entries[2], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
+            && matches(entries[3], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q")
+        populateStatusMenu(compact, mode: .standard)
+        let diagnostics = makeContextMenu(.diagnostics).items
+        let repair = retry.items.first?.action == #selector(menuRetry) && retry.items.count == 5
+        let variants = diagnostics.contains { $0.action == #selector(menuCopyDiagnostics) }
+            && !entries.contains { $0.action == #selector(menuCopyDiagnostics) }
+        func mode(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags = []) -> StatusMenuMode {
+            StatusMenuMode(event: NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: flags,
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let routing = mode(.leftMouseDown) == .standard && mode(.rightMouseDown) == .context
+            && mode(.leftMouseDown, .control) == .context && mode(.leftMouseDown, .option) == .diagnostics
+            && StatusMenuMode(event: nil) == .standard
+        compare(native && compact.items.count == 4, "M12 Standard menu contains only three native commands")
+        compare(repair && variants, "M13 Recovery is contextual and diagnostics stay in the Option menu")
+        compare(routing, "M14 Native menu handles keyboard, mouse and modifiers")
         let items = makeContextMenu().items
-        compare(items.count == 9 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
-                && items[1].isSeparatorItem && matches(items[2], FlipAction.hide.title, "eye.slash", #selector(menuSelectHideMode))
-                && matches(items[3], FlipAction.minimize.title, "macwindow", #selector(menuSelectMinimizeMode))
-                && matches(items[4], L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
-                && items[5].isSeparatorItem
-                && matches(items[6], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
-                && matches(items[7], L10n.string("menu.about"), SettingsTab.about.symbol, #selector(menuOpenAbout))
-                && matches(items[8], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
-                "M09 context command order, symbols, labels, targets and shortcuts")
-        menuSelectMinimizeMode()
-        let changed = makeContextMenu().items
-        compare(items.count == 9 && changed.count == items.count && items[2].state == .on && items[3].state == .off
-                && changed[2].state == .off && changed[3].state == .on, "M10 mode checkmarks follow the default action")
-        menuSelectHideMode()
+        let modes: [ApplicationBehavior] = [.hide, .minimizeAll, .minimizeFront]
+        compare(items.count == 10 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
+                && items[1].isSeparatorItem && items[2...4].map(\.title) == modes.map(\.title)
+                && matches(items[5], L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
+                && items[6].isSeparatorItem
+                && matches(items[7], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
+                && matches(items[8], L10n.string("menu.about"), SettingsTab.about.symbol, #selector(menuOpenAbout))
+                && matches(items[9], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
+                "M09 context command order, labels, targets and shortcuts")
+        for behavior in modes.reversed() {
+            let context = makeContextMenu()
+            let index = context.items.firstIndex { ($0.representedObject as? ApplicationBehavior) == behavior }
+            if let index { context.performActionForItem(at: index) }
+            let marked = makeContextMenu().items.filter { $0.state == .on }
+            compare(index != nil && settings.defaultBehavior == behavior && marked.count == 1
+                    && marked.first?.title == behavior.title, "M10 one active checkmark for \(behavior)")
+        }
         menuToggleEnabled()
         isEventTapRunning = false
-        compare(matches(makeContextMenu().items.first, L10n.string("menu.resume"), "play.circle", #selector(menuToggleEnabled)),
+        compare(matches(makeContextMenu(.standard).items.first, L10n.string("menu.resume"), "play.circle", #selector(menuToggleEnabled)),
                 "M11 intentional pause offers resume without retry")
         menuToggleEnabled()
         isAccessibilityTrusted = false

@@ -944,7 +944,9 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 }
                 if pending.count < previous.count { limit = min(hardDeadline, now + stallLimit) }
             } else if pending.isEmpty {
-                return false
+                // 读取下一扇窗口的 AX 状态可能耗时 400ms。首帧中已确认还原的窗口
+                // 若已全部可见，允许复读一次。不能据此确认未应答的写入或延长其预算。
+                return !minimizing && pendingWrite == nil
             }
             previous = pending
             // 多窗串行动画期间减少全屏窗口列表查询。只剩一扇时恢复原精度，等待不超出剩余预算。
@@ -1616,9 +1618,16 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         focusOnCurrentSpace: Bool, managedTarget: ((AXUIElement, CGWindowID?) -> Bool)? = nil,
         shouldContinue: () -> Bool
     ) -> MinimizedRestoreResult {
+        let order = minimizedRegistry.restoreOrder(for: pid, in: spaces) { hint in
+            guard managedTarget == nil, focusOnCurrentSpace, spaces?.contains(hint.space) == true,
+                  shouldContinue(), let window = windows.first(where: { CFEqual($0, hint.element) }),
+                  spaceResolver.ownerPID(of: window) == pid, spaceResolver.windowID(for: window) == hint.id,
+                  spaceResolver.spaces(for: hint.id).contains(hint.space) else { return false }
+            return inspectWindowEligibility(window, requireMinimizedState: true) == .minimized
+        }
         let ordered = Self.orderedWindowsForRestore(
             currentMinimized: windows,
-            recordedFrontToBack: minimizedRegistry.recordedElements(for: pid, in: spaces),
+            recordedFrontToBack: order,
             equals: { CFEqual($0, $1) }
         )
         let targetFrontToBack = restoreAll ? ordered : Array(ordered.prefix(1))
@@ -1657,6 +1666,11 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             if let managedTarget {
                 var status = id == nil ? .uncertain : inspectWindowEligibility(window)
                 if status == .uncertain, awaitProgress() {
+                    guard shouldContinue(), DispatchTime.now().uptimeNanoseconds < deadline,
+                          spaceResolver.activeSpaceIDs() == spaces else {
+                        abortedOrTimedOut = true
+                        break
+                    }
                     id = spaceResolver.windowID(for: window)
                     status = inspectWindowEligibility(window)
                 }
@@ -2106,6 +2120,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         var deadline = batchStartNs + Self.batchBudgetNanoseconds(for: targetWindows.count)
         var minimizedBackToFront: [(window: AXUIElement, wid: CGWindowID?, spaceID: UInt64?)] = []
         minimizedBackToFront.reserveCapacity(targetWindows.count)
+        var unconfirmedInFront: [CGWindowID: [MinimizedWindowSpaceRegistry.OrderHint]] = [:]
         var consecutiveTimeouts = 0
         var nextVerification = 1
         var interrupted = false
@@ -2179,6 +2194,12 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 minimizedBackToFront.append(info)
                 consecutiveTimeouts = 0
             case .timedOut, .writeTimedOut:
+                // 写入与短读回都可能错过动画。只保留相对于已确认邻窗的位置，
+                // 不将超时窗口计入成功回执、桌面归属或智能模式的可还原窗口。
+                if result == .writeTimedOut, currentSpaceOnly, managedBatch == nil,
+                   let behind = minimizedBackToFront.last?.wid, let id = info.wid, let space = info.spaceID {
+                    unconfirmedInFront[behind, default: []].append(.init(id: id, element: info.window, space: space))
+                }
                 consecutiveTimeouts += 1
                 interrupted = true
             case .cancelled:
@@ -2197,7 +2218,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             let minimizedFrontToBack = minimizedFrontToBackInfo.map(\.window)
             minimizedRegistry.recordMinimizedBatch(
                 pid: pid, frontToBack: minimizedFrontToBackInfo.map { ($0.wid, $0.window, $0.spaceID) },
-                managedBatch: managedBatch
+                managedBatch: managedBatch, unconfirmedInFront: unconfirmedInFront
             )
             if let batch = managedBatch, shouldContinue() {
                 batch.observation = spaceResolver.observeManagedWindows(

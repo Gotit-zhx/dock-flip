@@ -12,6 +12,9 @@
 "menu.hide" = "隐藏 DockFlip";
 "menu.hide_others" = "隐藏其他";
 "menu.show_all" = "全部显示";
+"menu.file" = "文件";
+"menu.zoom" = "缩放";
+"menu.front" = "前置全部窗口";
 "menu.edit" = "编辑";
 "menu.undo" = "撤销";
 "menu.redo" = "重做";
@@ -22,27 +25,20 @@
 "menu.window" = "窗口";
 "menu.close_window" = "关闭窗口";
 "menu.minimize" = "最小化";
+"menu.retry" = "重新启动监听";
 "menu.pause" = "暂停 DockFlip";
 "menu.resume" = "恢复 DockFlip";
-"menu.grant_accessibility" = "授予辅助功能权限…";
-"menu.action_mode" = "点击行为";
 "action.quit_app" = "退出 DockFlip";
 "action.quit" = "退出";
 "action.retry" = "重试";
-"action.authorize" = "去授权";
-"action.edit_shortcuts" = "修改快捷键";
-"action.grant_permission" = "授予权限";
 "action.reset_all_defaults" = "恢复默认设置";
-"action.reset_shortcut" = "重置快捷键";
-"action.reset_app_help" = "恢复 DockFlip 偏好设置，保留登录启动和系统权限。";
+"action.reset_shortcut" = "恢复默认";
+"action.reset_app_help" = "将重置偏好设置和快捷键。登录项与系统权限不变。";
 
 /* 运行状态 */
-"status.permission_needed" = "需要授权";
 "status.paused" = "已暂停";
 "status.active" = "运行中";
 "status.stopped" = "未运行";
-"status.enabled_short" = "已启用";
-"status.paused_short" = "已暂停";
 
 /* 行为模式与范围 */
 "flip_action.hide.title" = "隐藏应用";
@@ -58,33 +54,35 @@
 "minimize_scope.front.subtitle" = "仅收起最前面的窗口";
 
 /* 菜单栏弹窗 */
-"popover.toggle.pause_help" = "暂停 DockFlip";
-"popover.toggle.resume_help" = "恢复 DockFlip";
-"popover.mode.label" = "点按前台应用的程序坞图标时";
 
 /* 设置工具栏 */
 "tab.behavior" = "点击行为";
 "tab.rules" = "应用规则";
-"tab.shortcuts" = "快捷键";
 "tab.general" = "通用";
 
 /* 应用规则 */
-"rules.default" = "其他应用使用“%@”。点按应用名称查看详情。";
-"rules.list" = "应用规则（%@）";
+"rules.inherit" = "跟随默认";
+"rules.manage" = "管理应用规则…";
+"rules.default.action" = "默认点击行为";
+"rules.drop_hint" = "也可直接拖入应用。";
+"rules.inherit_action" = "跟随默认（%@）";
+"rules.drop_invalid" = "已跳过无效项目。请拖入 Mac 应用。";
+"rules.drop_checking" = "正在检查应用…";
+"rules.default" = "其他应用使用“%@”。";
 "rules.add" = "添加应用…";
 "rules.choose" = "选择";
-"rules.browse" = "从磁盘选择应用…";
+"rules.browse" = "其他应用…";
 "rules.change_app" = "返回";
-"rules.running" = "选择运行中的应用";
+"rules.running" = "正在运行的应用";
 "rules.no_running" = "没有可选择的运行中应用。";
 "rules.search" = "按应用名称或路径搜索";
-"rules.search.clear" = "清空搜索";
+"rules.search.reveal" = "清除筛选并定位应用";
+"rules.search.clear" = "清除筛选";
 "rules.search.empty" = "没有匹配的应用。";
 "rules.cancel" = "取消";
 "rules.empty.title" = "尚无应用规则";
 "rules.empty.detail" = "所有应用均使用“%@”。";
 "rules.action" = "%@ 的程序坞点击行为";
-"rules.details" = "查看应用路径和可选行为";
 "rules.missing" = "未找到";
 "rules.remove" = "移除 %@ 的规则";
 "rules.mode.system.title" = "系统原生";
@@ -97,9 +95,9 @@
 "rules.mode.minimizeFront.subtitle" = "按全局设置只收起最前面的窗口。";
 "rules.mode.managed.title" = "智能收起";
 "rules.managed.self" = "DockFlip 自身的窗口不支持智能收起。";
-"rules.mode.managed.subtitle" = "仅还原当前桌面上次由 DockFlip 收起的窗口。保留手动最小化的窗口，不隐藏应用。";
+"rules.mode.managed.subtitle" = "仅还原当前桌面上次由 DockFlip 收起的窗口。";
 "rules.reset.title" = "恢复默认设置并移除全部应用规则？";
-"rules.reset.details" = "所有应用规则将被移除。登录项和系统权限不变。";
+"rules.reset.details" = "将移除全部 %@ 条应用规则，并重置偏好设置和快捷键。登录项与系统权限不变。";
 "rules.reset.confirm" = "恢复默认并移除规则";
 
 /* 行为设置页 */
@@ -111,19 +109,17 @@
 "behavior.preview.click_again" = "再次点击";
 "behavior.preview.restore" = "还原窗口";
 
-"behavior.section.minimize" = "最小化选项";
-"behavior.minimize_scope.title" = "最小化范围";
+"behavior.hint.hide" = "点按前台应用的程序坞图标隐藏它，再点一下还原。";
+"behavior.hint.restore" = "窗口全部收起后，再点程序坞图标可还原。";
+"behavior.minimize_rules" = "最小化选项 · 仅用于 %@ 条单独规则";
 "behavior.restore_all_minimized.title" = "再次点按时还原所有窗口";
 "behavior.restore_all_minimized.subtitle" = "所有窗口最小化后，再次点按图标可一起还原。";
 "behavior.current_space_only.title" = "仅当前桌面";
 "behavior.current_space_only.subtitle" = "当前桌面没有窗口时，系统仍可能切换桌面。";
 "behavior.fallback_hide.title" = "无法最小化时隐藏应用";
-"behavior.fallback_hide.subtitle" = "适用于全屏等无法最小化的窗口。";
+"behavior.fallback_hide.subtitle" = "普通窗口不支持最小化时，改为隐藏整个应用。";
 
 /* 通用设置页 */
-"general.section" = "通用";
-"general.section.appearance" = "菜单栏与程序坞";
-"general.section.app" = "应用";
 "general.language.title" = "界面语言";
 "general.language.system" = "跟随系统";
 "general.language.subtitle.system" = "系统语言为%@";
@@ -135,21 +131,18 @@
 "general.hide_menubar.subtitle.hotkey" = "按 %@ 打开设置。";
 "general.hide_menubar.subtitle.no_hotkey" = "从“应用程序”或聚焦搜索重新打开 DockFlip。";
 "general.hide_menubar.subtitle.dock" = "从程序坞打开设置。";
-"general.hide_menubar.subtitle.occupied" = "快捷键不可用。请从“应用程序”或聚焦搜索打开 DockFlip。";
 "general.show_dock.title" = "在程序坞中显示图标";
 "general.show_dock.subtitle" = "同时显示在 ⌘Tab 应用切换器中。";
-"general.quit.title" = "退出 DockFlip";
 "general.quit.subtitle" = "停止运行并退出应用";
 "general.version" = "版本 %@";
 
 /* 全局快捷键 */
-"shortcuts.section.global" = "全局快捷键";
-"shortcuts.global_settings.title" = "打开设置";
-"shortcuts.global_settings.unset" = "点按“未设置”录制快捷键。";
-"shortcuts.placeholder.not_set" = "未设置";
+"shortcuts.global_settings.title" = "打开设置的快捷键";
+"shortcuts.placeholder.not_set" = "录制快捷键…";
 "shortcuts.recording.combo" = "按下组合键…";
 "shortcuts.recording.label" = "录制打开设置的快捷键";
-"shortcuts.clear.global_hotkey" = "清空全局快捷键";
+"shortcuts.recording.enable" = "录制成功后将启用新快捷键";
+"shortcuts.clear.global_hotkey" = "清除快捷键";
 "shortcuts.modifier.none_compact" = "无";
 "shortcuts.modifier.none_display" = "无需修饰键";
 
@@ -195,37 +188,11 @@
 "syskey.sym.area_clip" = "选区截屏至剪贴板";
 "syskey.sym.screenshot_options" = "截屏选项";
 
-/* 权限引导 */
-"onboarding.system_settings_a11y" = "系统设置";
-"onboarding.authorized" = "辅助功能已授权";
-"onboarding.drag_help" = "将 DockFlip 图标拖入系统设置中打开的权限列表";
-"onboarding.title" = "为 DockFlip 开启辅助功能权限";
-"onboarding.purpose" = "点按前台应用的程序坞图标，隐藏应用或最小化窗口。";
-"onboarding.steps" = "在“隐私与安全性 → 辅助功能”中开启 DockFlip。若未显示，拖入左侧图标或点按“+”。";
-"onboarding.steps.device_access" = "在“设备控制和数据访问”中开启 DockFlip。若未显示，拖入左侧图标或点按“+”。";
-"onboarding.open_settings" = "打开系统设置";
-"action.later" = "稍后再说";
-"onboarding.configure" = "无需授权，先设置点击行为";
-"onboarding.welcome.title" = "欢迎使用 DockFlip";
-"onboarding.welcome.subtitle" = "再点一下程序坞图标，就能把当前应用顺手收起，再点一下立刻回来。";
-"onboarding.feature1.title" = "再点即收，再点即回";
-"onboarding.feature1.detail" = "为 macOS 程序坞补上顺手的窗口收放节奏，不用抬手按 ⌘H 或寻找黄色按钮。";
-"onboarding.feature2.title" = "按应用独立定制规则";
-"onboarding.feature2.detail" = "可为每个软件单独选择隐藏、最小化、智能收起或保持系统原生行为。";
-"onboarding.feature3.title" = "原生手势零干扰";
-"onboarding.feature3.detail" = "右键菜单、修饰键点按、长按与拖拽图标排序全部原样交由系统处理。";
-"onboarding.waiting" = "正在等待系统授权…";
-"onboarding.authorized.detail" = "一切就绪，DockFlip 已在顶部菜单栏运行。";
-"onboarding.reopen_settings" = "再次打开系统设置";
-"rules.inherit" = "跟随全局";
-"rules.manage" = "管理应用规则…";
-"rules.default.action" = "默认点击行为";
-"rules.drop_hint" = "提示：也可以直接把 .app 应用图标拖入此列表添加规则。";
 "menu.copy_diagnostics" = "复制诊断摘要";
 
 "settings.show_menubar" = "在菜单栏中显示图标";
 "settings.reset.title" = "恢复 DockFlip 的默认设置？";
-"shortcuts.recording.cancel" = "按 Esc 取消录制";
+"shortcuts.recording.cancel" = "按 Esc 取消，按 Delete 清除快捷键。";
 "reset.shortcuts.title" = "重置快捷键？";
 "reset.shortcuts.message" = "将启用默认快捷键 %@ 来打开设置。其他设置不变。";
 
@@ -234,8 +201,39 @@
 "about.summary" = "点按程序坞图标，隐藏应用或最小化窗口。";
 "about.developer" = "开发者";
 "about.project" = "GitHub 项目";
-"about.feedback" = "帮助与反馈";
+"about.feedback" = "反馈";
 "about.question" = "使用提问";
 "about.feature" = "功能建议";
 "about.bug" = "报告问题";
-"about.public" = "反馈将在 GitHub 上公开，请勿包含个人信息。";
+"about.public" = "GitHub 反馈公开可见，请勿填写个人信息。";
+
+/* 权限引导 */
+"onboarding.welcome.title" = "欢迎使用 DockFlip";
+"onboarding.pane.device" = "设备控制和数据访问";
+"onboarding.pane.accessibility" = "辅助功能";
+"onboarding.open_settings" = "前往系统设置授权";
+"onboarding.opening" = "正在打开系统设置…";
+"onboarding.reopen_settings" = "重新打开系统设置";
+"onboarding.drag_help" = "将 DockFlip 拖入系统设置的权限列表";
+"onboarding.turn_on" = "在列表中打开 DockFlip 的开关";
+"onboarding.drag.below" = "没看到？拖这一行到上方列表";
+"onboarding.drag.above" = "没看到？拖这一行到下方列表";
+"onboarding.drag.left" = "没看到？向右拖入列表";
+"onboarding.drag.right" = "没看到？向左拖入列表";
+"onboarding.add" = "也可以点列表下方的「+」添加应用。";
+"onboarding.turn_on_short" = "打开 DockFlip 的开关";
+"onboarding.path" = "隐私与安全性 → %@";
+"onboarding.manual" = "打开 DockFlip 的开关。列表中没有时，点「+」添加。";
+"onboarding.running" = "DockFlip 已启用";
+"onboarding.confirm" = "请确认列表中的开关已打开。";
+"onboarding.cancel" = "关闭授权指引";
+"onboarding.authorized" = "权限已开启";
+"onboarding.paused" = "DockFlip 已暂停。";
+"onboarding.stopped" = "监听未能启动，请重试。";
+"onboarding.finish" = "开始使用";
+"onboarding.resume" = "恢复运行";
+"onboarding.retry" = "重试";
+"onboarding.welcome.subtitle" = "点按当前应用的程序坞图标来隐藏它。\n再点一下，窗口就会回来。";
+"onboarding.minimize" = "点按当前应用的程序坞图标来最小化窗口。";
+"onboarding.purpose" = "用于识别程序坞点按并管理窗口。";
+"onboarding.with_rules" = "点按当前应用的程序坞图标，试试你设置的动作。";

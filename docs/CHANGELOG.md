@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.2.0
+
+- 初次启动只显示授权入口。打开系统设置后，可用旁边的引导卡添加 DockFlip。未授权时关闭窗口即退出。
+- 菜单栏改用系统菜单。常用的暂停、设置和退出直接可选，右键可切换点击行为或管理应用规则。
+- 整理设置工具栏与应用规则，快捷键移至通用设置。
+- 修复迟到的松开事件干扰当前点击或拖动的问题。
+- 拖动监听不可用时，交由程序坞处理点击，避免拖动图标时误收起窗口。
+- 修复部分窗口响应较慢时，批量还原可能漏掉窗口或改变前后顺序的问题。
+
+The first launch now guides you through granting access in System Settings. The native menu keeps pause, settings and quit within reach. Right-click for click behavior and app rules. Delayed mouse releases and slow window responses are handled more reliably.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.1.10
 
 - 修复跨桌面或批量还原窗口时，应用响应较慢可能让下一次点击失效的问题。

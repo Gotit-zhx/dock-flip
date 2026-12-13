@@ -12,6 +12,9 @@
 "menu.hide" = "Hide DockFlip";
 "menu.hide_others" = "Hide Others";
 "menu.show_all" = "Show All";
+"menu.file" = "File";
+"menu.zoom" = "Zoom";
+"menu.front" = "Bring All to Front";
 "menu.edit" = "Edit";
 "menu.undo" = "Undo";
 "menu.redo" = "Redo";
@@ -22,27 +25,20 @@
 "menu.window" = "Window";
 "menu.close_window" = "Close Window";
 "menu.minimize" = "Minimize";
+"menu.retry" = "Restart Monitoring";
 "menu.pause" = "Pause DockFlip";
 "menu.resume" = "Resume DockFlip";
-"menu.grant_accessibility" = "Grant Accessibility Permission…";
-"menu.action_mode" = "Click Action";
 "action.quit_app" = "Quit DockFlip";
 "action.quit" = "Quit";
 "action.retry" = "Retry";
-"action.authorize" = "Authorize";
-"action.edit_shortcuts" = "Edit Shortcuts";
-"action.grant_permission" = "Grant Permission";
 "action.reset_all_defaults" = "Reset Defaults";
-"action.reset_shortcut" = "Reset Shortcut";
-"action.reset_app_help" = "Reset DockFlip preferences. Launch at Login and system permissions stay unchanged.";
+"action.reset_shortcut" = "Use Default";
+"action.reset_app_help" = "Preferences and the shortcut will reset. Login items and permissions stay unchanged.";
 
 /* Status */
-"status.permission_needed" = "Permission Needed";
 "status.paused" = "Paused";
 "status.active" = "Active";
 "status.stopped" = "Stopped";
-"status.enabled_short" = "Enabled";
-"status.paused_short" = "Paused";
 
 /* Flip Actions & Scopes */
 "flip_action.hide.title" = "Hide App";
@@ -58,48 +54,50 @@
 "minimize_scope.front.subtitle" = "Only the frontmost window";
 
 /* Popover */
-"popover.toggle.pause_help" = "Pause DockFlip";
-"popover.toggle.resume_help" = "Resume DockFlip";
-"popover.mode.label" = "Clicking the Active App’s Dock Icon";
 
 /* Settings Tabs */
 "tab.behavior" = "Behavior";
 "tab.rules" = "App Rules";
-"tab.shortcuts" = "Shortcuts";
 "tab.general" = "General";
 
 /* App Rules */
-"rules.default" = "Other apps use “%@”. Click an app for details.";
-"rules.list" = "App Rules (%@)";
+"rules.inherit" = "Use Default";
+"rules.manage" = "Manage App Rules…";
+"rules.default.action" = "Default Action";
+"rules.drop_hint" = "You can also drop apps here.";
+"rules.inherit_action" = "Use Default (%@)";
+"rules.drop_invalid" = "Skipped invalid items. Drop a Mac app here.";
+"rules.drop_checking" = "Checking apps…";
+"rules.default" = "Other apps use “%@”.";
 "rules.add" = "Add App…";
 "rules.choose" = "Choose";
-"rules.browse" = "Choose Another App…";
+"rules.browse" = "Other App…";
 "rules.change_app" = "Back";
-"rules.running" = "Choose a Running App";
+"rules.running" = "Running Apps";
 "rules.no_running" = "No running apps to choose from.";
 "rules.search" = "Search by app name or path";
-"rules.search.clear" = "Clear Search";
+"rules.search.reveal" = "Clear Filter and Show App";
+"rules.search.clear" = "Clear Filter";
 "rules.search.empty" = "No matching apps.";
 "rules.cancel" = "Cancel";
 "rules.empty.title" = "No App Rules";
 "rules.empty.detail" = "All apps use “%@”.";
 "rules.action" = "Dock action for %@";
-"rules.details" = "Show the app path and available actions";
 "rules.missing" = "Not found";
 "rules.remove" = "Remove the rule for %@";
-"rules.mode.system.title" = "System Default";
+"rules.mode.system.title" = "Use macOS";
 "rules.mode.system.subtitle" = "Let macOS handle Dock clicks.";
 "rules.mode.hide.title" = "Hide App";
 "rules.mode.hide.subtitle" = "Hide this app’s windows on all desktops.";
 "rules.mode.minimizeAll.title" = "Minimize All";
-"rules.mode.minimizeAll.subtitle" = "Minimize all visible windows using your Minimize Options.";
+"rules.mode.minimizeAll.subtitle" = "Minimize all visible windows.";
 "rules.mode.minimizeFront.title" = "Minimize Front";
-"rules.mode.minimizeFront.subtitle" = "Minimize only the front window using your Minimize Options.";
+"rules.mode.minimizeFront.subtitle" = "Minimize just the front window.";
 "rules.mode.managed.title" = "Smart Minimize";
 "rules.managed.self" = "Smart Minimize isn’t available for DockFlip’s own windows.";
-"rules.mode.managed.subtitle" = "Restore only the windows DockFlip last minimized on this desktop. Manually minimized windows stay minimized. DockFlip won’t hide the app.";
+"rules.mode.managed.subtitle" = "Restore only windows last minimized by DockFlip on this desktop.";
 "rules.reset.title" = "Reset preferences and remove all app rules?";
-"rules.reset.details" = "All app rules will be removed. Login items and permissions won’t change.";
+"rules.reset.details" = "All app rules (%@) will be removed. Preferences and the shortcut will reset. Login items and permissions stay unchanged.";
 "rules.reset.confirm" = "Reset and Remove Rules";
 
 /* Behavior Page */
@@ -111,19 +109,17 @@
 "behavior.preview.click_again" = "Click Again";
 "behavior.preview.restore" = "Restore";
 
-"behavior.section.minimize" = "Minimize Options";
-"behavior.minimize_scope.title" = "Window Scope";
-"behavior.restore_all_minimized.title" = "Click Again to Restore All Minimized Windows";
+"behavior.hint.hide" = "Click the active app’s Dock icon to hide it. Click again to bring it back.";
+"behavior.hint.restore" = "Once all windows are minimized, click the Dock icon again to restore.";
+"behavior.minimize_rules" = "Minimize Options · App Rules Only (%@)";
+"behavior.restore_all_minimized.title" = "Restore All Windows on Next Click";
 "behavior.restore_all_minimized.subtitle" = "When all windows are minimized, click the Dock icon to restore them together.";
 "behavior.current_space_only.title" = "Current Desktop Only";
 "behavior.current_space_only.subtitle" = "macOS may switch desktops if the app has no windows here.";
 "behavior.fallback_hide.title" = "Hide App If Windows Can’t Minimize";
-"behavior.fallback_hide.subtitle" = "Applies to full-screen windows and other windows that can’t be minimized.";
+"behavior.fallback_hide.subtitle" = "Hide the app when a standard window can’t be minimized.";
 
 /* General Page */
-"general.section" = "General";
-"general.section.appearance" = "Menu Bar & Dock";
-"general.section.app" = "Application";
 "general.language.title" = "Language";
 "general.language.system" = "Follow System";
 "general.language.subtitle.system" = "System language is %@";
@@ -132,24 +128,21 @@
 "general.launch_at_login.pending" = "Awaiting approval. Turn off to cancel.";
 "general.launch_at_login.open" = "Open Login Items…";
 "general.launch_at_login.error" = "Can’t update Login Items. Move DockFlip to Applications. %@";
-"general.hide_menubar.subtitle.hotkey" = "Press %@ to open Settings.";
+"general.hide_menubar.subtitle.hotkey" = "Press %@ for Settings.";
 "general.hide_menubar.subtitle.no_hotkey" = "Reopen DockFlip from Applications or Spotlight.";
 "general.hide_menubar.subtitle.dock" = "Open Settings from the Dock.";
-"general.hide_menubar.subtitle.occupied" = "Shortcut unavailable. Open DockFlip from Applications or Spotlight.";
 "general.show_dock.title" = "Show in Dock";
 "general.show_dock.subtitle" = "Also show in the ⌘Tab app switcher.";
-"general.quit.title" = "Quit DockFlip";
 "general.quit.subtitle" = "Stop running and quit";
 "general.version" = "Version %@";
 
 /* Global Shortcut */
-"shortcuts.section.global" = "Global Shortcut";
-"shortcuts.global_settings.title" = "Open Settings";
-"shortcuts.global_settings.unset" = "Click “Not Set” to record a shortcut.";
-"shortcuts.placeholder.not_set" = "Not Set";
+"shortcuts.global_settings.title" = "Settings Shortcut";
+"shortcuts.placeholder.not_set" = "Record Shortcut…";
 "shortcuts.recording.combo" = "Press shortcut…";
 "shortcuts.recording.label" = "Record settings shortcut";
-"shortcuts.clear.global_hotkey" = "Clear global shortcut";
+"shortcuts.recording.enable" = "Recording a new shortcut enables it.";
+"shortcuts.clear.global_hotkey" = "Clear Shortcut";
 "shortcuts.modifier.none_compact" = "None";
 "shortcuts.modifier.none_display" = "No Modifier";
 
@@ -195,47 +188,52 @@
 "syskey.sym.area_clip" = "Copy Selection to Clipboard";
 "syskey.sym.screenshot_options" = "Screenshot Options";
 
-/* Permission Onboarding */
-"onboarding.system_settings_a11y" = "System Settings";
-"onboarding.authorized" = "Accessibility Enabled";
-"onboarding.drag_help" = "Drag DockFlip into the permission list in System Settings";
-"onboarding.title" = "Enable Accessibility for DockFlip";
-"onboarding.purpose" = "Click the active app’s Dock icon to hide it or minimize its windows.";
-"onboarding.steps" = "Turn on DockFlip in Privacy & Security → Accessibility. If it’s missing, drag the icon on the left into the list or click +.";
-"onboarding.steps.device_access" = "Turn on DockFlip in Device Control and Data Access. If it’s missing, drag the icon on the left into the list or click +.";
-"onboarding.open_settings" = "Open System Settings";
-"action.later" = "Not Now";
-"onboarding.configure" = "Set up Dock clicks without granting access";
-"onboarding.welcome.title" = "Welcome to DockFlip";
-"onboarding.welcome.subtitle" = "Click an active app’s Dock icon again to hide it or tuck its windows away.";
-"onboarding.feature1.title" = "One Click to Hide or Minimize";
-"onboarding.feature1.detail" = "Bring the familiar toggle-on-click rhythm to the macOS Dock without lifting a hand to shortcuts.";
-"onboarding.feature2.title" = "Per-App Rules & Smart Minimize";
-"onboarding.feature2.detail" = "Choose Hide, Minimize, Smart Minimize, or Native macOS behavior for each app individually.";
-"onboarding.feature3.title" = "Native Gestures Untouched";
-"onboarding.feature3.detail" = "Right-clicks, modifier clicks, long-press menus, and icon dragging pass straight through to macOS.";
-"onboarding.waiting" = "Waiting for Accessibility access…";
-"onboarding.authorized.detail" = "All set — DockFlip is ready in your menu bar.";
-"onboarding.reopen_settings" = "Open System Settings Again";
-"rules.inherit" = "Use Global";
-"rules.manage" = "Manage App Rules…";
-"rules.default.action" = "Default Dock Action";
-"rules.drop_hint" = "Tip: You can also drag .app icons directly onto this list.";
 "menu.copy_diagnostics" = "Copy Diagnostic Summary";
 
 "settings.show_menubar" = "Show in Menu Bar";
 "settings.reset.title" = "Restore DockFlip’s default settings?";
-"shortcuts.recording.cancel" = "Press Esc to cancel recording";
+"shortcuts.recording.cancel" = "Press Esc to cancel or Delete to clear the shortcut.";
 "reset.shortcuts.title" = "Reset shortcut?";
-"reset.shortcuts.message" = "Use %@ to open Settings. Other settings won’t change.";
+"reset.shortcuts.message" = "This enables %@ to open Settings. Other settings stay unchanged.";
 
 /* About */
 "tab.about" = "About";
-"about.summary" = "Hide an app or minimize its windows from the Dock.";
+"about.summary" = "Hide or minimize apps from the Dock.";
 "about.developer" = "Developer";
 "about.project" = "View on GitHub";
-"about.feedback" = "Help & Feedback";
+"about.feedback" = "Feedback";
 "about.question" = "Ask a Question";
 "about.feature" = "Suggest a Feature";
 "about.bug" = "Report a Bug";
-"about.public" = "Issues are public on GitHub. Leave out personal information.";
+"about.public" = "Feedback is public on GitHub. Omit personal information.";
+
+/* Permission Onboarding */
+"onboarding.welcome.title" = "Welcome to DockFlip";
+"onboarding.pane.device" = "Device Control and Data Access";
+"onboarding.pane.accessibility" = "Accessibility";
+"onboarding.open_settings" = "Allow in System Settings";
+"onboarding.opening" = "Opening System Settings…";
+"onboarding.reopen_settings" = "Reopen System Settings";
+"onboarding.drag_help" = "Drag DockFlip to the permission list in System Settings";
+"onboarding.turn_on" = "Turn on DockFlip in the list";
+"onboarding.drag.below" = "Missing? Drag this row up";
+"onboarding.drag.above" = "Missing? Drag this row down";
+"onboarding.drag.left" = "Missing? Drag right";
+"onboarding.drag.right" = "Missing? Drag left";
+"onboarding.add" = "Or click + below the list to add the app.";
+"onboarding.turn_on_short" = "Turn on DockFlip";
+"onboarding.path" = "Privacy & Security → %@";
+"onboarding.manual" = "Turn on DockFlip. If it’s missing, click + to add it.";
+"onboarding.running" = "DockFlip is on";
+"onboarding.confirm" = "Check that the switch is on.";
+"onboarding.cancel" = "Close permission guide";
+"onboarding.authorized" = "Access granted";
+"onboarding.paused" = "DockFlip is paused.";
+"onboarding.stopped" = "The input listener could not start. Try again.";
+"onboarding.finish" = "Get Started";
+"onboarding.resume" = "Resume";
+"onboarding.retry" = "Retry";
+"onboarding.welcome.subtitle" = "Click the active app’s Dock icon to hide it.\nClick again to bring its windows back.";
+"onboarding.minimize" = "Click the active app’s Dock icon to minimize its windows.";
+"onboarding.purpose" = "To detect Dock clicks and manage windows.";
+"onboarding.with_rules" = "Click the active app’s Dock icon to try your configured action.";

@@ -161,7 +161,7 @@ public final class DockClickDecisionEngine {
 
     // 24 MHz Mach 刻度和纳秒混用时，两端最多相差一个刻度。另计两端转换为
     // Double 秒的舍入误差。仅在判断边界时容差，保留原始时间戳和负时长检查。
-    private static func clockTolerance(_ start: TimeInterval, _ end: TimeInterval) -> TimeInterval {
+    static func clockTolerance(_ start: TimeInterval, _ end: TimeInterval) -> TimeInterval {
         1.0 / 24_000_000 + 2 * max(start.ulp, end.ulp)
     }
 

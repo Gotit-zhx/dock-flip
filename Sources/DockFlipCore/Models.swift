@@ -100,7 +100,7 @@ public struct ApplicationRule: Identifiable, Equatable, Codable, Sendable {
 
     // Foundation 返回 /var 或 /tmp，而进程有时报告带 /private 的同一条路径。
     // 这里不做磁盘 I/O，避免慢卷阻塞鼠标监听线程。
-    static func lookupPath(_ path: String) -> String {
+    public static func lookupPath(_ path: String) -> String {
         guard path.hasPrefix("/private/var/") || path.hasPrefix("/private/tmp/") else { return path }
         return String(path.dropFirst("/private".count))
     }

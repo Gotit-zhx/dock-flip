@@ -6,6 +6,7 @@ public enum MockTap {
     private static var active: Set<mach_port_t> = []
     private static var authorized = true
     private static var enableAllowed = true
+    private static var dragAllowed = true
     private static var attempts = 0
 
     public static var trusted: Bool {
@@ -17,13 +18,18 @@ public enum MockTap {
         set { lock.withLock { enableAllowed = newValue } }
     }
     public static var activationCount: Int { lock.withLock { attempts } }
+    public static var acceptsDrag: Bool {
+        get { lock.withLock { dragAllowed } }
+        set { lock.withLock { dragAllowed = newValue } }
+    }
     public static var activeCount: Int { lock.withLock { active.count } }
 
     static func tapCreate(
         tap: CGEventTapLocation, place: CGEventTapPlacement, options: CGEventTapOptions,
         eventsOfInterest: CGEventMask, callback: CGEventTapCallBack, userInfo: UnsafeMutableRawPointer?
     ) -> CFMachPort? {
-        CFMachPortCreate(nil, { _, _, _, _ in }, nil, nil)
+        if !acceptsDrag && eventsOfInterest & (1 << CGEventType.leftMouseDragged.rawValue) != 0 { return nil }
+        return CFMachPortCreate(nil, { _, _, _, _ in }, nil, nil)
     }
 
     static func tapEnable(tap: CFMachPort, enable: Bool) {

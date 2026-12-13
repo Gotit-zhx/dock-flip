@@ -50,7 +50,7 @@ private struct Failure: Error { let reason: String }
         throw Failure(reason: "Cannot load AppIcon.icns from preview bundle")
     }
     var masks = Set<[UInt8]>()
-    for status: MonitoringStatus in [.running, .paused, .stopped, .permissionNeeded] {
+    for status: MonitoringStatus in [.running, .paused, .stopped] {
         guard let icon = AppIconLoader.menuBarIcon(for: status), icon.isTemplate,
               icon.size == NSSize(width: 22, height: 18), icon.size.height <= NSStatusBar.system.thickness,
               let cg = icon.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
@@ -68,6 +68,63 @@ private struct Failure: Error { let reason: String }
         }
         print("PASS \(status) template \(icon.size.width)×\(icon.size.height) pt")
     }
+}
+
+private typealias AccessibleItem = (node: AnyObject, name: String, value: String?)
+
+@MainActor private func accessibilityItems(in root: NSView) -> [AccessibleItem] {
+    var seen = Set<ObjectIdentifier>()
+    var elements: [AccessibleItem] = []
+    func visit(_ node: AnyObject) {
+        guard seen.insert(ObjectIdentifier(node)).inserted else { return }
+        func text(_ selector: Selector) -> String? {
+            guard let object = node as? NSObject, object.responds(to: selector),
+                  let value = object.perform(selector)?.takeUnretainedValue() else { return nil }
+            return (value as? NSAttributedString)?.string ?? (value as? String)
+        }
+        let name = text(#selector(NSAccessibilityProtocol.accessibilityLabel))
+            ?? text(#selector(NSAccessibilityProtocol.accessibilityTitle)) ?? ""
+        elements.append((node, name, text(#selector(NSAccessibilityProtocol.accessibilityValue))))
+        for child in node.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
+    }
+    visit(root)
+    return elements
+}
+
+@MainActor private func verifyGeneral(_ view: SettingsWindowView) throws {
+    let keys = ["behavior.enable.title", "general.launch_at_login.title", "settings.show_menubar",
+                "general.show_dock.title", "shortcuts.global_settings.title"]
+    for hidden in [false, true] {
+        view.settings.hideStatusBarIcon = hidden
+        let content = VStack { view.generalSection }.frame(width: 630)
+            .environment(\.accessibilityEnabled, true)
+        let host = NSHostingController(rootView: content)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.view.fittingSize),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.contentViewController = host
+        defer { window.contentViewController = nil }
+        host.view.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
+        let elements = accessibilityItems(in: host.view)
+        for key in keys {
+            let label = L10n.string(key)
+            let choices = elements.filter { $0.name == label || $0.value == label }
+            guard choices.count == 1, choices[0].node.accessibilityRole?() == .checkBox else {
+                throw Failure(reason: "Missing or duplicate switch label \(key) in \(elements.map(\.name))")
+            }
+        }
+        let quit = elements.filter { $0.name == L10n.string("action.quit_app") }
+        guard quit.count == (hidden ? 1 : 0),
+              elements.contains(where: { $0.name == L10n.string("action.reset_all_defaults") + "…" }) else {
+            throw Failure(reason: "Unexpected footer actions in \(elements.map(\.name))")
+        }
+        guard let toggle = elements.first(where: { $0.name == L10n.string("settings.show_menubar") }),
+              toggle.node.accessibilityPerformPress?() == true, view.settings.hideStatusBarIcon != hidden else {
+            throw Failure(reason: "The labeled menu bar switch did not toggle via accessibility")
+        }
+    }
+    view.settings.hideStatusBarIcon = false
+    print("PASS five accessible switches and conditional Quit")
 }
 
 // A grouped Form can hide its virtual accessibility children offscreen. Host the same
@@ -91,7 +148,9 @@ private struct Failure: Error { let reason: String }
     }
     var opened = [URL]()
     let version = L10n.format("general.version", "1.2.3")
-    let view = VStack { AboutView(version: version) }.frame(width: 630)
+    // Menu items stay virtual until opened. Exercise the same links in the offscreen host.
+    let about = AboutView(version: version)
+    let view = VStack { about; about.feedbackLinks }.frame(width: 630)
         .environment(\.accessibilityEnabled, true)
         .environment(\.openURL, OpenURLAction { opened.append($0); return .handled })
     let host = NSHostingController(rootView: view)
@@ -101,24 +160,10 @@ private struct Failure: Error { let reason: String }
     defer { window.contentViewController = nil }
     host.view.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.08))
-    var seen = Set<ObjectIdentifier>()
+    let elements = accessibilityItems(in: host.view)
+    let labels = Set(elements.map(\.name) + elements.compactMap(\.value))
     var links = [String: AnyObject]()
-    var labels = Set<String>()
-    func visit(_ node: AnyObject) {
-        guard seen.insert(ObjectIdentifier(node)).inserted else { return }
-        func text(_ selector: Selector) -> String? {
-            guard let object = node as? NSObject, object.responds(to: selector),
-                  let value = object.perform(selector)?.takeUnretainedValue() else { return nil }
-            return (value as? NSAttributedString)?.string ?? (value as? String)
-        }
-        let name = text(#selector(NSAccessibilityProtocol.accessibilityLabel))
-            ?? text(#selector(NSAccessibilityProtocol.accessibilityTitle)) ?? ""
-        if node.accessibilityRole?() == .link { links[name] = node }
-        labels.insert(name)
-        if let value = text(#selector(NSAccessibilityProtocol.accessibilityValue)) { labels.insert(value) }
-        for child in node.accessibilityChildren?() ?? [] { visit(child as AnyObject) }
-    }
-    visit(host.view)
+    for element in elements where element.node.accessibilityRole?() == .link { links[element.name] = element.node }
     guard opened.isEmpty, links.count == expected.count, AboutLink.allCases.count == expected.count,
           labels.contains(version), labels.contains(L10n.string("about.public")) else {
         throw Failure(reason: "\(language) missing About version, public notice or links: \(labels)")
@@ -137,7 +182,7 @@ private struct Failure: Error { let reason: String }
 
 // A synchronous resize during @Published.willSet can select the new toolbar item
 // while laying out the old form. Check the rendered controls as well as the title.
-@MainActor private func verifyPane(_ window: NSWindow, tab: SettingsTab, emptyRules: Bool = false, trusted: Bool = true) throws {
+@MainActor private func verifyPane(_ window: NSWindow, tab: SettingsTab, emptyRules: Bool = false) throws {
     func descendants(_ view: NSView) -> [NSView] { view.subviews + view.subviews.flatMap(descendants) }
     guard let content = window.contentView, let toolbar = window.toolbar,
           toolbar.items.map(\.itemIdentifier) == SettingsTab.allCases.map(\.identifier),
@@ -150,21 +195,20 @@ private struct Failure: Error { let reason: String }
     }
     let controls = descendants(content)
     let switches = controls.filter { $0 is NSSwitch }.count
-    let master = trusted ? 1 : 0
     let matches: Bool
     switch tab {
-    case .behavior: matches = controls.contains { $0 is NSSegmentedControl }
-    case .rules: matches = switches == master && controls.contains { $0 is NSScrollView } != emptyRules
-    case .shortcuts: matches = switches == master + 1
-    case .general: matches = switches == master + 3
-    case .about: matches = switches == master && controls.contains { $0 is NSScrollView }
+    case .behavior:
+        matches = controls.contains { ($0 as? NSSegmentedControl)?.segmentCount == 3 }
+    case .rules: matches = switches == 0 && controls.contains { $0 is NSScrollView } != emptyRules
+    case .general: matches = switches == 5
+    case .about: matches = switches == 0 && controls.contains { $0 is NSScrollView }
     }
     if !matches { throw Failure(reason: "Stale content on \(tab.rawValue) pane") }
-    if tab == .behavior, let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
+    if tab != .rules, let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
        let document = scroll.documentView {
         let overflow = document.frame.height - scroll.contentView.bounds.height
-        print("  behavior form \(document.frame.height) / \(scroll.contentView.bounds.height) pt")
-        if overflow > 1 { throw Failure(reason: "Behavior form overflows by \(overflow) pt") }
+        print("  \(tab.rawValue) form \(document.frame.height) / \(scroll.contentView.bounds.height) pt")
+        if overflow > 1 { throw Failure(reason: "\(tab.rawValue) form overflows by \(overflow) pt") }
     }
 }
 
@@ -172,13 +216,17 @@ private struct Failure: Error { let reason: String }
     let suite = "DockFlipAppearance-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suite)!
     defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("shortcuts", forKey: "dockflip.selectedSettingsPane")
+    guard SettingsNavigationState(defaults: defaults).selectedTab == .general else {
+        throw Failure(reason: "Legacy shortcut pane did not move to General")
+    }
+    defaults.removeObject(forKey: "dockflip.selectedSettingsPane")
     let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: true)
     settings.appLanguage = language
     try verifyAbout(language)
     let login = LaunchAtLoginManager()
     let state = AppState(settings: settings, launchAtLogin: login, navigationDefaults: defaults)
     state.shortcutRecorder.attach(settings: settings, onSuspendGlobalHotKey: nil)
-    state.isAccessibilityTrusted = true
     state.isEventTapRunning = true
     let display = Display.shared
     let output = CommandLine.arguments[1]
@@ -246,15 +294,17 @@ private struct Failure: Error { let reason: String }
     let longName = language == "en" ? "Experimental Browser Tools — Community Edition (Beta Preview)"
                                     : "开发者专用调试浏览器（内部预览测试版）"
     let longURL = URL(fileURLWithPath: "/Applications/Other Apps/Experimental/\(longName).app", isDirectory: true)
-    let window = SettingsWindow(view: SettingsWindowView(appState: state, settings: settings,
-        launchAtLogin: login, navigation: state.navigation, recorder: state.shortcutRecorder))
+    let settingsView = SettingsWindowView(appState: state, settings: settings,
+        launchAtLogin: login, navigation: state.navigation, recorder: state.shortcutRecorder)
+    try verifyGeneral(settingsView)
+    let window = SettingsWindow(view: settingsView)
     window.isReleasedWhenClosed = false
     defer { window.close() }
     guard let frame = window.contentView?.superview else { throw Failure(reason: "Missing window frame") }
     if language == "zh-Hans" {
-        // Use AppKit to render the four real template images together for visual review.
-        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 160, height: 32))
-        for (index, status) in [MonitoringStatus.running, .paused, .permissionNeeded, .stopped].enumerated() {
+        // Use AppKit to render the three real template images together for visual review.
+        let strip = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 32))
+        for (index, status) in [MonitoringStatus.running, .paused, .stopped].enumerated() {
             let view = NSImageView(frame: NSRect(x: index * 40, y: 0, width: 40, height: 32))
             view.image = AppIconLoader.menuBarIcon(for: status)
             view.contentTintColor = .labelColor
@@ -264,12 +314,32 @@ private struct Failure: Error { let reason: String }
     }
     try capture("behavior-default", window: window, surface: frame)
     try verifyPane(window, tab: .behavior)
-    settings.flipAction = .minimize
-    settings.minimizeScope = .frontWindowOnly
+    // Go through the actual segmented control so this also verifies the SwiftUI binding.
+    func selectAction(_ index: Int) throws {
+        func findPicker(_ view: NSView) -> NSSegmentedControl? {
+            if let picker = view as? NSSegmentedControl { return picker }
+            return view.subviews.compactMap(findPicker).first
+        }
+        guard let picker = findPicker(frame), picker.segmentCount == 3 else {
+            throw Failure(reason: "Missing the three default actions")
+        }
+        picker.selectedSegment = index
+        guard picker.sendAction(picker.action, to: picker.target) else {
+            throw Failure(reason: "Default action picker did not send the selected value")
+        }
+    }
+    try selectAction(2)
+    guard settings.flipAction == .minimize && settings.minimizeScope == .frontWindowOnly else {
+        throw Failure(reason: "Front-window selection did not persist its scope")
+    }
     try capture("behavior-minimize", window: window, surface: frame)
     try verifyPane(window, tab: .behavior)
-    settings.flipAction = .hide
-    settings.minimizeScope = .allWindows
+    try selectAction(1)
+    guard DockFlipSettings(userDefaults: defaults).defaultBehavior == .minimizeAll else {
+        throw Failure(reason: "All-window selection did not persist")
+    }
+    try selectAction(0)
+    guard settings.flipAction == .hide else { throw Failure(reason: "Hide action did not persist") }
     state.navigation.selectedTab = .rules
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
     try capture("rules-empty", window: window, surface: frame)
@@ -293,21 +363,12 @@ private struct Failure: Error { let reason: String }
         try verifyPane(window, tab: end, emptyRules: true)
     }
     print("PASS \(language) \(tabs.count * (tabs.count + 1)) rapid toolbar actions and live language changes")
-    for paused in [true, false] {
-        settings.isEnabled = !paused
-        let menu = StatusPopoverViewController(settings: settings, isTrusted: true, isRunning: false,
-            onOpenSettings: {}, onOpenOnboarding: {}, onQuit: {})
-        try withExtendedLifetime(menu) {
-            try standalone(paused ? "menu-paused" : "menu-retry", menu.view, size: menu.preferredContentSize, appKit: true)
-        }
-    }
     for long in [false, true] {
         let suffix = long ? "-long" : ""
         if long {
             for url in apps { settings.removeApplicationRule(for: url) }
             settings.setApplicationRule(for: longURL, behavior: .managed)
             settings.flipAction = .minimize
-            state.isAccessibilityTrusted = false
             state.isEventTapRunning = false
             state.hotKeyRegistrationError = L10n.format("conflict.global_unchanged", "⌃⌥⇧⌘.")
             StubLoginService.mainApp.status = .requiresApproval
@@ -320,11 +381,28 @@ private struct Failure: Error { let reason: String }
             state.navigation.selectedTab = tab
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
             try capture(tab.rawValue + suffix, window: window, surface: frame)
-            try verifyPane(window, tab: tab, trusted: !long)
+            try verifyPane(window, tab: tab)
             guard SettingsNavigationState(defaults: defaults).selectedTab == tab else {
                 throw Failure(reason: "New window did not restore the selected pane")
             }
-            if tab == .shortcuts && !long {
+            if tab == .behavior && !long {
+                let collapsed = window.frame
+                state.navigation.showingMinimizeRules = true
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+                try capture("behavior-rules-expanded", window: window, surface: frame)
+                try verifyPane(window, tab: .behavior)
+                guard window.frame.height > collapsed.height, window.frame.maxY == collapsed.maxY else {
+                    throw Failure(reason: "Expanding rule options moved the toolbar or clipped the controls")
+                }
+                state.navigation.showingMinimizeRules = false
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+                guard window.frame == collapsed else { throw Failure(reason: "Rule options did not collapse") }
+            }
+            if tab == .general && !long {
+                settings.hideStatusBarIcon = true
+                try capture("general-hidden", window: window, surface: frame)
+                try verifyPane(window, tab: tab)
+                settings.hideStatusBarIcon = false
                 let saved = settings.settingsHotKey
                 state.shortcutRecorder.clearGlobalSettingsHotKey()
                 try capture("shortcut-unset", window: window, surface: frame)
@@ -334,16 +412,18 @@ private struct Failure: Error { let reason: String }
                 guard !state.shortcutRecorder.isRecordingGlobalHotKey else {
                     throw Failure(reason: "Disabling the shortcut left the recorder active")
                 }
-                try capture("shortcut-disabled", window: window, surface: frame)
                 settings.settingsHotKey = saved
+                try capture("shortcut-disabled", window: window, surface: frame)
+                state.shortcutRecorder.startRecording()
+                guard state.shortcutRecorder.isRecordingGlobalHotKey && !settings.enableSettingsHotKey else {
+                    throw Failure(reason: "Recording prematurely enabled the previous shortcut")
+                }
+                state.shortcutRecorder.stopRecording()
+                guard !settings.enableSettingsHotKey && settings.settingsHotKey == saved else {
+                    throw Failure(reason: "Cancelling did not keep the disabled shortcut")
+                }
                 settings.enableSettingsHotKey = true
             }
-        }
-        let menu = StatusPopoverViewController(settings: settings, isTrusted: !long, isRunning: !long,
-            onOpenSettings: {}, onOpenOnboarding: {}, onQuit: {})
-        menu.ruleTarget = long ? (longURL, longName) : (apps[4], "Preview")
-        try withExtendedLifetime(menu) {
-            try standalone("menu" + suffix, menu.view, size: menu.preferredContentSize, appKit: true)
         }
     }
     guard window.styleMask.contains(.resizable) else { throw Failure(reason: "Cannot resize settings") }
@@ -372,30 +452,35 @@ private struct Failure: Error { let reason: String }
     guide.contentViewController = host
     defer { guide.contentViewController = nil; guide.close() }
     try capture("permission", window: guide, surface: host.view)
-    onboarding.isAuthorized = true
+    onboarding.result = .init(action: .finish, detail: L10n.string("onboarding.welcome.subtitle"))
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
     try capture("authorized", window: guide, surface: host.view)
 
-    var authorize = 0, dismiss = 0
-    onboarding.isAuthorized = false
+    var authorize = 0
+    onboarding.result = nil
+    for compact in [false, true] {
+        onboarding.guide = .positioned(compact ? .right : .below)
+        onboarding.settingsBehind = compact
+        let testCard = Preview(display: display, content: PermissionGuide(model: onboarding, compact: compact))
+        let box = NSHostingView(rootView: testCard)
+        box.sizingOptions = []
+        try standalone(compact ? "auth-compact" : "auth-card", box,
+                       size: compact ? NSSize(width: 252, height: 182) : NSSize(width: 400, height: 138))
+    }
+    onboarding.guide = nil
     onboarding.onOpenSystemSettings = { authorize += 1 }
-    onboarding.onDismiss = { dismiss += 1 }
     guide.contentViewController = NSHostingController(rootView: PermissionSheetView(viewModel: onboarding)
         .environment(\.controlActiveState, .key))
     guide.contentView?.layoutSubtreeIfNeeded()
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-    for (chars, code) in [("\r", UInt16(36)), ("\u{1b}", UInt16(53))] {
-        guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    guard let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: guide.windowNumber,
-            context: nil, characters: chars, charactersIgnoringModifiers: chars,
-            isARepeat: false, keyCode: code) else { throw Failure(reason: "Missing key event") }
-        _ = guide.performKeyEquivalent(with: key)
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
-    }
-    guard authorize == 1 && dismiss == 1 else {
-        throw Failure(reason: "Guide Return/Escape dispatched \(authorize)/\(dismiss) times")
-    }
-    print("PASS \(language) permission guide Return and Escape")
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: false, keyCode: 36) else { throw Failure(reason: "Missing key event") }
+    _ = guide.performKeyEquivalent(with: key)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+    guard authorize == 1 else { throw Failure(reason: "Guide Return dispatched \(authorize) times") }
+    print("PASS \(language) permission guide Return")
 }
 
 MainActor.assumeIsolated {

@@ -3,16 +3,113 @@ import DockFlipCore
 import SwiftUI
 import UniformTypeIdentifiers
 
+extension DockFlipSettings {
+    // Keep existing stored preferences and use the same three names in Settings and App Rules.
+    var defaultBehavior: ApplicationBehavior {
+        get {
+            if flipAction == .hide { return .hide }
+            return minimizeScope == .allWindows ? .minimizeAll : .minimizeFront
+        }
+        set {
+            switch newValue {
+            case .hide:
+                if flipAction != .hide { flipAction = .hide }
+            case .minimizeAll, .minimizeFront:
+                let scope: MinimizeScope = newValue == .minimizeAll ? .allWindows : .frontWindowOnly
+                if minimizeScope != scope { minimizeScope = scope }
+                if flipAction != .minimize { flipAction = .minimize }
+            case .system, .managed:
+                break // Per-app only.
+            }
+        }
+    }
+}
+
 /// 仅在用户打开选择器时列出运行中的应用，不扫描磁盘上的应用。
 @MainActor
 private final class RuleEditor: ObservableObject {
     @Published var isPresented = false
     @Published var selectedApp: URL?
     private(set) var runningApps: [URL] = []
-    @Published var query = ""
+    @Published var query = "" {
+        didSet {
+            if let filteredPath { reveal(filteredPath) }
+        }
+    }
     @Published var runningQuery = ""
     @Published var revealPath: String?
-    var savedPath: String?
+    @Published var filteredPath: String?
+    @Published var droppedURLs = [URL]()
+    @Published var rejectedFiles = false
+    private var savedPath: String?
+    private var pendingApps = ArraySlice<URL>()
+
+    // A drop only queues choices. Existing rules are never overwritten by a batch drop.
+    func prepareDrop(in settings: DockFlipSettings) async {
+        let urls = droppedURLs
+        guard !urls.isEmpty else { return }
+        let (choices, invalid) = await Task.detached(priority: .userInitiated) {
+            var seen = Set<String>()
+            var invalid = false
+            let apps = urls.compactMap { url -> URL? in
+                guard url.isFileURL, ["", "localhost"].contains(url.host?.lowercased() ?? "") else {
+                    invalid = true
+                    return nil
+                }
+                let app = url.resolvingSymlinksInPath()
+                guard app.pathExtension.lowercased() == "app",
+                      Bundle(url: app)?.executableURL != nil else {
+                    invalid = true
+                    return nil
+                }
+                return seen.insert(ApplicationRule.lookupPath(app.path)).inserted ? app : nil
+            }
+            return (apps, invalid)
+        }.value
+        guard !Task.isCancelled, urls == droppedURLs else { return }
+        droppedURLs = []
+        guard !isPresented else { return }
+        rejectedFiles = invalid
+        filteredPath = nil
+        // Use the same lookup key as the event tap. A batch needs one pass and no disk access here.
+        let existing = Set(settings.applicationRules.map(\.path))
+        var existingPath: String?
+        pendingApps = choices.filter { url in
+            let path = ApplicationRule.lookupPath(url.path)
+            guard existing.contains(path) else { return true }
+            existingPath = existingPath ?? path
+            return false
+        }[...]
+        if let first = pendingApps.popFirst() {
+            show(first)
+        } else if let existingPath {
+            reveal(existingPath)
+        }
+    }
+
+    func choose(_ behavior: ApplicationBehavior?, for url: URL, in settings: DockFlipSettings) {
+        if let behavior {
+            settings.setApplicationRule(for: url, behavior: behavior)
+            savedPath = settings.applicationRule(for: url)?.path
+        } else {
+            settings.removeApplicationRule(for: url)
+        }
+        if let next = pendingApps.popFirst() {
+            selectedApp = next
+        } else {
+            isPresented = false
+        }
+    }
+
+    func reveal(_ path: String) {
+        let term = searchTerm(query)
+        if term.isEmpty || path.localizedStandardContains(term) {
+            filteredPath = nil
+            revealPath = path
+        } else {
+            filteredPath = path
+        }
+    }
 
     func show(_ url: URL? = nil) {
         if url == nil {
@@ -28,6 +125,8 @@ private final class RuleEditor: ObservableObject {
     }
 
     func clear() {
+        if let savedPath { reveal(savedPath) }
+        pendingApps = []
         runningApps.removeAll()
         runningQuery = ""
         savedPath = nil
@@ -35,14 +134,18 @@ private final class RuleEditor: ObservableObject {
     }
 
     func browse() {
+        guard let sheet = NSApp.keyWindow, isPresented else { return }
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.applicationBundle]
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.directoryURL = URL(fileURLWithPath: "/Applications", isDirectory: true)
         panel.prompt = L10n.string("rules.choose")
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        selectedApp = url.resolvingSymlinksInPath()
+        // Attach the file chooser to this rule sheet instead of running an app-wide modal loop.
+        panel.beginSheetModal(for: sheet) { [weak self] response in
+            guard response == .OK, let self, self.isPresented, let url = panel.url else { return }
+            self.selectedApp = url.resolvingSymlinksInPath()
+        }
     }
 }
 
@@ -50,17 +153,31 @@ struct ApplicationRulesView: View {
     @ObservedObject var settings: DockFlipSettings
     @StateObject private var editor = RuleEditor()
 
-    private var defaultBehavior: ApplicationBehavior {
-        if settings.flipAction == .hide { return .hide }
-        return settings.minimizeScope == .allWindows ? .minimizeAll : .minimizeFront
-    }
+    @ViewState private var dropTarget = false
+    @ViewState private var highlightedPath: String?
 
     private var addButton: some View {
-        Button { editor.show() } label: {
+        Button {
+            editor.rejectedFiles = false
+            editor.show()
+        } label: {
             Label(L10n.string("rules.add"), systemImage: "plus")
         }
         .keyboardShortcut("n", modifiers: .command)
+        .help(L10n.string("rules.drop_hint"))
         .buttonStyle(.bordered)
+        .disabled(!editor.droppedURLs.isEmpty)
+    }
+
+    @ViewBuilder private var dropHint: some View {
+        if editor.rejectedFiles {
+            Label(L10n.string("rules.drop_invalid"), systemImage: "exclamationmark.triangle")
+                .foregroundStyle(.primary)
+        } else if !editor.droppedURLs.isEmpty {
+            Text(L10n.string("rules.drop_checking"))
+        } else {
+            Text(L10n.string("rules.drop_hint"))
+        }
     }
 
     var body: some View {
@@ -73,30 +190,33 @@ struct ApplicationRulesView: View {
                         .accessibilityHidden(true)
                     Text(L10n.string("rules.empty.title"))
                         .font(.headline)
-                    Text(L10n.format("rules.empty.detail", defaultBehavior.title))
+                    Text(L10n.format("rules.empty.detail", settings.defaultBehavior.title))
                         .multilineTextAlignment(.center)
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     addButton.padding(.top, 4)
-                    Text(L10n.string("rules.drop_hint"))
+                    dropHint
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                    handleAppDrop(providers)
-                }
             } else {
                 HStack {
-                    Text(L10n.format("rules.list", String(settings.applicationRules.count)))
-                        .font(.headline)
+                    Text(L10n.format("rules.default", settings.defaultBehavior.title))
+                        .foregroundStyle(.secondary)
                     Spacer()
                     addButton
                 }
                 .padding(.horizontal, 10)
                 let rules = matchingApps(settings.applicationRules, query: editor.query, path: \.path)
-                RuleSearch(query: $editor.query, count: settings.applicationRules.count, isEmpty: rules.isEmpty)
+                let duplicates = duplicateNames(settings.applicationRules.lazy.map(\.path))
+                RuleSearch(query: $editor.query, count: settings.applicationRules.count,
+                           isEmpty: rules.isEmpty && editor.filteredPath == nil)
+                if editor.filteredPath != nil {
+                    Button(L10n.string("rules.search.reveal")) { editor.query = "" }
+                    .buttonStyle(.link)
+                }
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -105,7 +225,8 @@ struct ApplicationRulesView: View {
                                     if rule.id != rules.first?.id {
                                         Divider().padding(.horizontal, 10)
                                     }
-                                    ruleRow(rule)
+                                    ruleRow(rule, showFolder: duplicates.contains(rule.url.lastPathComponent.lowercased()))
+                                        .background(highlightedPath == rule.id ? Color.accentColor.opacity(0.13) : .clear)
                                 }
                                 .id(rule.id)
                             }
@@ -116,75 +237,55 @@ struct ApplicationRulesView: View {
                     .task(id: editor.revealPath) {
                         guard let id = editor.revealPath else { return }
                         proxy.scrollTo(id, anchor: .center)
+                        highlightedPath = id
                         editor.revealPath = nil
                     }
+                    .task(id: highlightedPath) {
+                        guard highlightedPath != nil else { return }
+                        do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
+                        highlightedPath = nil
+                    }
                 }
-                Text(L10n.format("rules.default", defaultBehavior.title) + " " + L10n.string("rules.drop_hint"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
+                if editor.rejectedFiles || !editor.droppedURLs.isEmpty {
+                    dropHint
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 10)
+                }
             }
         }
         .padding(20)
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            handleAppDrop(providers)
-        }
-        .task(id: settings.applicationRules.isEmpty) {
-            if settings.applicationRules.isEmpty { editor.query = "" }
-        }
-        .sheet(isPresented: $editor.isPresented, onDismiss: {
-            if let path = editor.savedPath {
-                let term = searchTerm(editor.query)
-                if !term.isEmpty && !path.localizedStandardContains(term) { editor.query = "" }
-                editor.revealPath = path
+        .contentShape(Rectangle())
+        .overlay {
+            if dropTarget {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(8).allowsHitTesting(false)
             }
-            editor.clear()
-        }) {
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            guard !urls.isEmpty, !editor.isPresented, editor.droppedURLs.isEmpty else { return false }
+            editor.droppedURLs = urls
+            return true
+        } isTargeted: { dropTarget = $0 }
+        .task(id: editor.droppedURLs) { await editor.prepareDrop(in: settings) }
+        .task(id: settings.applicationRules.isEmpty) {
+            if settings.applicationRules.isEmpty {
+                editor.filteredPath = nil
+                editor.query = ""
+            }
+        }
+        .sheet(isPresented: $editor.isPresented, onDismiss: { editor.clear() }) {
             RuleSelectionSheet(editor: editor, settings: settings)
         }
     }
 
-    private func handleAppDrop(_ providers: [NSItemProvider]) -> Bool {
-        var accepted = false
-        for provider in providers where provider.canLoadObject(ofClass: URL.self) {
-            accepted = true
-            _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                guard let url, url.isFileURL, url.pathExtension.lowercased() == "app" else { return }
-                Task { @MainActor in
-                    let resolved = url.resolvingSymlinksInPath()
-                    if settings.applicationRule(for: resolved) == nil {
-                        settings.setApplicationRule(for: resolved, behavior: defaultBehavior)
-                    }
-                    editor.revealPath = resolved.path
-                }
-            }
-        }
-        return accepted
-    }
-
-    private func ruleRow(_ rule: ApplicationRule) -> some View {
+    private func ruleRow(_ rule: ApplicationRule, showFolder: Bool) -> some View {
         HStack(spacing: 10) {
-            Button { editor.show(rule.url) } label: {
-                RuleAppLabel(url: rule.url)
+            RuleAppLabel(url: rule.url, showFolder: showFolder)
+            RuleActionPicker(url: rule.url, behavior: rule.behavior) { behavior in
+                if let behavior { settings.setApplicationRule(for: rule.url, behavior: behavior) }
+                else { settings.removeApplicationRule(for: rule.url) }
             }
-            .buttonStyle(.plain)
-            .accessibilityHint(L10n.string("rules.details"))
-            Picker(L10n.format("rules.action", rule.url.deletingPathExtension().lastPathComponent), selection: Binding(
-                get: { rule.behavior },
-                set: { settings.setApplicationRule(for: rule.url, behavior: $0) }
-            )) {
-                ForEach(ApplicationBehavior.allCases) { behavior in
-                    if behavior != .managed || rule.path != Bundle.main.bundleURL.path {
-                        Text(behavior.title).tag(behavior)
-                    }
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: 146)
-            .help(rule.behavior.subtitle)
-            .accessibilityHint(rule.path)
 
             let remove = L10n.format("rules.remove", rule.url.deletingPathExtension().lastPathComponent)
             Button {
@@ -200,8 +301,36 @@ struct ApplicationRulesView: View {
             .accessibilityHint(rule.path)
             .help(remove)
         }
+        // Reserve the second line while checking missing apps off the main thread.
+        // ScrollViewReader then scrolls to the same offset before and after icons load.
+        .frame(minHeight: 34)
         .padding(.horizontal, 10)
-        .padding(.vertical, 9)
+        .padding(.vertical, 7)
+    }
+}
+
+/// Existing and running apps use the same menu. Opening it never pins the current default.
+private struct RuleActionPicker: View {
+    let url: URL
+    let behavior: ApplicationBehavior?
+    let choose: (ApplicationBehavior?) -> Void
+
+    var body: some View {
+        Picker(L10n.format("rules.action", url.deletingPathExtension().lastPathComponent),
+               selection: Binding(get: { behavior }, set: choose)) {
+            Text(L10n.string("rules.inherit")).tag(nil as ApplicationBehavior?)
+            Divider()
+            ForEach(ApplicationBehavior.allCases) { option in
+                if option != .managed || url.path != Bundle.main.bundleURL.path {
+                    Text(option.title).tag(Optional(option))
+                }
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .frame(width: 146)
+        .help(behavior?.subtitle ?? url.path)
+        .accessibilityHint(url.path)
     }
 }
 
@@ -224,66 +353,41 @@ private struct RuleSelectionSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let url = editor.selectedApp {
-                let currentBehavior = settings.applicationRule(for: url)?.behavior
+                let path = ApplicationRule.lookupPath(url.path)
+                let currentBehavior = settings.applicationRules.first { $0.path == path }?.behavior
                 RuleAppLabel(url: url, showFullPath: true)
+                    .id(url)
                 Divider()
-                ForEach(ApplicationBehavior.allCases) { behavior in
-                    let selected = currentBehavior == behavior
-                    let unavailable = behavior == .managed && url.path == Bundle.main.bundleURL.path
-                    Button {
-                        settings.setApplicationRule(for: url, behavior: behavior)
-                        editor.savedPath = settings.applicationRule(for: url)?.path
-                        editor.isPresented = false
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: behavior.symbol)
-                                .font(.title3)
-                                .frame(width: 24)
-                                .foregroundStyle(.secondary)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(behavior.title).fontWeight(.medium)
-                                Text(unavailable ? L10n.string("rules.managed.self") : behavior.subtitle)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                            Spacer(minLength: 0)
-                            if selected {
-                                Image(systemName: "checkmark")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(Color.accentColor)
-                                    .accessibilityHidden(true)
-                            }
+                ScrollView {
+                    VStack(spacing: 12) {
+                        choice(nil, for: url, selected: currentBehavior == nil)
+                        ForEach(ApplicationBehavior.allCases) { behavior in
+                            choice(behavior, for: url, selected: currentBehavior == behavior,
+                                   unavailable: behavior == .managed && url.path == Bundle.main.bundleURL.path)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .disabled(unavailable)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .padding(.horizontal, 4)
                 }
+                .id(url)
             } else {
                 Text(L10n.string("rules.running")).font(.headline)
                 if editor.runningApps.isEmpty {
                     Text(L10n.string("rules.no_running")).foregroundStyle(.secondary)
                 } else {
                     let apps = matchingApps(editor.runningApps, query: editor.runningQuery, path: \.path)
+                    let duplicates = duplicateNames(editor.runningApps.lazy.map(\.path))
+                    let behaviors = Dictionary(uniqueKeysWithValues: settings.applicationRules.map { ($0.path, $0.behavior) })
                     RuleSearch(query: $editor.runningQuery, count: editor.runningApps.count, isEmpty: apps.isEmpty)
                     ScrollView {
                         LazyVStack(spacing: 9) {
                             ForEach(apps, id: \.path) { url in
-                                Button {
-                                    editor.selectedApp = url.resolvingSymlinksInPath()
-                                } label: {
-                                    HStack {
-                                        RuleAppLabel(url: url)
-                                        Image(systemName: "chevron.right")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
+                                HStack(spacing: 10) {
+                                    RuleAppLabel(url: url, showFolder: duplicates.contains(url.lastPathComponent.lowercased()))
+                                    RuleActionPicker(url: url, behavior: behaviors[ApplicationRule.lookupPath(url.path)]) {
+                                        editor.choose($0, for: url, in: settings)
                                     }
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .frame(minHeight: 34)
                             }
                         }
                         .padding(10)
@@ -296,17 +400,60 @@ private struct RuleSelectionSheet: View {
             HStack {
                 if editor.selectedApp == nil {
                     Button(L10n.string("rules.browse")) { editor.browse() }
+                        .keyboardShortcut("o", modifiers: .command)
                 } else if !editor.runningApps.isEmpty {
-                    Button(L10n.string("rules.change_app")) { editor.show() }
+                    Button(L10n.string("rules.change_app")) { editor.selectedApp = nil }
                 }
                 Spacer()
-                Button(L10n.string("rules.cancel")) { editor.isPresented = false }
+                Button(L10n.string("rules.cancel"), role: .cancel) { editor.isPresented = false }
                     .keyboardShortcut(.cancelAction)
             }
         }
         .padding(20)
         .frame(width: 420, height: 404)
     }
+
+    private func choice(_ behavior: ApplicationBehavior?, for url: URL, selected: Bool, unavailable: Bool = false) -> some View {
+        Button { editor.choose(behavior, for: url, in: settings) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: behavior?.symbol ?? "arrow.uturn.backward")
+                    .frame(width: 24)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(behavior?.title ?? L10n.format("rules.inherit_action", settings.defaultBehavior.title))
+                        .fontWeight(.medium)
+                    if let behavior {
+                        Text(unavailable ? L10n.string("rules.managed.self") : behavior.subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+                if selected {
+                    Image(systemName: "checkmark")
+                        .foregroundStyle(Color.accentColor)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(minHeight: 22)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(unavailable)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private func duplicateNames(_ paths: some Sequence<String>) -> Set<String> {
+    var seen = Set<String>()
+    var duplicates = Set<String>()
+    for path in paths {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        if !seen.insert(name).inserted { duplicates.insert(name) }
+    }
+    return duplicates
 }
 
 private func searchTerm(_ query: String) -> String {
@@ -375,12 +522,17 @@ private struct RuleSearch: View {
 private struct RuleAppLabel: View {
     let url: URL
     var showFullPath = false
+    var showFolder = false
     @StateObject private var info = AppInfo()
 
     @MainActor
     private final class AppInfo: ObservableObject {
         enum Status { case loading, installed(NSImage), missing }
         @Published private(set) var status = Status.loading
+        var isMissing: Bool {
+            if case .missing = status { return true }
+            return false
+        }
         private var request: Operation?
 
         // 慢卷可能阻塞文件查询。限制并发，避免快速滚动时创建大量工作线程。
@@ -418,7 +570,6 @@ private struct RuleAppLabel: View {
     }
 
     var body: some View {
-        let folder = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
         HStack(spacing: 10) {
             Group {
                 switch info.status {
@@ -447,10 +598,13 @@ private struct RuleAppLabel: View {
                             .foregroundStyle(Color(nsColor: .systemOrange))
                             .fixedSize()
                     }
-                    Text(showFullPath ? url.path : folder)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(showFullPath ? 2 : 1)
-                        .truncationMode(.middle)
+                    if showFullPath || showFolder || info.isMissing {
+                        let folder = (url.deletingLastPathComponent().path as NSString).abbreviatingWithTildeInPath
+                        Text(showFullPath ? url.path : folder)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(showFullPath ? 2 : 1)
+                            .truncationMode(.middle)
+                    }
                 }
                 .font(.subheadline)
             }

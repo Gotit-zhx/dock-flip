@@ -105,8 +105,64 @@ private struct Failure: Error { let message: String }
     let urls = ["/System/Library/CoreServices/Finder.app", "/System/Applications/Notes.app",
                 "/System/Applications/TextEdit.app", "/System/Applications/Calculator.app",
                 "/System/Applications/Preview.app"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-    try check(L10n.string("rules.search.clear") == (language == "en" ? "Clear Search" : "清空搜索"), "locale")
+    try check(L10n.string("rules.search.clear") == (language == "en" ? "Clear Filter" : "清除筛选"), "locale")
     _ = try snapshot("empty")
+
+    // Exercise the drop handler with local fixtures, without posting events or opening any applications.
+    func drop(_ files: [URL]) throws {
+        editor.droppedURLs = files
+        Task { await editor.prepareDrop(in: settings) }
+        let timeout = Date(timeIntervalSinceNow: 2)
+        while !editor.droppedURLs.isEmpty && Date() < timeout {
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        }
+        try check(editor.droppedURLs.isEmpty, "drop timed out")
+    }
+    let invalidApp = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        .appendingPathComponent("Empty.app", isDirectory: true)
+    try FileManager.default.createDirectory(at: invalidApp, withIntermediateDirectories: true)
+    try drop([invalidApp, URL(fileURLWithPath: "/System/Applications"), URL(string: "https://example.org/Fake.app")!])
+    try check(editor.rejectedFiles && !editor.isPresented && settings.applicationRules.isEmpty, "invalid drop")
+    try drop([urls[1], urls[1], urls[2]])
+    try check(!editor.rejectedFiles && editor.isPresented && editor.selectedApp?.path == urls[1].path
+              && settings.applicationRules.isEmpty, "drop should not pin the default")
+    editor.choose(nil, for: urls[1], in: settings)
+    try check(editor.selectedApp?.path == urls[2].path && settings.applicationRules.isEmpty,
+              "deduplicate and follow default")
+    editor.choose(.minimizeFront, for: urls[2], in: settings)
+    editor.clear()
+    try check(!editor.isPresented && settings.applicationRules.count == 1
+              && settings.applicationRule(for: urls[2])?.behavior == .minimizeFront, "explicit choice")
+    editor.revealPath = nil
+    editor.query = "no-match"
+    try drop([urls[2]])
+    try check(!editor.isPresented && editor.filteredPath == urls[2].path && editor.query == "no-match"
+              && settings.applicationRules.count == 1, "existing filtered rule")
+    editor.query = ""
+    try check(editor.filteredPath == nil && editor.revealPath == urls[2].path, "clear and reveal")
+    editor.revealPath = nil
+    editor.useRunningFixtures(urls)
+    editor.isPresented = true
+    try check(editor.selectedApp == nil, "running picker unexpectedly opened a detail pane")
+    editor.choose(nil, for: urls[2], in: settings)
+    editor.clear()
+    try check(!editor.isPresented && settings.applicationRules.isEmpty, "follow default removes an existing rule")
+    editor.useRunningFixtures(urls)
+    editor.isPresented = true
+    _ = try snapshot("running", picker: true)
+    try check(settings.applicationRules.isEmpty, "opening the running picker pinned the default")
+    editor.choose(.hide, for: urls[1], in: settings)
+    try check(!editor.isPresented && editor.selectedApp == nil
+              && settings.applicationRule(for: urls[1])?.behavior == .hide,
+              "running apps should accept an explicit rule in place")
+    editor.clear()
+    settings.removeApplicationRule(for: urls[1])
+    try drop([urls[1]])
+    editor.isPresented = false
+    editor.clear()
+    try check(settings.applicationRules.isEmpty, "cancelled drop must not save a rule")
+    try check(duplicateNames(["/One/A.app", "/Two/a.app", "/One/B.app"]) == ["a.app"], "same-name apps")
+    print("PASS \(language) \(mode) · drop, cancel, inheritance, existing rule, filters and invalid files")
     for (url, behavior) in zip(urls, ApplicationBehavior.allCases) {
         settings.setApplicationRule(for: url, behavior: behavior)
     }

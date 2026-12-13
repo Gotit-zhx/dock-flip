@@ -35,6 +35,12 @@ for pause in [true, false] {
     compare(stopped(), "pause=\(pause) cancelled thread exits before entering loop")
 }
 
+MockTap.acceptsDrag = false
+compare(!service.start() && !service.isRunning && MockTap.activeCount == 0,
+        "a missing drag tap never leaves an active click interceptor")
+MockTap.acceptsDrag = true
+service.stop()
+compare(stopped(), "failed drag tap leaves no worker or timer")
 let before = MockTap.activationCount
 let starts = DispatchGroup()
 let success = DispatchSemaphore(value: 0)

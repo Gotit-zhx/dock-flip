@@ -21,12 +21,20 @@ public final class MinimizedWindowSpaceRegistry {
         let batch: ManagedBatch
     }
 
+    /// 未收到写入回执，只能在下一次独立发现该窗口后用于排序。
+    struct OrderHint {
+        let id: CGWindowID
+        let element: AXUIElement
+        let space: UInt64
+    }
+
     private struct Entry {
         let windowID: CGWindowID?
         let element: AXUIElement?
         let spaceID: UInt64?
         let timestamp: TimeInterval
         let managedBatch: ManagedBatch?
+        let unconfirmedInFront: [OrderHint]
 
         func matches(windowID: CGWindowID?, element: AXUIElement?) -> Bool {
             if let id = self.windowID, let windowID { return id == windowID }
@@ -109,12 +117,15 @@ public final class MinimizedWindowSpaceRegistry {
         pid: pid_t,
         frontToBack: [(windowID: CGWindowID?, element: AXUIElement?, spaceID: UInt64?)],
         timestamp: TimeInterval? = nil,
-        managedBatch: ManagedBatch? = nil
+        managedBatch: ManagedBatch? = nil,
+        unconfirmedInFront: [CGWindowID: [OrderHint]] = [:]
     ) {
         guard pid > 0, !frontToBack.isEmpty else { return }
         let now = timestamp ?? (Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000.0)
-        let incoming = frontToBack.map {
-            Entry(windowID: $0.windowID, element: $0.element, spaceID: $0.spaceID, timestamp: now, managedBatch: managedBatch)
+        let incoming = frontToBack.map { window in
+            Entry(windowID: window.windowID, element: window.element, spaceID: window.spaceID,
+                  timestamp: now, managedBatch: managedBatch,
+                  unconfirmedInFront: window.windowID.flatMap { unconfirmedInFront[$0] } ?? [])
         }
 
         os_unfair_lock_lock(&lock)
@@ -211,8 +222,20 @@ public final class MinimizedWindowSpaceRegistry {
         snapshot(for: pid).first { $0.matches(windowID: windowID, element: element) }?.spaceID
     }
 
-    internal func recordedElements(for pid: pid_t, in spaces: Set<UInt64>? = nil) -> [AXUIElement] {
-        snapshot(for: pid).compactMap { $0.belongs(to: spaces) ? $0.element : nil }
+    func restoreOrder(
+        for pid: pid_t, in spaces: Set<UInt64>?, validate: (OrderHint) -> Bool
+    ) -> [AXUIElement] {
+        let entries = snapshot(for: pid)
+        var order: [AXUIElement] = []
+        order.reserveCapacity(entries.count)
+        for entry in entries where entry.belongs(to: spaces) {
+            // 提示按写入顺序（从后往前）保存，随同批已确认的邻窗一起清除。
+            for hint in entry.unconfirmedInFront.reversed() where validate(hint) {
+                order.append(hint.element)
+            }
+            if let element = entry.element { order.append(element) }
+        }
+        return order
     }
 
     public func recordedWindowIDs(for pid: pid_t, in activeSpaceIDs: Set<UInt64>) -> [CGWindowID] {

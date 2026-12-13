@@ -54,24 +54,19 @@ sed -e 's/com\.dockflip\.app/local.firstlaunch/g' \
     -e '/NSApp.activate(ignoringOtherApps: true)/d' \
     -e '/NSRunningApplication.current.activate(options:/d' \
     -e '/^    private func syncStatusItemVisibility(/,/^    }$/c\
-    private func syncStatusItemVisibility(hide: Bool) { Trial.statusVisible = !hide }
+    private func syncStatusItemVisibility(hide: Bool) { Trial.statusVisible = isAccessibilityTrusted && !hide }
 ' \
     -e '/^    private func setupStatusItem()/,/^    }$/d' \
-    -e '/^    private func installPopoverOutsideClickMonitor()/,/^    }$/c\
-    private func installPopoverOutsideClickMonitor() { fatalError("unexpected outside click monitor") }
-' \
     -e 's/window.makeKeyAndOrderFront(nil)/Trial.present(window)/g' \
     -e '/window.orderFrontRegardless()/d' \
     "$ui/AppDelegate.swift" > Delegate.swift
 sed -e '/NSApp.activate(ignoringOtherApps: true)/d' \
     -e 's/window.makeKeyAndOrderFront(nil)/Trial.present(window)/' \
     -e '/orderFrontRegardless()/d' \
+    -e 's/window.orderFront(nil)/Trial.present(window)/' \
     -e 's/permissionWindow?.isVisible ?? false/permissionWindow != nil \&\& !Trial.hidden/' \
     -e 's/NSWorkspace.shared.open(/Trial.open(/g' \
     -e 's/NSAccessibility.post(/Trial.announce(/' \
-    -e '/^    private func findSystemSettingsWindowCocoaRect()/,/^    }$/c\
-    private func findSystemSettingsWindowCocoaRect() -> CGRect? { nil }
-' \
     "$ui/PermissionOnboardingController.swift" >> Delegate.swift
 if grep -Eq 'SMAppService|RegisterEventHotKey|UnregisterEventHotKey|NSApp\.activate|NSApp\.setActivationPolicy|\.makeKeyAndOrderFront|orderFrontRegardless|NSAccessibility\.post|NSWorkspace.shared.open|addGlobalMonitorForEvents|DistributedNotificationCenter|NSStatusBar.system.statusItem|com\.dockflip\.app' Delegate.swift Login.swift HotKeys.swift; then
     echo "Review FirstLaunch adapters before touching system services." >&2
@@ -80,12 +75,12 @@ fi
 cat "$here/Probe.swift" >> Delegate.swift
 swiftc -module-cache-path "$SWIFT_MODULE_CACHE_PATH" -parse-as-library -I . -L . -lDockFlipCore Delegate.swift Login.swift HotKeys.swift \
     "$here"/../Interaction/{Report,Settings/ServiceStubs}.swift \
-    "$ui"/{AboutView,ApplicationRulesView,DesignComponents,SettingsPopoverView,SettingsWindowView,ShortcutRecorderComponents,WelcomeArtworkView}.swift \
+    "$ui"/{AboutView,ApplicationRulesView,DesignComponents,PermissionGuide,SettingsWindowView,ShortcutRecorderComponents,WelcomeArtworkView}.swift \
     -o "$app/MacOS/Probe"
 
 # Relaunch is a new process reading the random disposable bundle's defaults.
 failed=0
-for scenario in first locked grant silent-revoke dismiss hidden hide-success configure manual quit upgrade relaunch damaged conflict; do
+for scenario in first locked grant card paused reopen silent-revoke dismiss hidden hide-success about close quit upgrade relaunch damaged conflict; do
     case "$scenario" in
         first|hidden|relaunch) "$app/MacOS/Probe" "$scenario" || failed=1 ;;
         *) "$app/MacOS/Probe" "$scenario" --open-settings || failed=1 ;;

@@ -717,6 +717,30 @@ DispatchQueue.global().async {
     check("W-Q04 no visible progress, leave uncertain restore pending",
           s.interruptedReads == 1 && s.animationPolls == 1 && s.calls == ["res(502)", "res(501)"]
               && registry.recordedWindowIDs(for: pid, in: [5]) == [503])
+    // A 400 ms AX read can outlast both visibility transitions. Seeing both
+    // confirmed restores on the first snapshot warrants re-reading, never a blind write.
+    prepareInterruptedRead(restoring: true)
+    s.animationFrames = [[501, 502]]
+    let settledRestore = restoreManaged()
+    check("W-Q04a settled before first poll, recheck the last managed window",
+          s.interruptedReads == 2 && s.animationPolls == 1 && s.calls == ["res(502)", "res(501)", "res(503)"]
+              && s.minimized == [801] && s.focus == [503] && settledRestore.expectedFrontWindow.map(id) == 503)
+    prepareInterruptedRead(restoring: true)
+    s.animationFrames = [[501, 502]]
+    restoreManaged {
+        if s.animationPolls > 0 { s.modal.insert(503) }
+        return true
+    }
+    check("W-Q04b settled before first poll, dialog still vetoes restore",
+          s.interruptedReads == 2 && s.calls == ["res(502)", "res(501)"] && s.minimized == [503, 801])
+    prepareInterruptedRead(restoring: true)
+    s.animationFrames = [[501, 502]]
+    restoreManaged {
+        if s.animationPolls > 0 { s.active = [8] }
+        return true
+    }
+    check("W-Q04c settled before first poll, Space change vetoes retry and focus",
+          s.interruptedReads == 1 && s.calls == ["res(502)", "res(501)"] && s.focus.isEmpty)
     prepareInterruptedRead(restoring: false)
     s.animationFrames = [[501, 503], [502, 503]]
     minimizeManaged()
@@ -877,6 +901,55 @@ s.failShortReads = true
 let uncertainWrites = minimizeManaged()
 check("W-R03 unconfirmed first write disables further verification in this batch",
       s.shortReads == [504] && uncertainWrites?.minimizedAXWindows.map(id) == [502, 503, 505] && !s.hidden)
+
+// A real 20-window batch lost the last AX reply and its short readback. The next
+// scan can confirm what actually minimized, even when AX returns a different order.
+func prepareLostReply(_ target: UInt32 = 501, applied: Bool = true) {
+    reset()
+    s.windows = Array(501...520)
+    s.focused = 501
+    for window in s.windows { s.spaces[window] = [5] }
+    s.failures[target] = .cannotComplete
+    s.appliedBeforeTimeout = applied ? [target] : []
+    s.failShortReads = true
+    minimize()
+    s.failures = [:]
+    s.failShortReads = false
+}
+prepareLostReply()
+check("W-U01 lost reply does not count as success, space evidence or managed ownership",
+      s.shortReads == [501] && s.calls.count == 20 && s.calls.last == "timeout(501)"
+          && registry.recordedWindowIDs(for: pid, in: [5]) == Array(s.windows.dropFirst())
+          && registry.recordedSpaceID(for: pid, windowID: 501) == nil && !registry.hasManagedWindows(pid: pid))
+let originalOrder = s.windows.reversed().map { "res(\($0))" }
+s.windows.reverse()
+let recoveredFront = restore()
+check("W-U02 recover the original front once all 20 minimized windows are visible to AX",
+      s.calls == originalOrder && s.focus == [501] && recoveredFront.expectedFrontWindow.map(id) == 501)
+prepareLostReply(511)
+s.calls = []
+restore()
+check("W-U03 a missing reply in the middle of a batch preserves both neighbors",
+      s.calls == originalOrder && s.focus == [501])
+prepareLostReply(applied: false)
+s.calls = []
+restore()
+check("W-U04 a failed write cannot insert a visible window into the next restore",
+      s.calls == Array(originalOrder.dropLast()) && s.focus == [502])
+prepareLostReply()
+s.calls = []
+s.windowIDs[501] = 701
+s.spaces[701] = [5]
+restore(false)
+check("W-U05 a reused AX element with a new window number cannot take focus",
+      s.calls == ["res(502)"] && s.focus == [502])
+prepareLostReply()
+s.calls = []
+s.active = [5, 8]
+s.spaces[501] = [8]
+restore(false)
+check("W-U06 moving to the other display invalidates the uncertain window's original rank",
+      s.calls == ["res(502)"] && s.focus == [502])
 
 // The active desktop may remain unchanged while a single window moves.
 reset()

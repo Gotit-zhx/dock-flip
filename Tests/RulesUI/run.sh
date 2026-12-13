@@ -21,5 +21,5 @@ swiftc -emit-library -emit-module -module-name DockFlipCore -o "$work/libDockFli
 
 # Same-file extensions inject a private editor. No app delegate, login items or global event hooks.
 cat "$sources/DockFlip/ApplicationRulesView.swift" "$here/Smoke.swift" > main.swift
-swiftc -I . -L . -lDockFlipCore main.swift -o smoke
+swiftc -I . -L . -lDockFlipCore "$sources/DockFlip/DesignComponents.swift" main.swift -o smoke
 ./smoke "$output"

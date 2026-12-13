@@ -181,6 +181,71 @@ for (device, ms, jitter) in [("trackpad tap", 12, 0.0), ("mouse", 80, 1.0), ("tr
         t.probe(.leftMouseUp, 100 + jitter, at: start + UInt64(ms) * 1_000_000)
     }
 }
+// Construct local Quartz events with different source states. They are not device
+// recordings; posting, hardware button reads and Dock hit testing are all stubbed.
+let hidSource = CGEventSource(stateID: .hidSystemState)!
+let sessionSource = CGEventSource(stateID: .combinedSessionState)!
+let privateSource = CGEventSource(stateID: .privateState)!
+for (label, source) in [("HID", hidSource), ("session", sessionSource), ("private", privateSource)] {
+    run("C08 \(label) unnumbered tap", expected: "flip-9123-minimize-true", delivery: []) { tap, _, _ in
+        tap.probe(.leftMouseDown, source: source)
+        tap.probe(.leftMouseUp, source: source)
+    }
+    run("C08 \(label) diagonal drag hands back the original down", delivery: ["replay-1", "pass-6", "pass-2"]) { tap, _, _ in
+        tap.probe(.leftMouseDown, number: 91, source: source)
+        tap.probe(.leftMouseDragged, 110, number: 91, y: 110, source: source)
+        tap.probe(.leftMouseUp, number: 91, source: source)
+    }
+    run("C08 \(label) long press stays native", delivery: ["replay-1", "pass-2"]) { tap, _, _ in
+        let now = DispatchTime.now().uptimeNanoseconds
+        tap.probe(.leftMouseDown, at: now - 480_000_000, number: 98, source: source)
+        tap.probe(.leftMouseUp, at: now, number: 98, source: source)
+    }
+}
+run("C08 release from an unnumbered input helper remains compatible",
+    expected: "flip-9123-minimize-true", delivery: []) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 104, source: hidSource)
+    tap.probe(.leftMouseUp, source: sessionSource)
+}
+for number: Int64 in [0, 104] {
+    run("C08 late unnumbered up preceding down #\(number) leaves the new click intact",
+        expected: "flip-9123-minimize-true", delivery: ["pass-2"]) { tap, _, _ in
+        let start = DispatchTime.now().uptimeNanoseconds - 30_000_000
+        tap.probe(.leftMouseDown, at: start, number: number, source: hidSource)
+        tap.probe(.leftMouseUp, at: start - 10_000_000, source: sessionSource)
+        tap.probe(.leftMouseUp, at: start + 20_000_000, number: number, source: hidSource)
+    }
+}
+run("C08 right and middle buttons leave the left gesture intact", expected: "flip-9123-minimize-true",
+    delivery: ["pass-3", "pass-4", "pass-25", "pass-26"]) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 100)
+    tap.probe(.rightMouseDown, number: 101)
+    tap.probe(.rightMouseUp, number: 101)
+    tap.probe(.otherMouseDown, number: 102)
+    tap.probe(.otherMouseUp, number: 102)
+    tap.probe(.leftMouseUp, number: 100)
+}
+run("C08 stale release cannot turn a drag into a click",
+    delivery: ["pass-2", "replay-1", "pass-6", "pass-2"]) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 102, source: hidSource)
+    tap.probe(.leftMouseUp, number: 101, source: sessionSource)
+    compare(tap.hasLongPressTimer, "C08 stale release keeps the real press armed")
+    tap.probe(.leftMouseDragged, y: 120, source: hidSource)
+    tap.probe(.leftMouseUp, number: 102, y: 120, source: hidSource)
+}
+run("C08 stale release cannot trigger hide before a modifier", .hide,
+    delivery: ["pass-1", "pass-2", "pass-2"]) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 202, source: hidSource)
+    tap.probe(.leftMouseUp, number: 201, source: hidSource)
+    tap.probe(.leftMouseUp, flags: .maskCommand, number: 202, source: hidSource)
+}
+run("C08 stale release after a Space change leaves the captured pair intact", delivery: ["pass-2"]) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 302)
+    tap.recordActiveSpaceChanged()
+    tap.probe(.leftMouseUp, number: 301)
+    compare(timeline.last?.hasSuffix("pass-2") == true, "C08 unrelated release remains native")
+    tap.probe(.leftMouseUp, number: 302)
+}
 for cause in [CGEventType.tapDisabledByTimeout, .tapDisabledByUserInput] {
     run("C04 interrupted press cancels timer and permits next click", expected: "flip-9123-minimize-true",
         delivery: ["pass-2"]) { t, _, _ in

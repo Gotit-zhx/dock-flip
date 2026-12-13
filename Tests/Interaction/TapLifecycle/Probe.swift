@@ -64,6 +64,16 @@ extension DockEventTapService {
 
     func checkAfterRestore() {
         onTapThread { [self] in
+            MockTap.acceptsEnable = false
+            stateLock.withLock {
+                pendingClick = PendingDockClick(
+                    downLocation: .zero, downTime: 0, pid: 1, intent: .restoreFrontMinimized)
+                swallowedMouseDown = CGEvent(source: nil)
+            }
+            setDragTracking(true)
+            compare(!trackingDrag && pendingClick == nil && swallowedMouseDown == nil,
+                    "rejected drag activation hands this press back to the Dock")
+            MockTap.acceptsEnable = true
             stateLock.lock()
             pendingClick = PendingDockClick(
                 downLocation: .zero, downTime: 0, pid: 1, intent: .restoreFrontMinimized)

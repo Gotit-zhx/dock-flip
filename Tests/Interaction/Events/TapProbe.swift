@@ -98,11 +98,18 @@ extension DockEventTapService {
     }
     func probe(
         _ type: CGEventType, _ x: CGFloat = 100, flags: CGEventFlags = [],
-        at time: UInt64? = nil, replayed: Bool = false, number: Int64 = 0, clicks: Int64 = 1
+        at time: UInt64? = nil, replayed: Bool = false, number: Int64 = 0, clicks: Int64 = 1,
+        y: CGFloat = 100, source: CGEventSource? = nil
     ) {
+        let button: CGMouseButton
+        switch type {
+        case .rightMouseDown, .rightMouseDragged, .rightMouseUp: button = .right
+        case .otherMouseDown, .otherMouseDragged, .otherMouseUp: button = .center
+        default: button = .left
+        }
         let ev = CGEvent(
-            mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: 100),
-            mouseButton: .left)!
+            mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y),
+            mouseButton: button)!
         ev.flags = flags
         ev.setIntegerValueField(.mouseEventNumber, value: number)
         ev.setIntegerValueField(.mouseEventClickState, value: clicks)
