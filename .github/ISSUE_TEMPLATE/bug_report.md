@@ -26,10 +26,10 @@ Feel free to write in Chinese or English. Please remove personal details, docume
 
 ### 你的环境信息 / Environment
 <!-- 不清楚的项可以空着或写「不确定」，在「设置 → 关于」和「苹果菜单 → 关于本机」里能看到版本号。 -->
-- **DockFlip 版本 & 安装方式**：例如 `1.1.7`（DMG 直接下载 / Homebrew / 自行编译）
+- **DockFlip 版本 & 安装方式**：例如 `1.2.0`（DMG 直接下载 / Homebrew / 自行编译）
 - **macOS 版本 & 芯片**：例如 `macOS 15.x · Apple Silicon (M2)` 或 `Intel`
-- **菜单栏卡片状态**：运行中 / 已暂停 / 需要授权 / 未运行
-- **相关设置**：程序坞位置（底部/左/右）、默认点击行为（隐藏应用/最小化窗口）、该应用的单独规则（如有）
+- **运行状态 / 诊断摘要**：运行中 / 已暂停 / 未运行 / 停留在欢迎授权窗口（建议按住 `⌥ Option` 点按菜单栏图标选择「复制诊断摘要」粘贴于此）
+- **相关设置**：程序坞位置（底部/左/右）、默认点击行为（隐藏应用/最小化全部/最小化前窗）、该应用的单独规则（如有）
 - **多桌面 / 多显示器（如涉及）**：
 
 ### 截图或录屏（可选） / Screenshots or screen recording (optional)

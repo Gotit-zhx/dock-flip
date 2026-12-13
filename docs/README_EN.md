@@ -30,7 +30,13 @@
 <br>
 
 <p align="center">
-  <a href="assets/settings-window-en.png"><img src="assets/settings-window-en.png" alt="DockFlip Behavior settings" width="620"></a>
+  <a href="assets/settings-window-en.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/settings-window-en-dark.png">
+      <source media="(prefers-color-scheme: light)" srcset="assets/settings-window-en.png">
+      <img src="assets/settings-window-en.png" alt="DockFlip Behavior settings" width="620">
+    </picture>
+  </a>
 </p>
 
 <br>
@@ -132,7 +138,11 @@ For upgrading or uninstalling, see [Homebrew & Verification (中文)](HOMEBREW.m
 Until you grant access, only the welcome window is available. Closing it quits DockFlip.
 
 <p align="center">
-  <img src="assets/onboarding-sheet-en.png" alt="DockFlip welcome window and access request" width="380">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-en-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="assets/onboarding-sheet-en.png">
+    <img src="assets/onboarding-sheet-en.png" alt="DockFlip welcome window and access request" width="380">
+  </picture>
 </p>
 
 1. Click **Allow in System Settings** or press Return.
@@ -147,8 +157,8 @@ Granting access unlocks Settings. DockFlip then uses your preferences for its me
 ### Menu bar controls
 
 - **Click** the icon to pause or resume DockFlip, open **Settings…** (`⌘,`), or choose **Quit DockFlip** (`⌘Q`). If monitoring stops unexpectedly, choose **Restart Monitoring**.
-- **Right-click** or **Control-click** to choose **Hide App**, **Minimize All**, **Minimize Front**, or **Manage App Rules…**.
-- **Option-click** to choose **Copy Diagnostic Summary**.
+- **Right-click** or **Control-click** to choose **Hide App**, **Minimize All**, **Minimize Front**, **Manage App Rules…**, or **About DockFlip**.
+- **Option-click** to choose **Copy Diagnostic Summary** or **Manage App Rules…**.
 
 The default global shortcut for Settings is `⌃⌥⌘.`. If you hide the menu bar icon, you can also reopen DockFlip from Applications or Spotlight.
 
