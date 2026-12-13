@@ -1,28 +1,37 @@
-# DockFlip 文档
+# DockFlip 文档目录
 
-[项目主页](../README.md) · [使用指南](GUIDE.md) · [English guide](GUIDE_EN.md) · [更新日志](CHANGELOG.md)
+[项目主页](../README.md) · [English Overview](README_EN.md) · [更新日志](CHANGELOG.md)
 
-## 安装与使用
+## 用户文档
 
-- [首次安装与授权](GUIDE.md#第一次使用) · [Homebrew 安装与升级](HOMEBREW.md) · [安装包校验](HOMEBREW.md#安装包校验)
-- [菜单栏与设置](GUIDE.md#菜单栏与设置) · [点击行为](GUIDE.md#选哪一种收起方式) · [应用规则](GUIDE.md#给不同应用设置不同的行为)
-- [常见问题](GUIDE.md#常见问题) · [安全与隐私](SECURITY.md) · [提问与反馈](GUIDE.md#提问与反馈)
+适合日常安装、配置和排查使用问题：
 
-## 开发与测试
+| 文档 | 内容说明 |
+| --- | --- |
+| [使用指南](GUIDE.md) | 首次安装与授权、菜单栏操作、三种收起方式、应用规则、多桌面与快捷键设置 |
+| [常见问题（FAQ）](FAQ.md) | 权限与隐私疑问、无法验证开发者提示、点按无响应排查、全屏与多桌面说明 |
+| [Homebrew 安装与校验](HOMEBREW.md) | 通过 Homebrew 安装、升级、卸载，以及手动校验 `.dmg` 的 SHA-256 |
+| [安全与隐私](SECURITY.md) | 为什么需要辅助功能权限、数据存储范围、系统接口说明与安全漏洞上报 |
+| [更新日志](CHANGELOG.md) | 各版本的新增功能、体验改进与问题修复 |
+| [English User Guide](GUIDE_EN.md) | Complete English setup, settings, and FAQ guide |
 
-- [贡献指南](CONTRIBUTING.md)
-- [发版与签名说明](HOMEBREW.md#维护者发版)
-- [原生界面外观检查](NATIVE_UI.md)
-- [交互测试方案](UX_TEST_PLAN.md)
+### 演示动画
 
-## 动画演示
+- 中文：[隐藏应用](assets/demo-hide-zh.svg) · [最小化窗口](assets/demo-minimize-zh.svg) · [智能收起](assets/demo-smart-minimize-zh.svg) · [上下边缘搭档](assets/series-companion-zh.svg)
+- English：[Hide App](assets/demo-hide.svg) · [Minimize](assets/demo-minimize.svg) · [Smart Minimize](assets/demo-smart-minimize.svg) · [Companion Suite](assets/series-companion.svg)
 
-- [隐藏应用](assets/demo-hide-zh.svg) · [最小化窗口](assets/demo-minimize-zh.svg) · [智能收起](assets/demo-smart-minimize-zh.svg) · [上下边缘搭档](assets/series-companion-zh.svg)
-- [Hide App](assets/demo-hide.svg) · [Minimize](assets/demo-minimize.svg) · [Smart Minimize](assets/demo-smart-minimize.svg) · [Companion Suite](assets/series-companion.svg)
+## 开发与维护
+
+仅在本地编译、参与开发或维护发版时需要阅读：
+
+- [参与贡献与本地构建](CONTRIBUTING.md) — 构建命令、测试套件、代码结构与提交流程
+- [发版与签名流程](CONTRIBUTING.md#维护者发版) — 版本号更新、CI 打包、本地安装验证与 Cask 同步
+- [原生界面外观检查](NATIVE_UI.md) — 浅深色与辅助功能外观核查记录
+- [交互测试方案](UX_TEST_PLAN.md) — 交互边界与回归测试方案
 
 ## 同系列应用
 
-[**TopSwitch**](https://github.com/Gotit-zhx/top-switch) 支持在菜单栏滚动切换桌面或应用。两款应用都可以独立使用。[下载 TopSwitch](https://github.com/Gotit-zhx/top-switch/releases/latest)
+[**TopSwitch**](https://github.com/Gotit-zhx/top-switch) 支持在顶部菜单栏滚动切换桌面或应用。两款工具彼此独立，可单独使用或搭配使用。[下载 TopSwitch](https://github.com/Gotit-zhx/top-switch/releases/latest)
 
 ---
 

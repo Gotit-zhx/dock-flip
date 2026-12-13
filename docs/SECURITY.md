@@ -1,55 +1,66 @@
 # DockFlip 的安全与隐私
 
-[返回项目主页](../README.md) · [使用指南](GUIDE.md) · [安装与校验](HOMEBREW.md) · [更新日志](CHANGELOG.md)
+[项目主页](../README.md) · [文档目录](README.md) · [使用指南](GUIDE.md) · [常见问题](FAQ.md) · [Homebrew 与校验](HOMEBREW.md)
 
-**一句话先说清楚**：DockFlip **完全在你的 Mac 本地运行**，不联网、不发统计、不报崩溃、不看你打的字、不读剪贴板，也不会截屏。
+## 核心承诺
 
-打开[「关于」页面](../Sources/DockFlip/AboutView.swift)不会向任何服务器发请求；只有当你主动点按开发者主页、GitHub 仓库或反馈链接时，才会用默认浏览器打开 GitHub。程序绝不会自动上传反馈、日志或本地偏好文件。
+DockFlip **完全在你的 Mac 本地运行**：
 
----
-
-## 为什么需要辅助功能权限？如何随时撤回？
-
-DockFlip 需要辅助功能权限来识别程序坞点按并隐藏应用或最小化窗口。未授权时只显示欢迎窗口，关闭该窗口会退出应用。
-
-点「前往系统设置授权」后，[授权引导](../Sources/DockFlip/PermissionOnboardingController.swift)只用窗口所属进程、编号、层级、可见性、位置和尺寸等元数据，用于把指引卡放在系统设置旁边。定位过程不截取屏幕内容。关闭指引卡或完成授权后停止跟踪。权限开关由你在系统设置中操作。
-
-**撤销权限**时，打开「系统设置 → 隐私与安全性」，在「设备控制和数据访问」（macOS 27 及以上）或「辅助功能」（较早版本）中关闭 DockFlip。检测到撤权后，DockFlip 会停止监听，关闭设置窗口，隐藏菜单栏和程序坞图标，停用全局快捷键并回到授权引导。
+- **零联网**：不连接任何远程服务器，不发送使用统计，不自动上报崩溃日志。
+- **不窥探内容**：不记录日常键盘输入，不读取剪贴板，也不截取屏幕画面。
+- **按需访问**：只有当你主动点按「设置 → 关于」中的开发者主页、GitHub 仓库或反馈链接时，才会调用默认浏览器打开对应网页。
 
 ---
 
-## 输入事件的使用范围
+## 为什么需要辅助功能权限？如何撤回？
 
-| 使用场景 | 程序实际处理的信息 |
+macOS 规定，只有获得**辅助功能**权限，应用才能识别你点按了程序坞里的哪个图标，并隐藏应用或最小化窗口。未授权时 DockFlip 仅显示欢迎窗口，关闭即退出。
+
+- **授权引导阶段**：点击「前往系统设置授权」后，DockFlip 仅读取系统设置窗口的位置、尺寸和层级，用来把引导卡贴在系统设置旁边，不截取屏幕画面；关闭引导卡或完成授权后立即停止跟踪。
+- **随时撤回权限**：打开「系统设置 → 隐私与安全性」→「辅助功能」（macOS 27 及以上为「设备控制和数据访问」），关闭 **DockFlip** 即可。检测到撤权后，DockFlip 会立刻停止监听、关闭设置窗口、隐藏图标并停用全局快捷键。
+
+---
+
+## 系统事件的使用范围
+
+| 使用场景 | DockFlip 实际处理的信息 |
 | --- | --- |
-| 启用程序坞点击操作 | [事件监听](../Sources/DockFlipCore/DockEventTapService.swift)接收全局左键按下与松开；可能触发收放时临时跟踪左键拖动。为避免误切桌面，部分点击会短暂拦截，若判断应交给程序坞处理则原样补发鼠标事件 |
-| 识别点中了哪个应用 | [窗口控制器](../Sources/DockFlipCore/WindowActionController.swift)在程序坞边缘查询命中对象的类型、运行状态和路径，读取前台应用以及窗口层级、位置、桌面归属、最小化、全屏与焦点状态 |
-| 收起与还原窗口 | 通过系统接口执行隐藏应用、最小化/还原窗口和调整焦点；直接最小化不可用时，可能读取目标应用的菜单结构与快捷键以执行最小化命令 |
-| 设置全局快捷键 | [设置热键](../Sources/DockFlip/GlobalHotKeyMonitor.swift)通过系统注册；[录制器](../Sources/DockFlip/ShortcutRecorderComponents.swift)仅在录制期间接收本应用内的按键变化，结束录制或窗口失焦立即停止 |
-| 点按菜单栏图标 | [标准菜单](../Sources/DockFlip/AppDelegate.swift)由 macOS 处理导航和收起。DockFlip 不会为了关闭菜单另行监听外部点击 |
-| 选择「复制诊断摘要」 | 把版本、监听状态、程序坞位置和规则数量等信息写入系统剪贴板，不读取原有内容，也不自动上传 |
-| 暂停 DockFlip | 立即停止处理程序坞点击（已启用的设置热键仍可用）。想完全退出进程，选「退出 DockFlip」即可 |
-
-DockFlip **不记录日常键盘输入，不读取剪贴板，不截取屏幕画面**。
+| 启用程序坞点击收放 | 接收左键按下与松开事件；仅在可能触发收放时临时跟踪拖动。为防止误切桌面，部分点按会短暂拦截，若判定应交给系统则原样补发。 |
+| 识别点按的应用 | 在程序坞区域查询命中项的类型、运行状态与路径，读取前台应用及窗口的位置、桌面归属、最小化、全屏与焦点状态。 |
+| 执行收起与还原 | 通过系统接口隐藏应用、最小化或还原窗口并恢复焦点；目标应用不支持直接最小化时，可能读取其菜单命令以执行最小化。 |
+| 录制设置快捷键 | 仅在设置窗口录制期间接收本应用内的按键变化，结束录制或窗口失焦后立即停止。 |
+| 点按菜单栏图标 | 使用 macOS 原生菜单，由系统处理导航与关闭，不会额外监听外部点击。 |
+| 选择「复制诊断摘要」 | 仅将版本、监听状态、程序坞位置和规则数量写入剪贴板，不读取你原有的剪贴板内容，也不会自动上传。 |
+| 暂停 DockFlip | 立即停止处理程序坞点击（已启用的设置热键仍可用）。如需彻底退出进程，选择「退出 DockFlip」。 |
 
 ---
 
-## 电脑本地存了哪些数据？
+## 本地存储的数据
 
-- **偏好设置**：通过系统 `UserDefaults` 保存在本机（见 [Models.swift](../Sources/DockFlipCore/Models.swift)），包含默认点击行为、界面语言、图标显隐、快捷键，以及[设置窗口](../Sources/DockFlip/SettingsWindowView.swift)上次停留的页签 `dockflip.selectedSettingsPane`。
-- **应用规则**：[ApplicationRulesView.swift](../Sources/DockFlip/ApplicationRulesView.swift) 仅保存你添加的应用包路径和对应行为（路径里可能含你的账户名或磁盘卷名，移除规则即清除）。添加应用时的候选列表只在打开选择器期间暂存，关闭后释放。
-- **智能收起记录**：窗口顺序、桌面归属、点击时间和智能收起的窗口对象仅存于本次运行的内存中；退出应用、撤回权限或移除对应智能规则后自动清理。
-- **重置与登录项**：「恢复默认设置…」会清空所有应用规则与偏好，但不会动由 [macOS 登录项服务](../Sources/DockFlip/LaunchAtLoginManager.swift)管理的开机自启和系统权限。
+所有数据均仅保存在你的 Mac 本地，绝不上传：
 
----
+- **偏好设置**：默认点击行为、界面语言、图标显隐、全局快捷键以及设置窗口上次停留的页签。
+- **应用规则**：仅保存你主动添加的应用包路径与对应行为（移除规则即清除）。添加应用时的运行中列表仅在打开选择器期间暂存，关闭即释放。
+- **智能收起记录**：窗口顺序、桌面归属与上次智能收起的窗口对象仅存于本次运行内存中；退出应用、移除对应规则或撤回权限后自动清空。
+- **重置与登录项**：「恢复默认设置…」会清空所有偏好和应用规则，但不会改动系统管理的登录项与辅助功能权限。
 
-## 系统接口与兼容性说明
+> [!NOTE]
+> **系统兼容性说明**：为识别窗口所属桌面、检测快捷键冲突并聚焦当前桌面窗口，DockFlip 使用了部分 macOS 系统底层接口。未来 macOS 大版本更新可能影响桌面识别或焦点恢复，维护者会在新系统适配时跟进。
 
-[桌面与窗口定位](../Sources/DockFlipCore/SpaceWindowResolver.swift)和[快捷键冲突检测](../Sources/DockFlipCore/Shortcuts.swift)会动态加载 SkyLight 等系统接口来查询窗口所属桌面、快捷键冲突并聚焦当前桌面窗口。由于部分接口属于 macOS 私有框架，未来大版本系统更新可能会影响桌面识别或焦点恢复，维护者会在新系统适配时跟进。
+<details>
+<summary>源码核查位置（供审计参考）</summary>
+
+- 欢迎页与引导定位：[`PermissionOnboardingController.swift`](../Sources/DockFlip/PermissionOnboardingController.swift)
+- 菜单栏与关于页：[`AppDelegate.swift`](../Sources/DockFlip/AppDelegate.swift)、[`AboutView.swift`](../Sources/DockFlip/AboutView.swift)
+- 事件监听与窗口操作：[`DockEventTapService.swift`](../Sources/DockFlipCore/DockEventTapService.swift)、[`WindowActionController.swift`](../Sources/DockFlipCore/WindowActionController.swift)
+- 桌面归属与快捷键：[`SpaceWindowResolver.swift`](../Sources/DockFlipCore/SpaceWindowResolver.swift)、[`Shortcuts.swift`](../Sources/DockFlipCore/Shortcuts.swift)、[`GlobalHotKeyMonitor.swift`](../Sources/DockFlip/GlobalHotKeyMonitor.swift)、[`ShortcutRecorderComponents.swift`](../Sources/DockFlip/ShortcutRecorderComponents.swift)
+- 本地偏好与规则存储：[`Models.swift`](../Sources/DockFlipCore/Models.swift)、[`SettingsWindowView.swift`](../Sources/DockFlip/SettingsWindowView.swift)、[`ApplicationRulesView.swift`](../Sources/DockFlip/ApplicationRulesView.swift)、[`LaunchAtLoginManager.swift`](../Sources/DockFlip/LaunchAtLoginManager.swift)
+
+</details>
 
 ---
 
 ## 反馈与安全漏洞报告
 
-- 日常提问、功能建议和一般问题可以通过「设置 → 关于 → 反馈」或 [GitHub Issues](https://github.com/Gotit-zhx/dock-flip/issues/new/choose) 提交。公开提交前请遮盖截图里的账户名、个人路径、文档内容或不愿公开的应用名，不要附原始系统日志或完整偏好文件。
-- **怀疑存在安全漏洞**：**请不要把复现细节发到公开 Issue**。请直接通过本仓库的 [GitHub Security 私密漏洞报告入口](https://github.com/Gotit-zhx/dock-flip/security/advisories/new) 提交，维护者会私下与你跟进处理。
+- **日常问题与建议**：请通过「设置 → 关于 → 反馈」或 [GitHub Issues](https://github.com/Gotit-zhx/dock-flip/issues/new/choose) 提交。公开提交前请遮盖截图里的账户名、个人路径或文档内容，不要附上完整偏好文件或原始系统日志。
+- **安全漏洞**：**请勿将复现细节发到公开 Issue**。请通过本仓库的 [GitHub Security 私密漏洞报告入口](https://github.com/Gotit-zhx/dock-flip/security/advisories/new) 联系维护者。
