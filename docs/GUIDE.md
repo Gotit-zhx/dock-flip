@@ -1,20 +1,33 @@
 # DockFlip 使用指南与常见问题
 
-[返回项目主页](../README.md) · [文档目录](README.md) · [Homebrew 安装与升级](HOMEBREW.md) · [安全与隐私](SECURITY.md)
+[项目主页](../README.md) · [文档目录](README.md) · [Homebrew](HOMEBREW.md) · [安全与隐私](SECURITY.md) · [English](GUIDE_EN.md)
+
+[安装与授权](#第一次使用) · [菜单栏](#菜单栏与设置) · [点击行为](#选哪一种收起方式) · [应用规则](#给不同应用设置不同的行为) · [常见问题](#常见问题) · [反馈](#提问与反馈)
 
 ## 第一次使用
 
 DockFlip 需要 macOS 的**辅助功能**权限来识别程序坞点按并隐藏应用或最小化窗口。未授权时只能使用授权引导。此时菜单栏和程序坞里没有 DockFlip 图标，设置和全局快捷键也不可用。
 
+支持 macOS 13 及以上版本，适用于 Apple Silicon 和 Intel Mac。若首次打开时提示「无法验证开发者」，请先查看[安装包校验与安全提示](HOMEBREW.md#安装包校验)。
+
 1. 从[最新发布页](https://github.com/Gotit-zhx/dock-flip/releases/latest)下载 `.dmg`，将 `DockFlip.app` 拖入「应用程序」并打开。用 Homebrew 安装的可直接打开。
-2. 在[欢迎窗口](assets/onboarding-sheet.png)点「前往系统设置授权」或按回车。指引卡会跟随系统设置窗口。
+2. 在欢迎窗口点「前往系统设置授权」或按回车。指引卡会跟随系统设置窗口。
 3. 打开权限列表中 **DockFlip** 旁的开关。如果列表里没有它，把指引卡里的 DockFlip 那一行拖进列表，或点列表下方的 `+` 从「应用程序」添加，再确认开关已打开。
 4. 看到「权限已开启」后点「开始使用」。如果之前关了总开关，先点「恢复运行」。出现其他提示时，按窗口中的提示处理。
 5. 点按当前应用的程序坞图标。默认会隐藏应用，再点一次即可还原。
 
+<p align="center">
+  <a href="assets/onboarding-sheet.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-dark.png">
+      <img src="assets/onboarding-sheet.png" width="480" alt="DockFlip 欢迎窗口与前往系统设置授权按钮">
+    </picture>
+  </a>
+</p>
+
 **没看到指引卡？** 可在欢迎窗口重新打开系统设置，也可手动前往「系统设置 → 隐私与安全性」。macOS 27 及以上选「设备控制和数据访问」，较早版本选「辅助功能」。
 
-**想稍后授权？** 关闭指引卡只会收起卡片。未授权时，点欢迎窗口的关闭按钮、按 `⌘W` 或在该窗口按 `Esc` 都会退出 DockFlip，下次打开可继续授权。
+**关闭授权窗口会怎样？** 关闭指引卡只会收起卡片。未授权时，点欢迎窗口的关闭按钮、按 `⌘W` 或在该窗口按 `Esc` 都会退出 DockFlip，下次打开可继续授权。
 
 已授权时，正常启动会跳过欢迎窗口。如果之后撤销权限，DockFlip 会在检测到变化后停止监听，关闭设置窗口，隐藏图标并回到授权引导。重新授权后会按原来的偏好恢复。
 
@@ -26,15 +39,33 @@ DockFlip 需要 macOS 的**辅助功能**权限来识别程序坞点按并隐藏
 - **右键点按**或按住 `Control` 点按可打开快捷菜单。可直接选「隐藏应用」「最小化全部」「最小化前窗」、「管理应用规则…」或「关于 DockFlip」。
 - **按住 `⌥ Option` 点按**可打开诊断菜单。选择「复制诊断摘要」可复制监听状态、程序坞位置、规则数量和屏幕数量等信息，也可直接进入「管理应用规则…」。
 
-默认按 `⌃⌥⌘.` 可在任意应用中打开[设置窗口](assets/settings-window.png)。如果图标已隐藏、快捷键也不可用，从「应用程序」或聚焦搜索重新打开 DockFlip 即可进入设置。
+默认按 `⌃⌥⌘.` 可在任意应用中打开设置窗口。如果图标已隐藏、快捷键也不可用，从「应用程序」或聚焦搜索重新打开 DockFlip 即可进入设置。
 
 设置首次打开时显示「点击行为」，之后会记住上次的页面。「通用」里可以暂停或恢复 DockFlip、切换界面语言、设置「登录时打开」、配置打开设置的快捷键，以及选择是否显示菜单栏和程序坞图标。关闭「在菜单栏中显示图标」后，「通用」底部左侧会显示「退出 DockFlip」按钮；打开「在程序坞中显示图标」后，DockFlip 也会出现在 `⌘Tab` 应用切换器中。
+
+<p align="center">
+  <a href="assets/general.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/general-dark.png">
+      <img src="assets/general.png" width="560" alt="开关菜单栏和程序坞图标，设置打开偏好的快捷键">
+    </picture>
+  </a>
+</p>
 
 ---
 
 ## 选哪一种收起方式
 
 在「设置 → 点击行为」选择默认动作。切到最小化时会显示还原方式、桌面范围和无法最小化时的处理方式。若默认选「隐藏应用」，仅为部分应用设置了最小化，可展开「最小化选项」调整这些规则共用的设置。
+
+<p align="center">
+  <a href="assets/settings-window.png">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="assets/settings-window-dark.png">
+      <img src="assets/settings-window.png" width="560" alt="选择最小化全部，并设置还原方式和桌面范围">
+    </picture>
+  </a>
+</p>
 
 | 默认点击行为 | 点按前台应用的程序坞图标 |
 | --- | --- |
@@ -51,7 +82,7 @@ DockFlip 需要 macOS 的**辅助功能**权限来识别程序坞点按并隐藏
 
 ## 给不同应用设置不同的行为
 
-打开「设置 → 应用规则」，或右键点按菜单栏图标并选「管理应用规则…」。
+打开[「设置 → 应用规则」](assets/app-rules.png)，或右键点按菜单栏图标并选「管理应用规则…」。
 
 - 点「添加应用…」或按 `⌘N`。在运行中的应用旁选择点击行为，或点「其他应用…」从磁盘选择。
 - 也可以拖入一个或多个 `.app`。DockFlip 会逐个询问新应用的点击行为，保留已有规则。
