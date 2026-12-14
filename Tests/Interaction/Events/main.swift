@@ -44,8 +44,17 @@ final class FakeInspector: DockItemInspecting {
     var otherSpace = false
     var delay: Double = 0
     var replaceAfterPress = false
+    var verifyResultOverride: DockTargetVerification?
+    var verifyCalls = 0
     var duringInspection: (() -> Void)?
     private var hits = 0
+
+    func verifyDockApp(at point: CGPoint, expectedPID: pid_t) -> DockTargetVerification {
+        verifyCalls += 1
+        if let override = verifyResultOverride { return override }
+        return inspectDockApp(at: point, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false)?.pid == expectedPID
+            ? .sameApp : .leftTarget
+    }
 
     func inspectDockApp(at point: CGPoint) -> DockClickedAppSnapshot? {
         if point.x < 90 || point.x > 105 { return nil }
@@ -463,6 +472,34 @@ run("C02 non-intercepted hide passes modified release outside", .hide, nativePai
 run("release outside 110", delivery: []) { t, _, _ in
     t.probe(.leftMouseDown)
     t.probe(.leftMouseUp, 110)
+}
+run("C02 Dock AX unavailable on moved release replays instead of swallowing", delivery: ["replay-1", "pass-2"]) { t, i, _ in
+    i.verifyResultOverride = .unavailable
+    t.probe(.leftMouseDown)
+    t.probe(.leftMouseUp, 102)
+}
+run("C02 cross-space visible switch skips sync AX verify on moved mouseUp", nativePair: true) { t, i, f in
+    i.minimized = true
+    i.visibilityGap = true
+    i.otherSpace = true
+    f.otherSpaceMinimized = false
+    t.probe(.leftMouseDown)
+    t.drain()
+    i.verifyCalls = 0
+    t.probe(.leftMouseUp, 102)
+    compare(i.verifyCalls == 0, "C02 cross-space visible switch avoids mouseUp AX blocking")
+}
+run("C02 cross-space minimized switch moved off icon cancels deferred restore", nativePair: true) { t, i, f in
+    i.minimized = true
+    i.visibilityGap = true
+    i.otherSpace = true
+    f.otherSpaceMinimized = true
+    t.probe(.leftMouseDown)
+    t.drain()
+    i.verifyCalls = 0
+    t.probe(.leftMouseUp, 110)
+    t.drain()
+    compare(i.verifyCalls == 1, "C02 cross-space minimized switch verifies target asynchronously on actionQueue")
 }
 run("jitter 14", expected: "flip-9123-minimize-true") { t, _, _ in
     t.probe(.leftMouseDown)

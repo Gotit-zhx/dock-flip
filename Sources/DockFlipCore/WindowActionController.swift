@@ -5,6 +5,16 @@ import Darwin
 import Foundation
 import os
 
+/// 抬起或重放阶段对目标 Dock 图标的轻量复核结果
+public enum DockTargetVerification: Equatable, Sendable {
+    /// 命中同一目标应用图标
+    case sameApp
+    /// 已移出原图标（命中其他应用、非应用图标或空白区域）
+    case leftTarget
+    /// Dock 辅助功能查询暂时超时或不可用，无法确认是否离开原图标
+    case unavailable
+}
+
 /// 查询指定屏幕坐标是否命中 Dock 应用图标及目标应用当前状态（可注入 Mock 进行单元测试）
 public protocol DockItemInspecting: AnyObject {
     func inspectDockApp(at point: CGPoint, configuration: DockFlipConfig) -> DockClickedAppSnapshot?
@@ -15,6 +25,7 @@ public protocol DockItemInspecting: AnyObject {
         resolveNonFrontmost: Bool,
         checkMinimizedOnCurrentSpace: Bool
     ) -> DockClickedAppSnapshot?
+    func verifyDockApp(at point: CGPoint, expectedPID: pid_t) -> DockTargetVerification
 }
 
 public extension DockItemInspecting {
@@ -36,6 +47,11 @@ public extension DockItemInspecting {
         checkMinimizedOnCurrentSpace: Bool
     ) -> DockClickedAppSnapshot? {
         inspectDockApp(at: point, resolveNonFrontmost: resolveNonFrontmost)
+    }
+
+    func verifyDockApp(at point: CGPoint, expectedPID: pid_t) -> DockTargetVerification {
+        inspectDockApp(at: point, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false)?.pid == expectedPID
+            ? .sameApp : .leftTarget
     }
 }
 
@@ -656,24 +672,112 @@ public final class SystemDockItemInspector: DockItemInspecting {
         os_unfair_lock_unlock(&lock)
     }
 
+    public func verifyDockApp(at point: CGPoint, expectedPID: pid_t) -> DockTargetVerification {
+        guard expectedPID > 0 else { return .leftTarget }
+        let lastStart = DispatchTime.now() + Double(Self.dockMessagingTimeout)
+        guard let resolved = resolvedDockAXElement(), .now() < lastStart else {
+            return .unavailable
+        }
+
+        var hitElement: AXUIElement?
+        var copyErr = AXUIElementCopyElementAtPosition(
+            resolved.element,
+            Float(point.x),
+            Float(point.y),
+            &hitElement
+        )
+
+        if copyErr == .invalidUIElement && resolved.fromCache {
+            invalidateDockCache()
+            guard .now() < lastStart, let fresh = resolvedDockAXElement(), .now() < lastStart else {
+                return .unavailable
+            }
+            hitElement = nil
+            copyErr = AXUIElementCopyElementAtPosition(
+                fresh.element,
+                Float(point.x),
+                Float(point.y),
+                &hitElement
+            )
+        }
+
+        if copyErr == .invalidUIElement || copyErr == .cannotComplete || copyErr == .apiDisabled {
+            invalidateDockCache()
+            return .unavailable
+        }
+        guard copyErr == .success, let element = hitElement else {
+            return .leftTarget
+        }
+
+        switch dockItemAttributesResult(from: element, before: lastStart) {
+        case .unavailable:
+            return .unavailable
+        case .notDockItem:
+            return .leftTarget
+        case let .found(itemAttrs):
+            guard itemAttrs.subrole == "AXApplicationDockItem" else { return .leftTarget }
+            if let isRunning = itemAttrs.isRunning, !isRunning { return .leftTarget }
+            guard let itemURL = itemAttrs.url, ApplicationRule.isLocal(itemURL) else { return .leftTarget }
+            if let front = NSWorkspace.shared.frontmostApplication,
+               !front.isTerminated,
+               front.processIdentifier == expectedPID,
+               Self.matchesApplication(bundleURL: front.bundleURL, dockURL: itemURL) {
+                return .sameApp
+            }
+            if let expectedApp = NSWorkspace.shared.runningApplications.first(where: {
+                $0.processIdentifier == expectedPID && !$0.isTerminated && $0.activationPolicy != .prohibited
+            }), Self.matchesApplication(bundleURL: expectedApp.bundleURL, dockURL: itemURL) {
+                return .sameApp
+            }
+            return .leftTarget
+        }
+    }
+
     private func dockItemAttributes(from element: AXUIElement, before lastStart: DispatchTime) -> DockItemAttributes? {
+        if case let .found(attributes) = dockItemAttributesResult(from: element, before: lastStart) {
+            return attributes
+        }
+        return nil
+    }
+
+    private enum DockItemAttributeLookupResult {
+        case found(DockItemAttributes)
+        case notDockItem
+        case unavailable
+    }
+
+    private func dockItemAttributesResult(
+        from element: AXUIElement,
+        before lastStart: DispatchTime
+    ) -> DockItemAttributeLookupResult {
         var current = element
         // 部分系统版本命中图标内的子元素，向上最多查两层。各层共用同一截止时间。
         for depth in 0...2 {
             guard .now() < lastStart,
-                  AXUIElementSetMessagingTimeout(current, Self.dockMessagingTimeout) == .success,
-                  let attributes = fetchDockItemAttributes(current, before: lastStart) else { return nil }
-            if attributes.role == "AXDockItem" { return attributes }
+                  AXUIElementSetMessagingTimeout(current, Self.dockMessagingTimeout) == .success else {
+                return .unavailable
+            }
+            switch fetchDockItemAttributesResult(current, before: lastStart) {
+            case .unavailable:
+                return .unavailable
+            case let .found(attributes):
+                if attributes.role == "AXDockItem" { return .found(attributes) }
+            }
+            guard depth < 2 else { return .notDockItem }
+            guard .now() < lastStart else { return .unavailable }
             var parentRef: CFTypeRef?
-            guard depth < 2, .now() < lastStart,
-                  AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
+            let parentErr = AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef)
+            if parentErr == .cannotComplete || parentErr == .invalidUIElement || parentErr == .apiDisabled {
+                return .unavailable
+            }
+            guard parentErr == .success,
                   let parent = parentRef,
                   CFGetTypeID(parent) == AXUIElementGetTypeID() else {
-                return nil
+                return .notDockItem
             }
             current = parent as! AXUIElement
         }
-        return nil
+        return .notDockItem
     }
 
     private struct DockItemAttributes {
@@ -683,7 +787,15 @@ public final class SystemDockItemInspector: DockItemInspecting {
         let url: URL?
     }
 
-    private func fetchDockItemAttributes(_ dockItem: AXUIElement, before lastStart: DispatchTime) -> DockItemAttributes? {
+    private enum DockItemAttributeFetchResult {
+        case found(DockItemAttributes)
+        case unavailable
+    }
+
+    private func fetchDockItemAttributesResult(
+        _ dockItem: AXUIElement,
+        before lastStart: DispatchTime
+    ) -> DockItemAttributeFetchResult {
         var valuesRef: CFArray?
         let batchErr = AXUIElementCopyMultipleAttributeValues(
             dockItem,
@@ -694,44 +806,46 @@ public final class SystemDockItemInspector: DockItemInspecting {
         if batchErr == .success,
            let values = valuesRef as? [Any],
            values.count == CFArrayGetCount(Self.dockItemAttributeNames) {
-            return DockItemAttributes(
+            return .found(DockItemAttributes(
                 role: values[0] as? String,
                 subrole: values[1] as? String,
                 isRunning: (values[2] as? NSNumber)?.boolValue,
                 url: extractURL(from: values[3])
-            )
+            ))
         }
 
         // 不支持批量读取时保留逐项兼容路径。通信失败时不再发起下一次 IPC。
-        guard batchErr != .cannotComplete, batchErr != .invalidUIElement else { return nil }
+        guard batchErr != .cannotComplete, batchErr != .invalidUIElement, batchErr != .apiDisabled else {
+            return .unavailable
+        }
         func read(_ key: CFString, _ value: inout CFTypeRef?) -> Bool {
             guard .now() < lastStart else { return false }
             let result = AXUIElementCopyAttributeValue(dockItem, key, &value)
             if result != .success { value = nil }
-            return result != .cannotComplete && result != .invalidUIElement
+            return result != .cannotComplete && result != .invalidUIElement && result != .apiDisabled
         }
         var roleRef: CFTypeRef?
-        guard read(kAXRoleAttribute as CFString, &roleRef) else { return nil }
+        guard read(kAXRoleAttribute as CFString, &roleRef) else { return .unavailable }
         let role = roleRef as? String
         guard role == "AXDockItem" else {
-            return DockItemAttributes(role: role, subrole: nil, isRunning: nil, url: nil)
+            return .found(DockItemAttributes(role: role, subrole: nil, isRunning: nil, url: nil))
         }
 
         var subroleRef: CFTypeRef?
-        guard read(kAXSubroleAttribute as CFString, &subroleRef) else { return nil }
+        guard read(kAXSubroleAttribute as CFString, &subroleRef) else { return .unavailable }
         let subrole = subroleRef as? String
         guard subrole == "AXApplicationDockItem" else {
-            return DockItemAttributes(role: role, subrole: subrole, isRunning: nil, url: nil)
+            return .found(DockItemAttributes(role: role, subrole: subrole, isRunning: nil, url: nil))
         }
 
         var runningRef: CFTypeRef?
         var urlRef: CFTypeRef?
         guard read("AXIsApplicationRunning" as CFString, &runningRef),
-              read(kAXURLAttribute as CFString, &urlRef) else { return nil }
+              read(kAXURLAttribute as CFString, &urlRef) else { return .unavailable }
         let isRunning = (runningRef as? NSNumber)?.boolValue
         let url = urlRef.flatMap(extractURL(from:))
 
-        return DockItemAttributes(role: role, subrole: subrole, isRunning: isRunning, url: url)
+        return .found(DockItemAttributes(role: role, subrole: subrole, isRunning: isRunning, url: url))
     }
 
     // 常规点击仅比较路径。路径不同时允许软链接，不以显示名或 Bundle ID 猜测。
@@ -1470,11 +1584,12 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             pid: pid, currentSpaceOnly: currentSpaceOnly, shouldContinue: shouldContinue
         ), shouldContinue() else { return .cancelled }
         guard !windows.isEmpty else {
-            // 只有确认目标在本桌面已无窗口才允许交回原生 Dock。
+            // AX 已明确确认当前桌面无最小化窗口（WindowServer 中的离屏窗口可能是关闭后缓存的隐藏窗，如微信/Electron）。
+            // 只要当前仍停留在原桌面且目标在本桌面无可见窗口，就允许交回原生 Dock 处理（重开窗口或切去其他桌面）。
             guard let spaces else { return .cancelled }
-            let scan = spaceResolver.scanWindowServerSpaces(for: pid)
-            guard scan.activeSpaceIDs == spaces, scan.onScreenWindowIDs.isEmpty,
-                  !scan.hasOffScreenWindowOnActiveSpace, shouldContinue() else { return .cancelled }
+            guard spaceResolver.activeSpaceIDs() == spaces,
+                  spaceResolver.onScreenWindowIDs(for: pid).isEmpty,
+                  shouldContinue() else { return .cancelled }
             return MinimizedRestoreResult(restoredAny: false, expectedFrontWindow: nil)
         }
         // 按下到抬起之间可能已切换桌面或移动窗口。仅复核窗口归属，避免重复读取 AX 属性。

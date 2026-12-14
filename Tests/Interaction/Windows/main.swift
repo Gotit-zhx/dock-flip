@@ -331,6 +331,28 @@ let empty = flipper.prefetchMinimizedWindowsForRestore(pid: pid, currentSpaceOnl
 let confirmed = restore(prefetched: empty)
 check("W-J03 confirmed closed group allows native handling", empty?.isEmpty == true && confirmed.shouldReplayClick)
 reset()
+s.windows = [501]
+s.minimized = [501]
+s.axWindows = []
+let orderedOut = flipper.prefetchMinimizedWindowsForRestore(pid: pid, currentSpaceOnly: true, shouldContinue: { true })
+let orderedOutRestore = restore(prefetched: orderedOut)
+check("W-J03a ordered-out offscreen window with empty AX allows native replay",
+      orderedOut?.isEmpty == true && orderedOutRestore.shouldReplayClick)
+reset()
+s.windows = [501, 801]
+s.minimized = [501]
+s.axWindows = [801]
+let orderedOutWithOtherSpace = flipper.prefetchMinimizedWindowsForRestore(pid: pid, currentSpaceOnly: true, shouldContinue: { true })
+let orderedOutOtherRestore = restore(prefetched: orderedOutWithOtherSpace)
+check("W-J03b ordered-out local window plus visible other-space window allows native replay",
+      orderedOutWithOtherSpace?.isEmpty == true && orderedOutOtherRestore.shouldReplayClick)
+reset()
+s.windows = [501]
+s.minimized = []
+let alreadyVisibleRestore = restore(prefetched: [])
+check("W-J03c visible window on active space still blocks replay",
+      !alreadyVisibleRestore.shouldReplayClick)
+reset()
 let interrupted = flipper.flipWithReceipt(
     pid: pid, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true, currentSpaceOnly: true,
     prefetchedMinimize: nil, shouldContinue: { s.calls.isEmpty })

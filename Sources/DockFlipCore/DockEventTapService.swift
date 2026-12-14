@@ -1490,11 +1490,17 @@ public final class DockEventTapService {
         let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
         let moved = upLocation != pending.downLocation
         let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: upLocation)
+        // 跨桌面放行点击始终交由系统 Dock 完成：绝不在 HID leftMouseUp 热路径同步发 AX IPC，
+        // 避免阻塞 leftMouseUp 与后续 mouseMoved 产生乱序竞态（导致 Dock 自动隐藏卡住）。
+        let deferCrossSpaceVerify = (pending.intent == .restoreOtherSpaceMRUMinimized)
         // 中途加修饰键也只能在原图标重放。按下已由 Dock 接收时，带键抬起直接放行。
-        let verifyTarget = moved && !dragged && (!modified || capturedDown != nil)
-        let leftTarget = !ruleIsCurrent(pending) || (verifyTarget && inspector.inspectDockApp(
-            at: upLocation, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
-        )?.pid != pending.pid)
+        let verifyTarget = !deferCrossSpaceVerify && moved && !dragged && (!modified || capturedDown != nil)
+        let ruleChanged = !ruleIsCurrent(pending)
+        let targetState: DockTargetVerification = ruleChanged
+            ? .leftTarget
+            : (verifyTarget ? inspector.verifyDockApp(at: upLocation, expectedPID: pending.pid) : .sameApp)
+        let leftTarget = (targetState == .leftTarget)
+        let targetUnavailable = (targetState == .unavailable)
 
         stateLock.lock()
         // 复核图标期间用户可能已切换桌面或应用，过期操作不能重新提交。
@@ -1502,7 +1508,7 @@ public final class DockEventTapService {
             stateLock.unlock()
             return capturedDown != nil ? nil : Unmanaged.passUnretained(event)
         }
-        let decision: DockClickDecision = (modified || leftTarget) ? .passThrough : decisionEngine.evaluateRelease(
+        let decision: DockClickDecision = (modified || leftTarget || targetUnavailable) ? .passThrough : decisionEngine.evaluateRelease(
             pending: pending,
             upLocation: upLocation,
             upTime: now
@@ -1573,6 +1579,7 @@ public final class DockEventTapService {
             committedOtherSpaceRestoreBox?.cancel()
             committedMinimizeBox?.cancel()
             if let down = capturedDown {
+                // 仅确认已移出原图标（或规则变更）时丢弃；若只是 Dock AX 暂时超时/不可用，交还原生 Dock 避免吞点击。
                 guard !leftTarget else { return nil }
                 down.flags = event.flags
                 replay(down, before: proxy, at: origin)
@@ -1651,9 +1658,7 @@ public final class DockEventTapService {
                            pending.effectiveConfig?.managedOnly != true,
                            let down = capturedDown, let up = capturedUp, shouldContinue(),
                            self.currentFlipGeneration() == generation,
-                           self.inspector.inspectDockApp(
-                               at: down.location, resolveNonFrontmost: true, checkMinimizedOnCurrentSpace: false
-                           )?.pid == pid,
+                           self.inspector.verifyDockApp(at: down.location, expectedPID: pid) == .sameApp,
                            shouldContinue(), self.currentFlipGeneration() == generation {
                             self.replay(down, at: origin)
                             self.replay(up, at: origin)
@@ -1710,6 +1715,11 @@ public final class DockEventTapService {
                             return
                         }
                         guard self.ruleIsCurrent(pending) else { return }
+                        if moved && !dragged,
+                           self.inspector.verifyDockApp(at: upLocation, expectedPID: pid) == .leftTarget {
+                            self.discardRestore(restoreGeneration)
+                            return
+                        }
 
                         self.stateLock.lock()
                         let inserted = self.inFlightFlipPIDs.insert(pid).inserted

@@ -146,4 +146,21 @@ func verifyInspector(first: URL, second: URL) {
     compare(inspect(false) == nil && workspace.batchCount == 0, "B09 slow hit exhausts budget for follow-up reads")
     workspace.hitDelay = 0
     compare(inspect(false)?.pid == 301, "B10 next click gets a fresh budget")
+    workspace.canReadWindows = false
+    compare(inspector.verifyDockApp(at: .zero, expectedPID: 301) == .sameApp,
+            "B11 verifyDockApp matches front app without scanning WindowServer")
+    workspace.iconURL = second
+    workspace.runningApplications = [a, b]
+    compare(inspector.verifyDockApp(at: .zero, expectedPID: 302) == .sameApp,
+            "B12 verifyDockApp matches background app")
+    compare(inspector.verifyDockApp(at: .zero, expectedPID: 301) == .leftTarget,
+            "B13 verifyDockApp reports leftTarget on a different app")
+    workspace.hitErrors = [.cannotComplete]
+    compare(inspector.verifyDockApp(at: .zero, expectedPID: 302) == .unavailable,
+            "B14 verifyDockApp reports unavailable on Dock AX hit timeout")
+    workspace.batchError = .cannotComplete
+    compare(inspector.verifyDockApp(at: .zero, expectedPID: 302) == .unavailable,
+            "B15 verifyDockApp reports unavailable on Dock AX attribute timeout")
+    workspace.batchError = .success
+    workspace.canReadWindows = true
 }
