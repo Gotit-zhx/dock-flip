@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.2.3
+
+- 修复微信、Electron 等应用关闭窗口后仍保留离屏窗口时，在最小化模式下点击程序坞图标被吞掉、没有响应的问题。
+- 修复抬起鼠标复核图标时因程序坞辅助功能短暂超时误吞点击的问题，并移除多余的窗口列表扫描。
+- 移除跨桌面切换放行路径在抬起回调中的同步辅助功能阻塞，减少与程序坞自动隐藏之间的事件竞态。
+
+Fixes missed Dock clicks for apps that keep closed windows off-screen (such as WeChat or Electron apps) in minimize mode, stops dropping clicks when Dock Accessibility briefly times out on mouse-up, and removes synchronous Dock AX blocking from cross-Space passthrough releases to avoid racing with Dock auto-hide.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.2.2
 
 - 修复切换设置分页时过渡动画短暂保留旧表单，导致窗口高度测量与内容变化监听偶尔落回旧页面的问题。
