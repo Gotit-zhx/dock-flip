@@ -199,16 +199,19 @@ private typealias AccessibleItem = (node: AnyObject, name: String, value: String
     switch tab {
     case .behavior:
         matches = controls.contains { ($0 as? NSSegmentedControl)?.segmentCount == 3 }
-    case .rules: matches = switches == 0 && controls.contains { $0 is NSScrollView } != emptyRules
+    case .rules: matches = switches == 0 && controls.contains { $0 is NSScrollView }
     case .general: matches = switches == 5
     case .about: matches = switches == 0 && controls.contains { $0 is NSScrollView }
     }
     if !matches { throw Failure(reason: "Stale content on \(tab.rawValue) pane") }
-    if tab != .rules, let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
+    if let scroll = controls.compactMap({ $0 as? NSScrollView }).first,
        let document = scroll.documentView {
         let overflow = document.frame.height - scroll.contentView.bounds.height
+        let contentHeight = window.contentRect(forFrameRect: window.frame).height
         print("  \(tab.rawValue) form \(document.frame.height) / \(scroll.contentView.bounds.height) pt")
-        if overflow > 1 { throw Failure(reason: "\(tab.rawValue) form overflows by \(overflow) pt") }
+        if contentHeight < SettingsWindow.maximumAutoHeight - 1 && overflow > 1 {
+            throw Failure(reason: "\(tab.rawValue) form overflows by \(overflow) pt")
+        }
     }
 }
 
@@ -398,6 +401,22 @@ private typealias AccessibleItem = (node: AnyObject, name: String, value: String
                 RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
                 guard window.frame == collapsed else { throw Failure(reason: "Rule options did not collapse") }
             }
+            if tab == .rules && !long {
+                let populatedHeight = window.frame.height
+                for url in apps { settings.removeApplicationRule(for: url) }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+                let emptyHeight = window.frame.height
+                guard emptyHeight < populatedHeight else {
+                    throw Failure(reason: "Rules pane did not shrink when rules were removed (\(populatedHeight) -> \(emptyHeight))")
+                }
+                for (url, behavior) in zip(apps, ApplicationBehavior.allCases) {
+                    settings.setApplicationRule(for: url, behavior: behavior)
+                }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+                guard abs(window.frame.height - populatedHeight) < 2 else {
+                    throw Failure(reason: "Rules pane did not grow back when rules were added (\(emptyHeight) -> \(window.frame.height), expected \(populatedHeight))")
+                }
+            }
             if tab == .general && !long {
                 let originalSize = window.frame.size
                 settings.hideStatusBarIcon = true
@@ -437,12 +456,22 @@ private typealias AccessibleItem = (node: AnyObject, name: String, value: String
         }
     }
     guard window.styleMask.contains(.resizable) else { throw Failure(reason: "Cannot resize settings") }
-    window.setContentSize(NSSize(width: 730, height: 510))
-    window.rememberUserSize()
-    let manual = window.frame
+    let beforeResize = window.frame
+    window.setContentSize(NSSize(width: 730, height: window.contentRect(forFrameRect: beforeResize).height))
+    window.handleLiveResizeEnded()
     state.navigation.selectedTab = .behavior
     RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
-    guard window.frame == manual else { throw Failure(reason: "Pane switch discarded manual window size") }
+    let resizedWidth = window.contentRect(forFrameRect: window.frame).width
+    guard abs(resizedWidth - 730) < 1 else { throw Failure(reason: "Pane switch discarded manual window width") }
+    window.setContentSize(NSSize(width: 730, height: 510))
+    window.handleLiveResizeEnded()
+    let manual = window.frame
+    state.navigation.selectedTab = .about
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+    guard abs(window.contentRect(forFrameRect: window.frame).width - 730) < 1,
+          window.frame.height < manual.height else {
+        throw Failure(reason: "Pane switch did not auto-fit height after manual vertical resize")
+    }
 
     StubLoginService.mainApp.status = .notRegistered
     let onboarding = PermissionOnboardingViewModel()

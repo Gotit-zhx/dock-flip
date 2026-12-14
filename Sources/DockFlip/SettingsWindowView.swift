@@ -35,29 +35,124 @@ final class SettingsNavigationState: ObservableObject {
             if selectedTab != oldValue { defaults?.set(selectedTab.rawValue, forKey: Self.paneKey) }
         }
     }
-    @Published var showingShortcutReset = false
     @Published var showingReset = false
     @Published var showingMinimizeRules = false
 }
 
-/// 使用系统偏好设置工具栏。切换面板时保持窗口顶边位置，避免工具栏在指针下移动。
+/// 监听分组表单内真实文档高度，自动驱动设置窗口上下放缩，不再依赖手写像素高度。
+@MainActor
+final class SettingsHostingController<Content: View>: NSHostingController<Content> {
+    var onContentHeightChanged: ((CGFloat) -> Void)?
+    private weak var observedDocument: NSView?
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        refreshDocumentObserver()
+        reportCurrentHeight()
+    }
+
+    func measuredContentHeight() -> CGFloat? {
+        view.layoutSubtreeIfNeeded()
+        guard let scrollView = findScrollView(in: view),
+              let document = scrollView.documentView else { return nil }
+        let height = document.frame.height + scrollView.contentInsets.top + scrollView.contentInsets.bottom
+        return height.isFinite && height > 1 ? ceil(height) : nil
+    }
+
+    private func refreshDocumentObserver() {
+        let document = findScrollView(in: view)?.documentView
+        guard document !== observedDocument else { return }
+        if let previous = observedDocument {
+            NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: previous)
+        }
+        observedDocument = document
+        guard let document else { return }
+        document.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(documentFrameDidChange(_:)),
+            name: NSView.frameDidChangeNotification,
+            object: document
+        )
+    }
+
+    @objc private func documentFrameDidChange(_ notification: Notification) {
+        reportCurrentHeight()
+    }
+
+    private func reportCurrentHeight() {
+        guard let scrollView = findScrollView(in: view),
+              let document = scrollView.documentView else { return }
+        let height = document.frame.height + scrollView.contentInsets.top + scrollView.contentInsets.bottom
+        guard height.isFinite && height > 1 else { return }
+        onContentHeightChanged?(ceil(height))
+    }
+
+    private func findScrollView(in root: NSView) -> NSScrollView? {
+        if let scrollView = root as? NSScrollView { return scrollView }
+        for subview in root.subviews {
+            if let scrollView = findScrollView(in: subview) { return scrollView }
+        }
+        return nil
+    }
+}
+
+/// 使用系统偏好设置工具栏。切换面板或内容高度变化时保持窗口顶边位置，避免工具栏在指针下移动。
 @MainActor
 final class SettingsWindow: NSWindow, NSToolbarDelegate {
-    private let pane: SettingsWindowView
-    private var observers = Set<AnyCancellable>()
-    private var manualSize: NSSize?
+    static let defaultWidth: CGFloat = 620
+    static let minimumWidth: CGFloat = 580
+    static let minimumHeight: CGFloat = 90
+    static let maximumAutoHeight: CGFloat = 580
 
-    func rememberUserSize() {
-        manualSize = contentRect(forFrameRect: frame).size
+    private let pane: SettingsWindowView
+    private let hostingController: SettingsHostingController<AnyView>
+    private var observers = Set<AnyCancellable>()
+    private var lastMeasuredHeight: CGFloat = 220
+    private var lastAppliedAutoHeight: CGFloat = 220
+    private var manualHeight: CGFloat?
+    private var resizePending = false
+
+    func handleLiveResizeEnded() {
+        let currentHeight = contentRect(forFrameRect: frame).height
+        if abs(currentHeight - lastAppliedAutoHeight) > 1.5 {
+            manualHeight = currentHeight
+        } else {
+            // 仅调整了宽度时重新测量，适配换行后的真实高度。
+            manualHeight = nil
+            scheduleFit()
+        }
+    }
+
+    func fitContentNow() {
+        resizePending = false
+        guard !inLiveResize else { return }
+        if let latest = hostingController.measuredContentHeight() {
+            lastMeasuredHeight = latest
+        }
+        if let manual = manualHeight {
+            if lastMeasuredHeight < manual - 1 {
+                manualHeight = nil
+            } else {
+                return
+            }
+        }
+        applyHeight(lastMeasuredHeight, animated: false)
     }
 
     init(view: SettingsWindowView) {
         pane = view
-        super.init(contentRect: NSRect(origin: .zero, size: view.paneSize),
+        let controller = SettingsHostingController(rootView: AnyView(view))
+        controller.sizingOptions = []
+        hostingController = controller
+        let initialSize = NSSize(width: Self.defaultWidth, height: 220)
+        super.init(contentRect: NSRect(origin: .zero, size: initialSize),
                    styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        let controller = NSHostingController(rootView: view)
-        controller.sizingOptions = []
         contentViewController = controller
         let bar = NSToolbar(identifier: "DockFlip.Settings")
         bar.allowsUserCustomization = false
@@ -70,42 +165,36 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
         toolbar = bar
         showsToolbarButton = false
         collectionBehavior = [.fullScreenNone]
-        setContentSize(view.paneSize)
+        contentMinSize = NSSize(width: Self.minimumWidth, height: Self.minimumHeight)
+        setContentSize(initialSize)
         refreshLabels()
 
+        // 首次显示前同步测量真实内容高度，避免首次弹出时窗口跳动。
+        layoutIfNeeded()
+        if let initial = controller.measuredContentHeight() {
+            lastMeasuredHeight = initial
+            applyHeight(initial, animated: false)
+        }
+
+        controller.onContentHeightChanged = { [weak self] height in
+            self?.handleMeasuredHeight(height)
+        }
+
         view.navigation.$selectedTab.removeDuplicates().dropFirst()
-            // Wait for @Published to commit the new pane before resizing lays out SwiftUI.
             .receive(on: RunLoop.main)
             .sink { [weak self] tab in
-                self?.selectPane(tab)
-            }
-            .store(in: &observers)
-        // Only these options can change the behavior pane's natural height.
-        view.settings.$flipAction.removeDuplicates().dropFirst().map { _ in () }
-            .merge(with: view.settings.$applicationRules.dropFirst().map { _ in () },
-                   view.navigation.$showingMinimizeRules.removeDuplicates().dropFirst().map { _ in () })
-            .receive(on: RunLoop.main)
-            .sink { [weak self] in
-                guard let self, self.pane.navigation.selectedTab == .behavior else { return }
-                self.resizePane()
-            }
-            .store(in: &observers)
-        view.launchAtLogin.objectWillChange
-            .merge(with: view.appState.$hotKeyRegistrationError.removeDuplicates().dropFirst().map { _ in () },
-                   view.appState.$isEventTapRunning.removeDuplicates().dropFirst().map { _ in () },
-                   view.settings.$isEnabled.removeDuplicates().dropFirst().map { _ in () },
-                   view.recorder.$feedbackResult.dropFirst().map { _ in () })
-            .receive(on: RunLoop.main)
-            .sink { [weak self] in
-                guard let self, self.pane.navigation.selectedTab == .general else { return }
-                self.resizePane()
+                guard let self else { return }
+                self.manualHeight = nil
+                self.selectPane(tab)
             }
             .store(in: &observers)
         view.settings.$appLanguage.removeDuplicates().dropFirst()
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                self?.pane.recorder.stopRecording()
-                self?.refreshLabels()
+                guard let self else { return }
+                self.manualHeight = nil
+                self.pane.recorder.stopRecording()
+                self.refreshLabels()
             }
             .store(in: &observers)
     }
@@ -130,33 +219,71 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
         title = tab.title
         toolbar?.selectedItemIdentifier = tab.identifier
         if tab != .general { pane.recorder.stopRecording() }
-        resizePane(tab)
+        scheduleFit()
     }
 
-    override func animationResizeTime(_ newFrame: NSRect) -> TimeInterval {
-        min(0.16, super.animationResizeTime(newFrame))
+    private func handleMeasuredHeight(_ height: CGFloat) {
+        lastMeasuredHeight = height
+        guard !inLiveResize else { return }
+        if let manual = manualHeight {
+            if height < manual - 1 {
+                manualHeight = nil
+            } else {
+                return
+            }
+        }
+        scheduleFit()
     }
 
-    private func resizePane(_ selected: SettingsTab? = nil) {
-        let tab = selected ?? pane.navigation.selectedTab
-        // 分组表单能够滚动。规则页的搜索框、添加按钮和说明在列表外，需要为它们保留空间。
+    private func scheduleFit() {
+        guard !resizePending else { return }
+        resizePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.resizePending = false
+            guard !self.inLiveResize else { return }
+            if let latest = self.hostingController.measuredContentHeight() {
+                self.lastMeasuredHeight = latest
+            }
+            if let manual = self.manualHeight {
+                if self.lastMeasuredHeight < manual - 1 {
+                    self.manualHeight = nil
+                } else {
+                    return
+                }
+            }
+            self.applyHeight(self.lastMeasuredHeight, animated: self.isVisible)
+        }
+    }
+
+    private func applyHeight(_ measured: CGFloat, animated: Bool) {
         let top = frame.maxY
-        let minimum = NSSize(width: 560, height: tab == .rules ? 260 : (tab == .behavior ? 96 : 128))
-        if contentMinSize != minimum { contentMinSize = minimum }
-        var size = manualSize ?? pane.size(for: tab)
-        size.height = max(size.height, minimum.height)
-        var next = frameRect(forContentRect: NSRect(origin: .zero, size: size))
-        guard abs(next.height - frame.height) > 0.5 || abs(next.width - frame.width) > 0.5 ||
-              abs(frame.maxY - top) > 0.5 else { return }
+        let chromeHeight = frameRect(forContentRect: .zero).height
+        let visibleFrame = screen?.visibleFrame
+        let screenMaxContent = visibleFrame.map { max(Self.minimumHeight, $0.height - chromeHeight) } ?? Self.maximumAutoHeight
+        let targetHeight = min(max(measured, Self.minimumHeight), min(Self.maximumAutoHeight, screenMaxContent))
+        let currentWidth = max(Self.minimumWidth, contentRect(forFrameRect: frame).width)
+        var next = frameRect(forContentRect: NSRect(origin: .zero, size: NSSize(width: currentWidth, height: targetHeight)))
         next.origin = NSPoint(x: frame.minX, y: top - next.height)
-        if let screen {
+        if let screen, let visible = visibleFrame {
             // A short pane may have been moved near the Dock before it expands.
-            let visible = screen.visibleFrame
             next.size.height = min(next.height, visible.height)
             next.origin.y = max(visible.minY, top - next.height)
             next = constrainFrameRect(next, to: screen)
         }
-        setFrame(next, display: isVisible, animate: isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        lastAppliedAutoHeight = contentRect(forFrameRect: next).height
+        guard abs(next.height - frame.height) > 0.5 || abs(next.width - frame.width) > 0.5 ||
+              abs(next.origin.y - frame.origin.y) > 0.5 else { return }
+        let shouldAnimate = animated && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if shouldAnimate {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.16
+                context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                animator().setFrame(next, display: true)
+            }
+        } else {
+            setFrame(next, display: isVisible)
+        }
     }
 
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
@@ -195,8 +322,10 @@ struct SettingsWindowView: View {
     @ObservedObject var recorder: ShortcutRecorderController
     @Environment(\.interfaceDisplay) private var display
 
-    private var fade: Animation? { display.reduceMotion ? nil : .easeInOut(duration: 0.14) }
-    private var transition: AnyTransition { display.reduceMotion ? .identity : .opacity }
+    private var fade: Animation? { display.reduceMotion ? nil : .easeOut(duration: 0.14) }
+    private var transition: AnyTransition {
+        display.reduceMotion ? .identity : .asymmetric(insertion: .opacity, removal: .identity)
+    }
 
     private typealias RowLink = (title: String, action: () -> Void)
 
@@ -231,41 +360,25 @@ struct SettingsWindowView: View {
         settings.isEnabled && !appState.isEventTapRunning
     }
 
-    var paneSize: NSSize { size(for: navigation.selectedTab) }
-
-    func size(for tab: SettingsTab) -> NSSize {
-        let height: CGFloat
-        switch tab {
-        case .behavior:
-            if settings.flipAction == .minimize { height = 252 }
-            else if minimizeRuleCount > 0 { height = navigation.showingMinimizeRules ? 250 : 156 }
-            else { height = 96 }
-        case .rules: height = 384
-        case .general:
-            let loginHint: CGFloat = launchAtLogin.lastErrorMessage != nil ? 52 : (launchAtLogin.needsApproval ? 20 : 0)
-            let shortcutHint: CGFloat = settingsHotKeyFeedback == nil ? 0 : 28
-            height = 388 + loginHint + shortcutHint + (listenerStopped ? 20 : 0)
-        case .about: height = 188
-        }
-        return NSSize(width: 680, height: height)
-    }
-
     var body: some View {
-        ZStack(alignment: .top) {
-            Group {
-                switch navigation.selectedTab {
-                case .behavior:
-                    // Keep the segmented picker in place while the hint and options crossfade.
-                    Form { behavior }.animation(fade, value: settings.flipAction)
-                case .rules: ApplicationRulesView(settings: settings)
-                case .general: Form { generalSection }
-                case .about: Form { AboutView(version: appVersionText) }
-                }
+        Group {
+            switch navigation.selectedTab {
+            case .behavior:
+                Form { behavior }
+                    .formStyle(.grouped)
+                    .animation(fade, value: settings.flipAction)
+            case .rules:
+                ApplicationRulesView(settings: settings)
+            case .general:
+                Form { generalSection }
+                    .formStyle(.grouped)
+            case .about:
+                Form { AboutView(version: appVersionText) }
+                    .formStyle(.grouped)
             }
-            .formStyle(.grouped)
-            .id(navigation.selectedTab)
-            .transition(transition)
         }
+        .id(navigation.selectedTab)
+        .transition(transition)
         .animation(fade, value: navigation.selectedTab)
         .id(settings.appLanguage)
         .onDisappear { recorder.stopRecording() }
@@ -340,37 +453,12 @@ struct SettingsWindowView: View {
     }
 
     private var shortcutRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let title = L10n.string("shortcuts.global_settings.title")
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
-                let title = L10n.string("shortcuts.global_settings.title")
-                if settings.settingsHotKey != nil {
-                    labeledSwitch(symbol: "keyboard", title: title, isOn: $settings.enableSettingsHotKey)
-                        .disabled(recorder.isRecordingGlobalHotKey && !settings.enableSettingsHotKey)
-                } else {
-                    SettingsRowIcon(symbol: "keyboard")
-                    Text(title).accessibilityHidden(true)
-                    Spacer(minLength: 8)
-                }
-                if recorder.isRecordingGlobalHotKey {
-                    if settings.settingsHotKey != nil {
-                        Button(L10n.string("shortcuts.clear.global_hotkey")) { recorder.clearGlobalSettingsHotKey() }
-                            .buttonStyle(.link)
-                    }
-                } else if settings.settingsHotKey != .defaultSettingsHotKey {
-                    Button(L10n.string("action.reset_shortcut") + "…") {
-                        navigation.showingShortcutReset = true
-                    }
-                    .buttonStyle(.link)
-                    .font(.callout)
-                    .alert(L10n.string("reset.shortcuts.title"), isPresented: $navigation.showingShortcutReset) {
-                        Button(L10n.string("rules.cancel"), role: .cancel) {}.keyboardShortcut(.defaultAction)
-                        Button(L10n.string("action.reset_shortcut"), role: .destructive) {
-                            recorder.resetGlobalSettingsHotKey()
-                        }
-                    } message: {
-                        Text(L10n.format("reset.shortcuts.message", KeyCombo.defaultSettingsHotKey.displayString))
-                    }
-                }
+                SettingsRowIcon(symbol: "keyboard")
+                Text(title).accessibilityHidden(settings.settingsHotKey != nil)
+                Spacer(minLength: 8)
                 ShortcutRecorderButton(
                     keys: settings.settingsHotKey?.keycapSymbols ?? [],
                     placeholder: L10n.string("shortcuts.placeholder.not_set"),
@@ -380,8 +468,29 @@ struct SettingsWindowView: View {
                         ? L10n.string("shortcuts.recording.combo")
                         : "\(recorder.liveModifierPreview.compactSymbols) + ?"
                 ) { recorder.toggleRecording() }
+                if settings.settingsHotKey != nil {
+                    Toggle(title, isOn: $settings.enableSettingsHotKey)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(title)
+                        .disabled(recorder.isRecordingGlobalHotKey && !settings.enableSettingsHotKey)
+                }
             }
-            if let feedback = settingsHotKeyFeedback {
+            if recorder.isRecordingGlobalHotKey {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(L10n.string("shortcuts.recording.cancel"))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if settings.settingsHotKey != nil {
+                        Button(L10n.string("shortcuts.clear")) { recorder.clearGlobalSettingsHotKey() }
+                            .buttonStyle(.link)
+                            .fixedSize()
+                    }
+                }
+                .font(.callout)
+                .padding(.leading, 32)
+            } else if let feedback = settingsHotKeyFeedback {
                 ShortcutFeedbackBanner(result: feedback)
                     .padding(.leading, 32)
             }
@@ -510,7 +619,7 @@ struct SettingsWindowView: View {
         link: RowLink? = nil,
         isOn: Binding<Bool>
     ) -> some View {
-        let row = VStack(alignment: .leading, spacing: 1) {
+        let row = VStack(alignment: .leading, spacing: 2) {
             labeledSwitch(symbol: symbol, title: title, isOn: isOn)
                 .accessibilityHint(subtitle ?? hint ?? "")
             if let subtitle, !subtitle.isEmpty {

@@ -577,7 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let window = notification.object as? SettingsWindow, window === settingsWindow else { return }
-        window.rememberUserSize()
+        window.handleLiveResizeEnded()
     }
 
     func windowWillMiniaturize(_ notification: Notification) {

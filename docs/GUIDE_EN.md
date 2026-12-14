@@ -104,7 +104,7 @@ DockFlip hides the whole app by default. Use **Behavior**, **App Rules**, and **
 
 - **Minimize All / Minimize Front** — Put away all visible windows or just the frontmost one. Keep **Current Desktop Only** enabled to leave other Spaces untouched.
 - **Smart Minimize** — Remembers only the windows it minimized on the current desktop. If you’re comparing two PDFs in Preview while a third was already minimized manually, only those two come back.
-- **App Rules** — Press `⌘N` or drag an `.app` into **Settings → App Rules** to set per-app actions (including **Use macOS** for apps like Finder). Choose **Use Default** to remove a rule.
+- **App Rules** — Press `⌘N` or drag an `.app` into **Settings → App Rules** to set per-app actions (including **Use macOS** for apps like Finder). Click the minus button to remove a rule.
 - **Native Dock gestures** — Right-clicks, long presses, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), icon reordering, and file drag-and-drop continue to work natively.
 
 > [!TIP]
@@ -136,6 +136,7 @@ macOS can’t minimize native full-screen windows. Even with **Hide App If Windo
 1. If the menu bar icon is missing, reopen DockFlip from Applications and finish setup if prompted, or turn on **Show Icon in Menu Bar** under **General**.
 2. Make sure DockFlip is enabled in **Settings → General**. If **Restart Monitoring** appears in the menu bar, click it.
 3. Confirm the app is currently frontmost and its rule in **Settings → App Rules** isn’t set to **Use macOS**.
+4. If only one mouse fails, check its button mapping. DockFlip accepts left clicks from the HID and session layers. A shortcut or a press without a matching release won’t trigger a normal click.
 
 </details>
 

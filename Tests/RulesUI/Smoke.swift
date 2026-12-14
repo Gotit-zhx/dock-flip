@@ -41,7 +41,9 @@ private struct Failure: Error { let message: String }
         let root = picker ? AnyView(RuleSelectionSheet(editor: editor, settings: settings))
                           : AnyView(ApplicationRulesView(settings: settings, editor: editor))
         let view = NSHostingView(rootView: root.frame(width: size.width, height: size.height)
-            .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, dark ? .dark : .light))
+            .background(Color(nsColor: .windowBackgroundColor))
+            .environment(\.colorScheme, dark ? .dark : .light)
+            .environment(\.accessibilityEnabled, true))
         window.contentView = view
         view.layoutSubtreeIfNeeded()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.10))
@@ -85,15 +87,29 @@ private struct Failure: Error { let message: String }
                       "last rule did not scroll into view")
         }
         if stage.hasSuffix("no-match"), let field {
-            // Only the clear link lies between the search field and list. Never press Add or Browse.
-            let top = view.convert(field.bounds, from: field).maxY
-            let bottom = view.convert(scroll.bounds, from: scroll).minY
-            let links = views.compactMap { $0 as? NSButton }.filter {
-                let y = view.convert($0.bounds, from: $0).midY
-                return top < y && y < bottom
+            if picker {
+                let top = view.convert(field.bounds, from: field).maxY
+                let bottom = view.convert(scroll.bounds, from: scroll).minY
+                let links = views.compactMap { $0 as? NSButton }.filter {
+                    let y = view.convert($0.bounds, from: $0).midY
+                    return top < y && y < bottom
+                }
+                try check(links.count == 1, "\(stage) missing clear link")
+                links[0].performClick(nil)
+            } else {
+                // Grouped Forms virtualize offscreen SwiftUI link buttons; exercise the exact same row view directly.
+                let rowHost = NSHostingController(rootView: ApplicationRulesView(settings: settings, editor: editor).noMatchRow
+                    .frame(width: size.width, height: 48))
+                let rowWin = NSWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: size.width, height: 48)),
+                                      styleMask: .borderless, backing: .buffered, defer: false)
+                rowWin.contentViewController = rowHost
+                defer { rowWin.contentViewController = nil; rowWin.close() }
+                rowHost.view.layoutSubtreeIfNeeded()
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+                let rowButtons = rowHost.view.descendants.compactMap { $0 as? NSButton }
+                try check(rowButtons.count == 1, "\(stage) missing clear link")
+                rowButtons[0].performClick(nil)
             }
-            try check(links.count == 1, "\(stage) missing clear link")
-            links[0].performClick(nil)
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
             try check((picker ? editor.runningQuery : editor.query).isEmpty, "\(stage) failed to clear")
             let restored = view.descendants.compactMap { $0 as? NSScrollView }.first

@@ -31,7 +31,7 @@ struct AboutView: View {
     var body: some View {
         Section {
             HStack(spacing: 14) {
-                AppBrandIconView(size: 56)
+                AppBrandIconView(size: 72)
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 8) {
                         Text(L10n.string("app.name")).font(.title3.weight(.semibold))
@@ -53,16 +53,19 @@ struct AboutView: View {
                 .fixedSize()
             }
             .padding(.vertical, 4)
-            HStack(spacing: 12) {
+        }
+        Section {
+            HStack(spacing: 14) {
                 Text(L10n.string("about.public"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
                 Menu(L10n.string("about.feedback")) { feedbackLinks }
                     .fixedSize()
                     .accessibilityHint(L10n.string("about.public"))
             }
+            .padding(.vertical, 3)
         }
     }
 

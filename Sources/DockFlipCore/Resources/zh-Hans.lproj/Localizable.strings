@@ -69,6 +69,7 @@
 "rules.drop_invalid" = "已跳过无效项目。请拖入 Mac 应用。";
 "rules.drop_checking" = "正在检查应用…";
 "rules.default" = "其他应用使用“%@”。";
+"rules.list" = "应用规则（%@）";
 "rules.add" = "添加应用…";
 "rules.choose" = "选择";
 "rules.browse" = "其他应用…";
@@ -142,6 +143,7 @@
 "shortcuts.recording.combo" = "按下组合键…";
 "shortcuts.recording.label" = "录制打开设置的快捷键";
 "shortcuts.recording.enable" = "录制成功后将启用新快捷键";
+"shortcuts.clear" = "清除";
 "shortcuts.clear.global_hotkey" = "清除快捷键";
 "shortcuts.modifier.none_compact" = "无";
 "shortcuts.modifier.none_display" = "无需修饰键";
@@ -205,7 +207,7 @@
 "about.question" = "使用提问";
 "about.feature" = "功能建议";
 "about.bug" = "报告问题";
-"about.public" = "GitHub 反馈公开可见，请勿填写个人信息。";
+"about.public" = "反馈将在 GitHub 上公开，请勿包含个人信息。";
 
 /* 权限引导 */
 "onboarding.welcome.title" = "欢迎使用 DockFlip";

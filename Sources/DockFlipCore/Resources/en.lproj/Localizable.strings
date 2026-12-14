@@ -69,6 +69,7 @@
 "rules.drop_invalid" = "Skipped invalid items. Drop a Mac app here.";
 "rules.drop_checking" = "Checking apps…";
 "rules.default" = "Other apps use “%@”.";
+"rules.list" = "App Rules (%@)";
 "rules.add" = "Add App…";
 "rules.choose" = "Choose";
 "rules.browse" = "Other App…";
@@ -142,6 +143,7 @@
 "shortcuts.recording.combo" = "Press shortcut…";
 "shortcuts.recording.label" = "Record settings shortcut";
 "shortcuts.recording.enable" = "Recording a new shortcut enables it.";
+"shortcuts.clear" = "Clear";
 "shortcuts.clear.global_hotkey" = "Clear Shortcut";
 "shortcuts.modifier.none_compact" = "None";
 "shortcuts.modifier.none_display" = "No Modifier";

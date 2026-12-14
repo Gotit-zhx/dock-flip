@@ -42,7 +42,7 @@ sed '/^final class AppDelegate:/,$d' "$ui/AppDelegate.swift" | sed '$d' > State.
 sed '/^final class PermissionOnboardingController:/,$d' "$ui/PermissionOnboardingController.swift" | sed '$d' > Permission.swift
 sed 's/SMAppService/StubLoginService/g' "$ui/LaunchAtLoginManager.swift" > Login.swift
 if grep -Eq 'class AppDelegate|SMAppService' State.swift Login.swift; then exit 2; fi
-sed 's/NSHostingController(rootView: view)/NSHostingController(rootView: Preview(display: .shared, content: view))/' \
+sed 's/SettingsHostingController(rootView: AnyView(view))/SettingsHostingController(rootView: AnyView(Preview(display: .shared, content: view)))/' \
     "$ui/SettingsWindowView.swift" > Settings.swift
 grep -q 'Preview(display:' Settings.swift
 swiftc -I . -L . -lDockFlipCore State.swift Login.swift "$here/../Interaction/Settings/ServiceStubs.swift" \
