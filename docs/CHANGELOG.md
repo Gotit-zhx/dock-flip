@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.2
+
+- 修复切换设置分页时过渡动画短暂保留旧表单，导致窗口高度测量与内容变化监听偶尔落回旧页面的问题。
+
+Fixes a tab-transition race where the outgoing form could briefly remain first in the view hierarchy and delay automatic Settings window resizing.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.2.1
 
 - 补接鼠标工具直接发到登录会话的左键点按，过滤重复事件，修复带来源标记的长按可能被再次拦截的问题。
