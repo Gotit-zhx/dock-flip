@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.1
+
+- 补接鼠标工具直接发到登录会话的左键点按，过滤重复事件，修复带来源标记的长按可能被再次拦截的问题。
+- 设置窗口改为按当前页面真实内容高度自动缩放，切换分页或展开选项时保持顶部对齐，不再裁剪或留白。
+- 统一「通用」「应用规则」和「关于」页面布局与交互，将应用规则迁移至原生分组表单，并与 TopSwitch 保持一致的快捷键录制体验。
+- 移除应用规则行内与减号重复的「跟随默认」选项，以及快捷键行内重复的「恢复默认」入口。
+
+DockFlip now handles left clicks forwarded directly to the login session, filters duplicate clicks and preserves long presses on events tagged by mouse utilities. The Settings window now resizes automatically to the rendered height of each tab, adopts a unified native layout with TopSwitch across General, App Rules and About, and removes redundant per-row reset and removal controls.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.2.0
 
 - 初次启动只显示授权入口。打开系统设置后，可用旁边的引导卡添加 DockFlip。未授权时关闭窗口即退出。
