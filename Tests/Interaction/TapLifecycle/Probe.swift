@@ -62,6 +62,13 @@ extension DockEventTapService {
         precondition(done.wait(timeout: .now() + 2) == .success)
     }
 
+    func checkSingleLayer(excluding refused: CGEventTapLocation) {
+        onTapThread { [self] in
+            compare(primaryTaps?.location != refused && primaryTaps?.valid == true && sessionTaps == nil,
+                    "never install a click layer without its matching drag protection")
+        }
+    }
+
     func checkAfterRestore() {
         onTapThread { [self] in
             MockTap.acceptsEnable = false
@@ -71,7 +78,7 @@ extension DockEventTapService {
                 swallowedMouseDown = CGEvent(source: nil)
             }
             setDragTracking(true)
-            compare(!trackingDrag && pendingClick == nil && swallowedMouseDown == nil,
+            compare(primaryTaps?.trackingDrag == false && sessionTaps?.trackingDrag == false && pendingClick == nil && swallowedMouseDown == nil,
                     "rejected drag activation hands this press back to the Dock")
             MockTap.acceptsEnable = true
             stateLock.lock()
@@ -83,21 +90,22 @@ extension DockEventTapService {
         let baseline = MockTap.activationCount
         verifyTapsAfterRestore()
         onTapThread { [self] in
-            compare(pendingClick != nil && trackingDrag && MockTap.activeCount == 2
+            compare(pendingClick != nil && primaryTaps?.trackingDrag == true && sessionTaps?.trackingDrag == true && MockTap.activeCount == 4
                     && MockTap.activationCount == baseline, "restore preserves a healthy press and drag tap")
         }
         disableMainWithoutNotification()
         verifyTapsAfterRestore()
         onTapThread { [self] in
-            compare(pendingClick == nil && !trackingDrag && MockTap.activeCount == 1
+            compare(pendingClick == nil && primaryTaps?.trackingDrag == false && sessionTaps?.trackingDrag == false && MockTap.activeCount == 2
                     && MockTap.activationCount == baseline + 1, "restore recovers silent interruption and drops stale press")
         }
     }
 
     func checkInterruptions() {
         onTapThread { [self] in
-            let main = eventTap!
-            let drag = dragTrackTap!
+            let main = primaryTaps!.click
+            let backup = sessionTaps!.click
+            let drag = primaryTaps!.drag
             let event = CGEvent(source: nil)!
             func interruptPrimary() {
                 _ = handlePrimaryMouseEvent(type: .tapDisabledByTimeout, event: event)
@@ -110,34 +118,43 @@ extension DockEventTapService {
                 downLocation: .zero, downTime: 0, pid: 1, intent: .restoreFrontMinimized)
             stateLock.unlock()
             setDragTracking(true)
+            MockTap.tapEnable(tap: backup, enable: false)
+            _ = handlePrimaryMouseEvent(type: .tapDisabledByUserInput, event: event, fallback: true)
+            compare(pendingClick != nil && MockTap.activeCount == 4, "a Session interruption preserves an HID press")
             let baseline = MockTap.activationCount
             for _ in 0..<100 {
                 interruptPrimary()
                 interruptDrag()
             }
-            compare(MockTap.activationCount == baseline && MockTap.activeCount == 2,
+            compare(MockTap.activationCount == baseline && MockTap.activeCount == 4,
                     "stale notifications do not cancel a new press or re-enable live taps")
             MockTap.tapEnable(tap: drag, enable: false)
             interruptDrag()
             interruptDrag()
-            compare(MockTap.activationCount == baseline + 1 && MockTap.activeCount == 2,
+            compare(MockTap.activationCount == baseline + 1 && MockTap.activeCount == 4,
                     "real drag interruption recovers once")
             MockTap.tapEnable(tap: main, enable: false)
             interruptPrimary()
             interruptPrimary()
             interruptDrag()
-            compare(MockTap.activationCount == baseline + 2 && MockTap.activeCount == 1 && pendingClick == nil,
+            compare(MockTap.activationCount == baseline + 2 && MockTap.activeCount == 2 && pendingClick == nil,
                     "primary interruption resets the press and leaves drag off")
             MockTap.acceptsEnable = false
             MockTap.tapEnable(tap: main, enable: false)
             for _ in 0..<100 { interruptPrimary() }
-            compare(MockTap.activationCount == baseline + 3 && !isRunning && MockTap.activeCount == 0,
-                    "rejected recovery cannot enter a retry loop")
+            compare(MockTap.activationCount == baseline + 3 && isRunning && MockTap.activeCount == 1,
+                    "HID recovery failure leaves Session available without a retry loop")
+            MockTap.tapEnable(tap: backup, enable: false)
+            for _ in 0..<100 {
+                _ = handlePrimaryMouseEvent(type: .tapDisabledByTimeout, event: event, fallback: true)
+            }
+            compare(MockTap.activationCount == baseline + 4 && !isRunning && MockTap.activeCount == 0,
+                    "only losing both layers interrupts the service")
             MockTap.acceptsEnable = true
         }
     }
 
     func disableMainWithoutNotification() {
-        onTapThread { [self] in MockTap.tapEnable(tap: eventTap!, enable: false) }
+        onTapThread { [self] in MockTap.tapEnable(tap: primaryTaps!.click, enable: false) }
     }
 }

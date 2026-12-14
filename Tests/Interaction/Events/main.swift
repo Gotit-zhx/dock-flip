@@ -25,7 +25,9 @@ func record(_ message: String) {
 
 // 只模拟物理按钮状态，不读取本机输入或向系统发送鼠标事件。
 private var held = false
+private var sessionHeld = false
 func probeButtonIsDown() -> Bool { lock.withLock { held } }
+func probeSessionButtonIsDown() -> Bool { lock.withLock { sessionHeld } }
 func holdButton() { lock.withLock { held = true } }
 
 func recordReplay(_ event: CGEvent, ordered: Bool) {
@@ -150,7 +152,7 @@ func run(
     _ test: (DockEventTapService, FakeInspector, FakeFlipper) -> Void
 ) {
     timeline = []
-    lock.withLock { held = false }
+    lock.withLock { held = false; sessionHeld = false }
     fakeFront = FakeFront(processIdentifier: 9123)
     settings.flipAction = action
     let inspector = FakeInspector()
@@ -186,6 +188,86 @@ for (device, ms, jitter) in [("trackpad tap", 12, 0.0), ("mouse", 80, 1.0), ("tr
 let hidSource = CGEventSource(stateID: .hidSystemState)!
 let sessionSource = CGEventSource(stateID: .combinedSessionState)!
 let privateSource = CGEventSource(stateID: .privateState)!
+for (label, time, number) in [("numbered", DispatchTime.now().uptimeNanoseconds, Int64(54)),
+                              ("unnumbered", UInt64(0), Int64(0))] {
+    run("C09 \(label) HID and Session copies share one decision", .hide, expected: "flip-9123-hide-true",
+        delivery: ["pass-1", "pass-1", "pass-2", "pass-2"]) { tap, inspector, _ in
+        var inspections = 0
+        inspector.duringInspection = { inspections += 1 }
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            tap.probe(type, at: time, number: number)
+            tap.probe(type, at: time, number: number, session: true)
+        }
+        compare(inspections == 1, "C09 \(label) no duplicate Dock lookup")
+    }
+    run("C09 \(label) intercepted pair cannot leak a copy", expected: "flip-9123-minimize-true",
+        delivery: []) { tap, _, _ in
+        for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+            tap.probe(type, at: time, number: number)
+            tap.probe(type, at: time, number: number, session: true)
+        }
+    }
+}
+run("C09 Session-only click", expected: "flip-9123-minimize-true", delivery: []) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 55, session: true)
+    tap.probe(.leftMouseUp, number: 55, session: true)
+}
+run("C09 helper removes event number only in Session", expected: "flip-9123-minimize-true", delivery: []) {
+    tap, inspector, _ in
+    let now = DispatchTime.now().uptimeNanoseconds
+    var inspections = 0
+    inspector.duringInspection = { inspections += 1 }
+    tap.probe(.leftMouseDown, at: now, number: 56)
+    tap.probe(.leftMouseDown, at: now, session: true)
+    tap.probe(.leftMouseUp, at: now + 12_000_000, number: 56)
+    tap.probe(.leftMouseUp, at: now + 12_000_000, session: true)
+    compare(inspections == 1, "C09 missing downstream number preserves original press")
+}
+run("C09 an input helper posts only the release to Session", expected: "flip-9123-minimize-true",
+    delivery: []) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 56)
+    tap.probe(.leftMouseUp, session: true)
+}
+run("C09 identical timestamp with a different number is an independent press",
+    expected: "flip-9123-minimize-true", delivery: ["pass-1", "pass-2"]) { tap, _, _ in
+    let time = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.leftMouseDown, 300, at: time, number: 57)
+    tap.probe(.leftMouseUp, 300, at: time, number: 57)
+    tap.probe(.leftMouseDown, at: time, number: 58, session: true)
+    tap.probe(.leftMouseUp, at: time, number: 58, session: true)
+}
+run("C09 duplicate with regenerated time cannot cancel a queued hide", .hide, expected: "flip-9123-hide-true",
+    delivery: ["pass-1", "pass-2", "pass-1", "pass-2"]) { tap, _, _ in
+    tap.probe(.leftMouseDown, number: 60)
+    tap.probe(.leftMouseUp, number: 60)
+    tap.probe(.leftMouseDown, number: 60, session: true)
+    tap.probe(.leftMouseUp, number: 60, session: true)
+}
+for session in [true, false] {
+    run("C09 session=\(session) drag arriving only in Session",
+        delivery: ["replay-1", "pass-6", "pass-2"]) { tap, _, _ in
+        tap.probe(.leftMouseDown, number: 61, session: session)
+        tap.probe(.leftMouseDragged, 121, number: 61, session: true)
+        tap.probe(.leftMouseUp, number: 61, session: true)
+    }
+    run("C09 session=\(session) long press goes back through original layer once",
+        delivery: ["replay-1", "pass-2"]) { tap, _, _ in
+        if session { lock.withLock { sessionHeld = true } } else { holdButton() }
+        tap.probe(.leftMouseDown, number: 62, session: session, userData: 0x555555)
+        Thread.sleep(forTimeInterval: 0.55)
+        tap.probe(.leftMouseUp, number: 62, session: session, userData: 0x555555)
+        let layer = session ? CGEventTapLocation.cgSessionEventTap : .cghidEventTap
+        compare(timeline.contains { $0.hasSuffix("post-layer-\(layer.rawValue)") }, "C09 correct replay layer")
+    }
+}
+run("C09 delayed drag and up cannot finish a newer press with a reused number",
+    expected: "flip-9123-minimize-true", delivery: ["pass-6", "pass-2"]) { tap, _, _ in
+    let now = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.leftMouseDown, at: now, number: 63)
+    tap.probe(.leftMouseDragged, 121, at: now - 10_000_000, number: 63, session: true)
+    tap.probe(.leftMouseUp, at: now - 5_000_000, number: 63, session: true)
+    tap.probe(.leftMouseUp, at: now + 10_000_000, number: 63)
+}
 for (label, source) in [("HID", hidSource), ("session", sessionSource), ("private", privateSource)] {
     run("C08 \(label) unnumbered tap", expected: "flip-9123-minimize-true", delivery: []) { tap, _, _ in
         tap.probe(.leftMouseDown, source: source)

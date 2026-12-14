@@ -76,9 +76,11 @@ func verifyDockEventClock() {
 
 extension DockEventTapService {
     // 模拟从监听链头返回。测试可暂存回调，让真实松开或拖动先执行。
-    func probePosted(_ event: CGEvent) {
+    func probePosted(_ event: CGEvent, at location: CGEventTapLocation = .cghidEventTap) {
         if let capturePosted { capturePosted(event); return }
-        if handlePrimaryMouseEvent(type: event.type, event: event) != nil {
+        record("post-layer-\(location.rawValue)")
+        if location == .cghidEventTap && handlePrimaryMouseEvent(type: event.type, event: event) == nil { return }
+        if handlePrimaryMouseEvent(type: event.type, event: event, fallback: true) != nil {
             recordReplay(event, ordered: false)
         }
     }
@@ -99,7 +101,7 @@ extension DockEventTapService {
     func probe(
         _ type: CGEventType, _ x: CGFloat = 100, flags: CGEventFlags = [],
         at time: UInt64? = nil, replayed: Bool = false, number: Int64 = 0, clicks: Int64 = 1,
-        y: CGFloat = 100, source: CGEventSource? = nil
+        y: CGFloat = 100, source: CGEventSource? = nil, session: Bool = false, userData: Int64? = nil
     ) {
         let button: CGMouseButton
         switch type {
@@ -114,12 +116,17 @@ extension DockEventTapService {
         ev.setIntegerValueField(.mouseEventNumber, value: number)
         ev.setIntegerValueField(.mouseEventClickState, value: clicks)
         if let time { ev.timestamp = time }
+        if let userData { ev.setIntegerValueField(.eventSourceUserData, value: userData) }
         if replayed { ev.setIntegerValueField(.eventSourceUserData, value: Self.syntheticEventMagicTag) }
         // 两个投递 API 都已被 run.sh 替换为日志。用非空代理验证是否选中有序投递。
         let proxy = CGEventTapProxy(bitPattern: 1)
         let out =
             type == .leftMouseDragged
-            ? handleDragTrackEvent(type: type, event: ev, proxy: proxy) : handlePrimaryMouseEvent(type: type, event: ev, proxy: proxy)
+            ? handleDragTrackEvent(type: type, event: ev, proxy: proxy, fallback: session)
+            : handlePrimaryMouseEvent(type: type, event: ev, proxy: proxy, fallback: session)
+        if let userData {
+            compare(ev.getIntegerValueField(.eventSourceUserData) == userData, "C09 preserves original driver tag")
+        }
         record("\(out == nil ? "swallow" : "pass")-\(type.rawValue)")
     }
     func interrupt(_ type: CGEventType) {

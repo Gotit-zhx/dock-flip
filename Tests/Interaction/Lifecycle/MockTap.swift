@@ -8,6 +8,9 @@ public enum MockTap {
     private static var enableAllowed = true
     private static var dragAllowed = true
     private static var attempts = 0
+    static var refusedLayer: CGEventTapLocation?
+    static var refusedDragLayer: CGEventTapLocation?
+
 
     public static var trusted: Bool {
         get { lock.withLock { authorized } }
@@ -28,7 +31,12 @@ public enum MockTap {
         tap: CGEventTapLocation, place: CGEventTapPlacement, options: CGEventTapOptions,
         eventsOfInterest: CGEventMask, callback: CGEventTapCallBack, userInfo: UnsafeMutableRawPointer?
     ) -> CFMachPort? {
-        if !acceptsDrag && eventsOfInterest & (1 << CGEventType.leftMouseDragged.rawValue) != 0 { return nil }
+        precondition(place == .headInsertEventTap && options == .defaultTap)
+        let dragMask = CGEventMask(1) << CGEventType.leftMouseDragged.rawValue
+        let clickMask = CGEventMask(1) << CGEventType.leftMouseDown.rawValue | CGEventMask(1) << CGEventType.leftMouseUp.rawValue
+        precondition(eventsOfInterest == dragMask || eventsOfInterest == clickMask)
+        if tap == refusedLayer { return nil }
+        if eventsOfInterest == dragMask && (!acceptsDrag || tap == refusedDragLayer) { return nil }
         return CFMachPortCreate(nil, { _, _, _, _ in }, nil, nil)
     }
 

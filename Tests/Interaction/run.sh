@@ -35,13 +35,14 @@ case "${1:-}" in
         ;;
     events)
         cp "$core"/*.swift .
-        sed -e 's/event\.post(tap: tapLoc)/_ = tapLoc; probePosted(event)/' \
+        sed -e 's/event\.post(tap: tapLoc)/probePosted(event, at: tapLoc)/' \
             -e 's/event\.tapPostEvent(proxy)/_ = proxy; recordReplay(event, ordered: true)/' \
             -e 's/CGEventSource\.buttonState(.hidSystemState, button: .left)/probeButtonIsDown()/' \
+            -e 's/CGEventSource\.buttonState(.combinedSessionState, button: .left)/probeSessionButtonIsDown()/' \
             -e 's/NSWorkspace\.shared\.frontmostApplication/fakeFront/' \
             "$core/DockEventTapService.swift" > DockEventTapService.swift
         if grep -Eq '\.(post|tapPostEvent)\(|CGEventSource\.buttonState' DockEventTapService.swift ||
-           ! grep -Fq 'probePosted(event)' DockEventTapService.swift ||
+           ! grep -Fq 'probePosted(event, at: tapLoc)' DockEventTapService.swift ||
            ! grep -Fq 'recordReplay(event, ordered: true)' DockEventTapService.swift; then
             echo 'Event posting code changed. Check the adapter before running.' >&2
             exit 2

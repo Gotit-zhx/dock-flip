@@ -43,6 +43,7 @@ By default, clicking the active app’s Dock icon on macOS does nothing. DockFli
 
 - **Per-app rules** — Assign different actions to individual apps: for example, Smart Minimize for Preview, Minimize Front for Mail, and native macOS behavior for Finder.
 - **Multi-Space & multi-display aware** — Minimize stays on the current desktop by default so windows in other Spaces remain untouched.
+- **Mouse remapping** — DockFlip can pick up left clicks forwarded by mouse utilities and filter duplicate deliveries.
 - **Preserves native Dock gestures** — Right-clicks, long presses, modifier-clicks, icon reordering, and drag-and-drop continue to work normally.
 - **Native, lightweight, and offline** — Built in native Swift with zero network requests, no analytics, no keystroke logging, and no clipboard reading.
 

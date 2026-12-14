@@ -107,7 +107,7 @@ extension AppDelegate {
         pollAccessibilityStatus()
         compare(!isEventTapRunning && MockTap.activationCount == 0, "L01 paused launch")
         settings.isEnabled = true
-        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L02 first resume actually enables")
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 2 }, "L02 first resume actually enables")
         settings.isEnabled = false
         compare(wait { !self.isEventTapRunning && MockTap.activeCount == 0 }, "L03 pause disables")
         settings.isEnabled = true
@@ -115,7 +115,7 @@ extension AppDelegate {
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         compare(!isEventTapRunning && MockTap.activeCount == 0, "L04 latest switch wins")
         settings.isEnabled = true
-        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L05 resume reuses tap")
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 2 }, "L05 resume reuses tap")
         MockTap.acceptsEnable = false
         eventTapService.ensureHealthy(forceReinstall: true)
         compare(
@@ -123,7 +123,7 @@ extension AppDelegate {
             "L06 failed wake updates status and schedules retry")
         MockTap.acceptsEnable = true
         compare(
-            wait { self.isEventTapRunning && MockTap.activeCount == 1 && self.recoveryTimer == nil },
+            wait { self.isEventTapRunning && MockTap.activeCount == 2 && self.recoveryTimer == nil },
             "L07 recovers without another wake", "attempts=\(MockTap.activationCount)")
         MockTap.trusted = false
         eventTapService.ensureHealthy(forceReinstall: true)
@@ -152,7 +152,7 @@ extension AppDelegate {
         compare(recoveryTimer == nil && !eventTapService.isRunning, "L11 pause cancels retry")
         MockTap.acceptsEnable = true
         settings.isEnabled = true
-        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L12 manual recovery")
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 2 }, "L12 manual recovery")
         MockTap.acceptsEnable = false
         eventTapService.ensureHealthy(forceReinstall: true)
         compare(wait { !self.isEventTapRunning && self.recoveryTimer != nil }, "L13 retry pending")
@@ -162,7 +162,7 @@ extension AppDelegate {
         MockTap.acceptsEnable = true
         retryMonitoring()
         compare(
-            isEventTapRunning && recoveryTimer == nil && MockTap.activeCount == 1,
+            isEventTapRunning && recoveryTimer == nil && MockTap.activeCount == 2,
             "L14 manual retry replaces automatic retry")
         handleSuspension(.locked, entering: true)
         handleSuspension(.sleep, entering: true)
@@ -171,7 +171,7 @@ extension AppDelegate {
         compare(wait { MockTap.activeCount == 0 } && !isEventTapRunning && recoveryTimer == nil,
                 "L23 overlapping suspensions stay paused through partial wake")
         handleSuspension(.sleep, entering: false)
-        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L24 immediate resume")
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 2 }, "L24 immediate resume")
         let count = MockTap.activationCount
         let firstWake = wakeRecoveryWorkItem
         handleSuspension(.sleep, entering: false)
@@ -189,7 +189,7 @@ extension AppDelegate {
         compare(wait({ self.wakeRecoveryWorkItem == nil }, timeout: 3) && !settings.isEnabled
                 && !isEventTapRunning && MockTap.activeCount == 0, "L17 unlock preserves pause")
         settings.isEnabled = true
-        compare(wait { self.isEventTapRunning && MockTap.activeCount == 1 }, "L18 resume after unlock")
+        compare(wait { self.isEventTapRunning && MockTap.activeCount == 2 }, "L18 resume after unlock")
         eventTapService.stop()
         compare(!eventTapService.isRunning && MockTap.activeCount == 0, "L15 stop removes taps")
     }

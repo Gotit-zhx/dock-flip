@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 func eventually(_ condition: () -> Bool) -> Bool {
     let end = Date().addingTimeInterval(2)
@@ -18,7 +19,7 @@ let late = Workers.delayNext()
 compare(!service.start() && !service.isRunning && !service.hasHealthTimer, "timed-out worker never activates")
 compare(service.start(), "retry succeeds before late worker arrives")
 late.resume.signal()
-compare(eventually { Workers.count == 1 } && MockTap.activeCount == 1, "late worker exits without replacing retry")
+compare(eventually { Workers.count == 1 } && MockTap.activeCount == 2, "late worker exits without replacing retry")
 service.stop()
 compare(stopped(), "timeout and retry leave no workers or timers")
 
@@ -41,6 +42,19 @@ compare(!service.start() && !service.isRunning && MockTap.activeCount == 0,
 MockTap.acceptsDrag = true
 service.stop()
 compare(stopped(), "failed drag tap leaves no worker or timer")
+for layer in [CGEventTapLocation.cghidEventTap, .cgSessionEventTap] {
+    for rejectOnlyDrag in [false, true] {
+        MockTap.refusedLayer = rejectOnlyDrag ? nil : layer
+        MockTap.refusedDragLayer = rejectOnlyDrag ? layer : nil
+        let started = service.start()
+        compare(started && MockTap.activeCount == 1, "one complete listener survives rejection of layer \(layer.rawValue), drag only=\(rejectOnlyDrag)")
+        if started { service.checkSingleLayer(excluding: layer) }
+        service.stop()
+        compare(stopped(), "single-layer stop releases both ports")
+    }
+}
+MockTap.refusedLayer = nil
+MockTap.refusedDragLayer = nil
 let before = MockTap.activationCount
 let starts = DispatchGroup()
 let success = DispatchSemaphore(value: 0)
@@ -51,7 +65,7 @@ for _ in 0..<16 {
 }
 precondition(starts.wait(timeout: .now() + 3) == .success)
 compare((0..<16).allSatisfy { _ in success.wait(timeout: .now()) == .success }
-        && MockTap.activationCount == before + 1 && Workers.count == 1 && service.hasHealthTimer,
+        && MockTap.activationCount == before + 2 && Workers.count == 1 && service.hasHealthTimer,
         "16 concurrent starts share a single thread and activation")
 
 let held = Gate()
@@ -64,7 +78,7 @@ let resumed = service.start()
 held.resume.signal()
 compare(resumed && service.hasHealthTimer, "resume restores the health timer")
 service.onTapThread {}
-compare(MockTap.activationCount == before + 2, "old queued health check cannot reinstall resumed tap")
+compare(MockTap.activationCount == before + 4, "old queued health check cannot reinstall resumed tap")
 
 for _ in 0..<30 {
     service.setPaused(true)
@@ -75,7 +89,7 @@ for _ in 0..<30 {
     service.ensureHealthy()
     precondition(service.hasHealthTimer)
     service.onTapThread {}
-    precondition(MockTap.activeCount == 1)
+    precondition(MockTap.activeCount == 2)
 }
 compare(Workers.count == 1 && service.isRunning, "30 pause cycles reuse one worker and recheck health immediately")
 let busy = Gate()
@@ -87,12 +101,12 @@ DispatchQueue.global().async {
 }
 precondition(eventually { service.activating })
 busy.resume.signal()
-compare(successAfterPause.wait(timeout: .now() + 2) == .success && MockTap.activeCount == 1,
+compare(successAfterPause.wait(timeout: .now() + 2) == .success && MockTap.activeCount == 2,
         "resume overtaking pause removes stale drag listener")
 service.checkAfterRestore()
 service.checkInterruptions()
 compare(!service.hasHealthTimer, "failed tap stops periodic health checks during retry backoff")
-compare(service.start() && MockTap.activeCount == 1, "normal start recovers a rejected tap")
+compare(service.start() && MockTap.activeCount == 2, "normal start recovers a rejected tap")
 
 let stalled = Gate()
 service.holdTapQueue(stalled)
