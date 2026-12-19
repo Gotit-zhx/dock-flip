@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.0
+
+- 新增「调度中心与应用程序窗口右键关闭窗口」功能：在调度中心（Mission Control）或应用程序窗口（App Exposé）中右键点按任意窗口预览即可直接关闭对应窗口，保持视图打开并平滑重排，支持多窗连续快速关闭。
+- 日常桌面右键通过 SkyLight 顶层命中快速放行（约 23 µs，零 AX 开销）；命中预览窗时在按下阶段异步预取关闭按钮，抬起即刻触发关闭；支持拖出预览窗取消、排除空间栏与程序坞图标，并在「点击行为」设置中提供独立开关。
+
+Adds right-click to close windows directly from Mission Control and App Exposé thumbnails. Normal desktop right-clicks pass through in ~23 µs without AX overhead; clicking a thumbnail prefetches its close button on mouse-down and triggers a native close on mouse-up while keeping Mission Control or App Exposé open and responsive. Includes drag-out cancellation, Spaces bar and Dock icon exclusion, and a toggle in Behavior settings.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.2.3
 
 - 修复微信、Electron 等应用关闭窗口后仍保留离屏窗口时，在最小化模式下点击程序坞图标被吞掉、没有响应的问题。
