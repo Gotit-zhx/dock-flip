@@ -1,12 +1,14 @@
 # Changelog
 
-## 未发布 / Unreleased
+## v1.3.3
 
-- 修复隐藏或正在退出的表单误改设置窗口高度的问题。原表单重新显示后，即使没有新的布局回调，也能继续根据内容缩放。
-- 菜单栏和设置页共用默认动作定义。切换最小化范围时，事件处理只读取完整的新旧配置。
+- 修复设置窗口因隐藏页面的尺寸变化而丢失手动高度的问题。原页面重新显示后，窗口会继续随内容缩放。
+- 菜单栏和设置页共用默认动作。切换最小化范围时，点按程序坞图标不会读到只更新了一半的设置。
 - 缓存本地化资源和系统快捷键查询入口，统一辅助功能命中检测与重试逻辑。保留 `DockFlipCore` 旧版窗口关闭接口，标记旧的松手手势判定为弃用。
 
-Settings ignores height changes from hidden or outgoing forms and resumes resizing when the same form returns. The menu bar and Settings share the default action, and event handlers see complete configuration snapshots. DockFlip also reuses localization resources and system shortcut lookups, consolidates Accessibility hit testing, and keeps the previous window-closing API available. The legacy mouse-up gesture check is deprecated.
+Settings preserves your chosen window height when a hidden page changes size and resumes resizing when the page returns. The menu bar and Settings share the default action, and Dock clicks always use a complete configuration. DockFlip also reuses localization resources and system shortcut lookups, consolidates Accessibility hit testing, and keeps the previous window-closing API available. The legacy mouse-up gesture check is deprecated.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
 
 ## v1.3.2
 
