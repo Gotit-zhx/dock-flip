@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.2
+
+- 根治调度中心切换桌面（尤其是新桌面仅有一个窗口）后首次右键无法立刻关闭的问题：当 macOS 桌面切换尚未提交导致 `kAXWindowsAttribute` 返回空数组时，自动通过 `_AXUIElementCreateWithRemoteToken` 跨桌面直查目标窗口并触发 `AXCloseButton`，同时修复关闭失败误记冷却时间、补齐动画过渡帧子元素命中兜底与启动预热 `WindowManager` 句柄。
+- 优化「设置 → 点击行为」中「右键关闭窗口」行视觉：更换为更协调的 `xmark.circle` 图标并移除行内小字说明（改为悬停提示），与其他开关保持统一。
+
+Fixes the root cause of missed or delayed first right-clicks after switching Spaces in Mission Control (especially on single-window desktops): when macOS `kAXWindowsAttribute` still returns an empty list before Space activation commits, DockFlip now resolves the off-Space window directly via `_AXUIElementCreateWithRemoteToken`, avoids recording duplicate-click cooldown on failed attempts, falls back to direct thumbnail rect matching during transition frames, and pre-warms the WindowManager AX handle on startup. Also refines the Behavior toggle icon (`xmark.circle`) and removes inline subtext to match sibling rows.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.3.1
 
 - 优化调度中心与应用程序窗口右键关闭的开关入口：在「设置 → 点击行为」中增加独立的「调度中心与应用程序窗口」分组与说明，并在菜单栏图标右键菜单中新增快捷勾选开关。
