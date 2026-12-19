@@ -70,21 +70,35 @@ extension AppDelegate {
         compare(routing, "M14 Native menu handles keyboard, mouse and modifiers")
         let items = makeContextMenu().items
         let modes: [ApplicationBehavior] = [.hide, .minimizeAll, .minimizeFront]
-        compare(items.count == 10 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
+        compare(items.count == 12 && matches(items[0], L10n.string("menu.pause"), "pause.circle", #selector(menuToggleEnabled))
                 && items[1].isSeparatorItem && items[2...4].map(\.title) == modes.map(\.title)
                 && matches(items[5], L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
                 && items[6].isSeparatorItem
-                && matches(items[7], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
-                && matches(items[8], L10n.string("menu.about"), SettingsTab.about.symbol, #selector(menuOpenAbout))
-                && matches(items[9], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
+                && matches(items[7], L10n.string("menu.expose_right_click_close"), "xmark.rectangle", #selector(menuToggleExposeRightClickClose))
+                && items[7].state == .on
+                && items[8].isSeparatorItem
+                && matches(items[9], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")
+                && matches(items[10], L10n.string("menu.about"), SettingsTab.about.symbol, #selector(menuOpenAbout))
+                && matches(items[11], L10n.string("action.quit_app"), "power", #selector(menuQuit), "q"),
                 "M09 context command order, labels, targets and shortcuts")
         for behavior in modes.reversed() {
             let context = makeContextMenu()
             let index = context.items.firstIndex { ($0.representedObject as? ApplicationBehavior) == behavior }
             if let index { context.performActionForItem(at: index) }
-            let marked = makeContextMenu().items.filter { $0.state == .on }
+            let marked = makeContextMenu().items.filter { ($0.representedObject as? ApplicationBehavior) != nil && $0.state == .on }
             compare(index != nil && settings.defaultBehavior == behavior && marked.count == 1
                     && marked.first?.title == behavior.title, "M10 one active checkmark for \(behavior)")
+        }
+        let toggleContext = makeContextMenu()
+        if let exposeIdx = toggleContext.items.firstIndex(where: { $0.action == #selector(menuToggleExposeRightClickClose) }) {
+            toggleContext.performActionForItem(at: exposeIdx)
+            compare(!settings.rightClickCloseInExpose && makeContextMenu().items[exposeIdx].state == .off,
+                    "M10b context menu toggles Expose right-click close")
+            toggleContext.performActionForItem(at: exposeIdx)
+            compare(settings.rightClickCloseInExpose && makeContextMenu().items[exposeIdx].state == .on,
+                    "M10b context menu re-enables Expose right-click close")
+        } else {
+            compare(false, "M10b context menu missing Expose right-click close item")
         }
         menuToggleEnabled()
         isEventTapRunning = false

@@ -478,15 +478,25 @@ public struct PrefetchedCloseWindow {
 /// 查询当前坐标是否命中调度中心或应用程序窗口中的某个窗口预览（可注入 Mock 进行单元测试）
 public protocol ExposeWindowInspecting: AnyObject {
     func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget?
+    func enumerateVisibleExposeTargets() -> [ExposeWindowTarget]
 }
 
-/// 支持按 CGWindowID 预取并直接关闭指定窗口的执行器协议
+public extension ExposeWindowInspecting {
+    func enumerateVisibleExposeTargets() -> [ExposeWindowTarget] { [] }
+}
+
+/// 支持按 CGWindowID 预取、预热并直接关闭指定窗口的执行器协议
 public protocol ExposeWindowClosing: AnyObject {
     func prefetchCloseTarget(
         pid: pid_t,
         windowID: CGWindowID,
         shouldContinue: () -> Bool
     ) -> PrefetchedCloseWindow?
+
+    func warmUpCloseTargets(
+        _ targets: [ExposeWindowTarget],
+        shouldContinue: () -> Bool
+    )
 
     @discardableResult
     func closeWindow(
@@ -505,6 +515,11 @@ public extension ExposeWindowClosing {
     ) -> PrefetchedCloseWindow? {
         nil
     }
+
+    func warmUpCloseTargets(
+        _ targets: [ExposeWindowTarget],
+        shouldContinue: () -> Bool
+    ) {}
 }
 
 /// 调度中心 / 应用程序窗口右键关闭手势判定（纯逻辑，零 IPC）
@@ -564,6 +579,8 @@ public final class SystemDockItemInspector: DockItemInspecting {
     private var rulePaths: [pid_t: (source: String, resolved: String)] = [:]
     private let spaceResolver: SpaceWindowResolver
     private let minimizedRegistry: MinimizedWindowSpaceRegistry
+    private var closeCacheLock = os_unfair_lock_s()
+    private var cachedCloseButtons: [CGWindowID: (pid: pid_t, button: AXUIElement, expiresAt: TimeInterval)] = [:]
 
     public init(
         spaceResolver: SpaceWindowResolver = .shared,
@@ -1173,6 +1190,8 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
 
     private let spaceResolver: SpaceWindowResolver
     private let minimizedRegistry: MinimizedWindowSpaceRegistry
+    private var closeCacheLock = os_unfair_lock_s()
+    private var cachedCloseButtons: [CGWindowID: (pid: pid_t, button: AXUIElement, expiresAt: TimeInterval)] = [:]
 
     public init(
         spaceResolver: SpaceWindowResolver = .shared,
@@ -2881,6 +2900,89 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
 
     // MARK: - 调度中心 / 应用程序窗口右键直接关闭指定窗口
 
+    private static let closeButtonCacheTTL: TimeInterval = 8.0
+
+    private static func uptimeSeconds() -> TimeInterval {
+        Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000.0
+    }
+
+    private func cachedCloseButton(for windowID: CGWindowID, pid: pid_t) -> AXUIElement? {
+        let now = Self.uptimeSeconds()
+        os_unfair_lock_lock(&closeCacheLock)
+        defer { os_unfair_lock_unlock(&closeCacheLock) }
+        guard let entry = cachedCloseButtons[windowID] else { return nil }
+        if entry.pid == pid && now < entry.expiresAt {
+            return entry.button
+        }
+        cachedCloseButtons.removeValue(forKey: windowID)
+        return nil
+    }
+
+    private func storeCachedCloseButton(_ button: AXUIElement, for windowID: CGWindowID, pid: pid_t) {
+        let now = Self.uptimeSeconds()
+        os_unfair_lock_lock(&closeCacheLock)
+        if cachedCloseButtons.count >= 48 {
+            cachedCloseButtons = cachedCloseButtons.filter { $0.value.expiresAt > now }
+            if cachedCloseButtons.count >= 48 { cachedCloseButtons.removeAll(keepingCapacity: true) }
+        }
+        cachedCloseButtons[windowID] = (pid: pid, button: button, expiresAt: now + Self.closeButtonCacheTTL)
+        os_unfair_lock_unlock(&closeCacheLock)
+    }
+
+    private func removeCachedCloseButton(for windowID: CGWindowID) {
+        os_unfair_lock_lock(&closeCacheLock)
+        cachedCloseButtons.removeValue(forKey: windowID)
+        os_unfair_lock_unlock(&closeCacheLock)
+    }
+
+    /// 切换桌面后在后台并行预热新桌面各可见预览窗的 AX 连接与关闭按钮，消除首次右键关闭的冷握手卡顿
+    public func warmUpCloseTargets(
+        _ targets: [ExposeWindowTarget],
+        shouldContinue: () -> Bool
+    ) {
+        guard !targets.isEmpty, shouldContinue() else { return }
+        let selfPID = ProcessInfo.processInfo.processIdentifier
+        var widsByPID: [pid_t: Set<CGWindowID>] = [:]
+        for target in targets where target.ownerPID > 0 && target.ownerPID != selfPID && target.windowID != 0 {
+            if cachedCloseButton(for: target.windowID, pid: target.ownerPID) != nil { continue }
+            widsByPID[target.ownerPID, default: []].insert(target.windowID)
+        }
+        guard !widsByPID.isEmpty else { return }
+
+        let entries = Array(widsByPID)
+        DispatchQueue.concurrentPerform(iterations: entries.count) { index in
+            let (pid, wantedWIDs) = entries[index]
+            guard shouldContinue() else { return }
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
+            let axApp = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(axApp, 0.18)
+            var windowsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+                  let windows = windowsRef as? [AXUIElement] else {
+                return
+            }
+            for window in windows {
+                guard shouldContinue() else { return }
+                guard let wid = spaceResolver.windowID(for: window), wantedWIDs.contains(wid) else { continue }
+                AXUIElementSetMessagingTimeout(window, 0.15)
+                var closeBtnRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
+                      let btnRef = closeBtnRef,
+                      CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
+                    continue
+                }
+                let closeButton = btnRef as! AXUIElement
+                AXUIElementSetMessagingTimeout(closeButton, 0.15)
+                var enabledRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(closeButton, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+                   (enabledRef as? NSNumber)?.boolValue == false {
+                    continue
+                }
+                storeCachedCloseButton(closeButton, for: wid, pid: pid)
+            }
+        }
+    }
+
     public func prefetchCloseTarget(
         pid: pid_t,
         windowID: CGWindowID,
@@ -2889,6 +2991,9 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         guard pid > 0, windowID != 0, shouldContinue() else { return nil }
         if pid == ProcessInfo.processInfo.processIdentifier {
             return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: nil)
+        }
+        if let cached = cachedCloseButton(for: windowID, pid: pid) {
+            return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: cached)
         }
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
             return nil
@@ -2918,6 +3023,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             return nil
         }
 
+        storeCachedCloseButton(closeButton, for: windowID, pid: pid)
         return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: targetWindow, closeButton: closeButton)
     }
 
@@ -2940,18 +3046,30 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             return true
         }
 
-        let resolved: PrefetchedCloseWindow?
-        if let prefetched, prefetched.pid == pid, prefetched.windowID == windowID, prefetched.closeButton != nil {
-            resolved = prefetched
-        } else {
-            resolved = prefetchCloseTarget(pid: pid, windowID: windowID, shouldContinue: shouldContinue)
+        // 优先走预热/缓存的 AXCloseButton（0ms 发现延迟）；若句柄已过期则自动回退实时重查一次
+        if let fastButton = (prefetched?.pid == pid && prefetched?.windowID == windowID ? prefetched?.closeButton : nil)
+            ?? cachedCloseButton(for: windowID, pid: pid) {
+            AXUIElementSetMessagingTimeout(fastButton, 0.25)
+            let err = AXUIElementPerformAction(fastButton, kAXPressAction as CFString)
+            removeCachedCloseButton(for: windowID)
+            if err == .success {
+                minimizedRegistry.removeRestored(pid: pid, windowIDs: [windowID])
+                return true
+            }
+            guard err == .invalidUIElement, shouldContinue() else {
+                return false
+            }
         }
-        guard shouldContinue(), let closeButton = resolved?.closeButton else {
+
+        guard let fresh = prefetchCloseTarget(pid: pid, windowID: windowID, shouldContinue: shouldContinue),
+              shouldContinue(),
+              let closeButton = fresh.closeButton else {
             return false
         }
 
         AXUIElementSetMessagingTimeout(closeButton, 0.25)
         let err = AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
+        removeCachedCloseButton(for: windowID)
         guard err == .success else { return false }
 
         minimizedRegistry.removeRestored(pid: pid, windowIDs: [windowID])

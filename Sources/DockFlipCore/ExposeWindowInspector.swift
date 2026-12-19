@@ -7,18 +7,22 @@ import os
 
 /// 调度中心（Mission Control）与应用程序窗口（App Exposé）窗口预览命中检测器。
 ///
-/// 性能与兼容性设计：
-/// - **Stage 1（约 25µs 零 AX IPC 快剪枝）**：先经 SkyLight `SLSFindWindowAndOwner` 查询光标最顶层窗口，
-///   非 `WindowManager` / `Dock` 且层级低于 14 的常规桌面右键点击直接返回 `nil`，对日常右键菜单零感知影响。
-/// - **Stage 2（约 200µs 定向 AX 命中）**：优先向覆盖层宿主进程（macOS 26/27+ 为 `com.apple.WindowManager`，
-///   macOS 13–25 为 `com.apple.dock`）发起一次 `AXUIElementCopyElementAtPosition` + 批量属性读取；
-///   直接读取 `"wid"` 属性精确映射到目标窗口 `CGWindowID` 与预览 `CGRect`，旧版系统则回退到层 0 窗口几何匹配。
-/// - **严格边界保护**：显式排除 `AXDockItem`、空间栏 `mc.spaces*`、桌面壁纸以及宿主进程自身窗口。
+/// 性能与防卡顿设计：
+/// - **Stage 1（约 23µs 零 AX IPC 快剪枝）**：先经 SkyLight `SLSFindWindowAndOwner` 查询光标最顶层窗口，
+///   非 `WindowManager` / `Dock` 且层级低于 14 的常规桌面右键直接返回 `nil`，零感知影响。
+/// - **Stage 2（约 0.1–0.2ms 极速定向 AX 命中）**：
+///   - macOS 26/27+ 仅查 `WindowManager`（绝不回退查 Dock，也不做多余父链遍历或 67ms 的 `CGWindowList` 扫描），
+///     直接批量读取 `role` / `identifier` / `"wid"` / `AXPosition` / `AXSize`；
+///   - 紧凑 35ms AX 超时，即使在切换桌面或退出动画期间也绝不阻塞 `CGEventTap` 鼠标事件流；
+///   - macOS 13–25 仅在 `Dock` 宿主模式下启用旧版 Exposé 容器几何回退。
+/// - **后台预热枚举**：提供 `enumerateVisibleExposeTargets()` 供切桌面后后台异步预热 `AXCloseButton`，
+///   消除切换桌面后首次右键关闭的冷启动 AX 握手延迟。
 public final class SystemExposeWindowInspector: ExposeWindowInspecting {
     private static let windowManagerBundleID = "com.apple.WindowManager"
     private static let dockBundleID = "com.apple.dock"
     private static let overlayMinimumLayer: Int32 = 14
-    private static let axMessagingTimeout: Float = 0.075
+    /// 紧凑热路径超时（35ms），避免系统动画期拖慢 CGEventTap 事件流
+    private static let axMessagingTimeout: Float = 0.035
     private static let minimumThumbnailDimension: CGFloat = 40.0
 
     private static let hitAttributeNames: CFArray = [
@@ -66,14 +70,14 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
         let wmPID = currentPID(for: .windowManager)
         let dockPID = currentPID(for: .dock)
 
-        // Stage 1: 约 25µs SkyLight 顶层命中快速过滤，99.9% 日常右键直接零 AX 返回
-        let orderedHosts: [HostKind]
+        // Stage 1: 约 23µs SkyLight 顶层命中快速过滤，99.9% 日常右键直接零 AX 返回
+        let primaryHost: HostKind
         if let hit = spaceResolver.hitTestWindow(at: point) {
             guard hit.level >= Self.overlayMinimumLayer else { return nil }
             if wmPID > 0, hit.ownerPID == wmPID {
-                orderedHosts = [.windowManager, .dock]
+                primaryHost = .windowManager
             } else if dockPID > 0, hit.ownerPID == dockPID {
-                orderedHosts = [.dock, .windowManager]
+                primaryHost = .dock
             } else {
                 return nil
             }
@@ -82,17 +86,57 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             guard let fallbackHost = detectOverlayHostViaWindowList(wmPID: wmPID, dockPID: dockPID) else {
                 return nil
             }
-            orderedHosts = fallbackHost == .windowManager ? [.windowManager, .dock] : [.dock, .windowManager]
+            primaryHost = fallbackHost
         }
 
+        // 只查实际承载覆盖层的宿主进程，绝不在点击空白或动画帧时二次串行探测另一宿主
         let lastStart = DispatchTime.now() + Double(Self.axMessagingTimeout)
-        for host in orderedHosts {
-            guard .now() < lastStart else { return nil }
-            if let target = inspectHost(host, at: point, before: lastStart, wmPID: wmPID, dockPID: dockPID) {
-                return target
+        return inspectHost(primaryHost, at: point, before: lastStart, wmPID: wmPID, dockPID: dockPID)
+    }
+
+    /// 供后台线程在切换桌面后调用：若当前正处于调度中心或应用程序窗口，返回当前屏上可见预览窗列表以预热 AX 连接
+    public func enumerateVisibleExposeTargets() -> [ExposeWindowTarget] {
+        let wmPID = currentPID(for: .windowManager)
+        let dockPID = currentPID(for: .dock)
+        guard wmPID > 0, let resolved = resolvedAXElement(for: .windowManager) else { return [] }
+
+        var displaysRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(resolved.element, kAXChildrenAttribute as CFString, &displaysRef) == .success,
+              let displays = displaysRef as? [AXUIElement], !displays.isEmpty else {
+            return []
+        }
+
+        var targets: [ExposeWindowTarget] = []
+        targets.reserveCapacity(16)
+        for display in displays {
+            var idRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(display, kAXIdentifierAttribute as CFString, &idRef) == .success,
+                  let displayID = idRef as? String,
+                  displayID == "mc.display" || displayID == "appexpose.display" else {
+                continue
+            }
+            var kidsRef: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(display, kAXChildrenAttribute as CFString, &kidsRef) == .success,
+                  let kids = kidsRef as? [AXUIElement] else {
+                continue
+            }
+            for kid in kids {
+                var widRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(kid, "wid" as CFString, &widRef) == .success,
+                      let widNum = widRef as? NSNumber else {
+                    continue
+                }
+                let wid = widNum.uint32Value
+                guard wid != 0,
+                      let ownerPID = spaceResolver.ownerPID(forWindowID: wid),
+                      ownerPID > 0, ownerPID != wmPID, ownerPID != dockPID else {
+                    continue
+                }
+                targets.append(ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: nil))
+                if targets.count >= 24 { return targets }
             }
         }
-        return nil
+        return targets
     }
 
     // MARK: - Host AX Hit-Testing
@@ -128,12 +172,13 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             return nil
         }
 
-        // 向上最多回溯 2 层以兼容预览缩略图内的子标签/徽标元素
+        // 向上最多回溯 1 层以兼容缩略图内子元素；单次批量 IPC 取齐 role/identifier/wid/frame
         var current = element
-        var inExposeContainer = false
+        var inLegacyDockExpose = false
         var candidateThumbnailFrame: CGRect?
+        let maxDepth = (host == .windowManager) ? 1 : 2
 
-        for depth in 0...2 {
+        for depth in 0...maxDepth {
             guard .now() < lastStart,
                   AXUIElementSetMessagingTimeout(current, Self.axMessagingTimeout) == .success else {
                 return nil
@@ -146,13 +191,19 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
                 if id.hasPrefix("mc.spaces") {
                     return nil
                 }
-                if id == "mc.display" || id == "mc.windows" || id == "appexpose.display" || id.hasPrefix("appexpose.") {
-                    inExposeContainer = true
+                // WindowManager 上命中根容器本身说明点在空白背景上，直接返回 nil（绝不跑 67ms CGWindowList 扫描）
+                if host == .windowManager,
+                   (id == "mc.display" || id == "appexpose.display") {
+                    return nil
+                }
+                if host == .dock,
+                   (id == "mc.display" || id == "mc.windows" || id == "appexpose.display" || id.hasPrefix("appexpose.")) {
+                    inLegacyDockExpose = true
                 }
             }
 
             if let wid = snap.windowID, wid != 0 {
-                guard !hasExcludedAncestor(current, before: lastStart) else { return nil }
+                // WindowManager 上带 "wid" 的元素直接就是窗口预览（空间栏与程序坞均不含 "wid"），零额外父链 IPC
                 guard let ownerPID = spaceResolver.ownerPID(forWindowID: wid),
                       ownerPID > 0, ownerPID != dockPID, ownerPID != wmPID else {
                     return nil
@@ -160,7 +211,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
                 return ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: snap.frame)
             }
 
-            if depth == 0,
+            if host == .dock, depth == 0,
                (snap.role == kAXButtonRole || snap.role == kAXWindowRole || snap.role == kAXGroupRole),
                let frame = snap.frame,
                frame.width >= Self.minimumThumbnailDimension,
@@ -168,7 +219,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
                 candidateThumbnailFrame = frame
             }
 
-            guard depth < 2, .now() < lastStart else { break }
+            guard depth < maxDepth, .now() < lastStart else { break }
             var parentRef: CFTypeRef?
             guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
                   let parent = parentRef,
@@ -178,10 +229,9 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             current = parent as! AXUIElement
         }
 
-        // 旧版 macOS（13–25）中 Dock Exposé 缩略图若未直接提供 "wid" 属性，
-        // 在确认已位于非空间栏的 Exposé 容器内后，用层 0 窗口实测缩略图 bounds 匹配目标窗口。
-        if inExposeContainer || hasExposeContainerAncestor(element, before: lastStart),
-           !hasExcludedAncestor(element, before: lastStart),
+        // 仅在旧版 macOS（13–25，由 Dock 宿主承载 Exposé 且未提供 "wid" 属性）走层 0 几何回退
+        if host == .dock,
+           (inLegacyDockExpose || hasLegacyDockExposeAncestor(element, before: lastStart)),
            let matched = matchLayerZeroWindow(at: point, preferredFrame: candidateThumbnailFrame, wmPID: wmPID, dockPID: dockPID) {
             return matched
         }
@@ -235,36 +285,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
         return CGRect(origin: origin, size: size)
     }
 
-    private func hasExcludedAncestor(_ element: AXUIElement, before lastStart: DispatchTime) -> Bool {
-        var current = element
-        for _ in 0..<4 {
-            guard .now() < lastStart else { return false }
-            var parentRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
-                  let parent = parentRef,
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else {
-                return false
-            }
-            let parentAX = parent as! AXUIElement
-            AXUIElementSetMessagingTimeout(parentAX, Self.axMessagingTimeout)
-            var idRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(parentAX, kAXIdentifierAttribute as CFString, &idRef) == .success,
-               let id = idRef as? String,
-               id.hasPrefix("mc.spaces") {
-                return true
-            }
-            var roleRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(parentAX, kAXRoleAttribute as CFString, &roleRef) == .success,
-               let role = roleRef as? String,
-               role == "AXDockItem" {
-                return true
-            }
-            current = parentAX
-        }
-        return false
-    }
-
-    private func hasExposeContainerAncestor(_ element: AXUIElement, before lastStart: DispatchTime) -> Bool {
+    private func hasLegacyDockExposeAncestor(_ element: AXUIElement, before lastStart: DispatchTime) -> Bool {
         var current = element
         for _ in 0..<4 {
             guard .now() < lastStart else { return false }

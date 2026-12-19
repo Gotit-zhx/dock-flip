@@ -119,8 +119,10 @@
 "behavior.current_space_only.subtitle" = "macOS may switch desktops if the app has no windows here.";
 "behavior.fallback_hide.title" = "Hide App If Windows Can’t Minimize";
 "behavior.fallback_hide.subtitle" = "Hide the app when a standard window can’t be minimized.";
-"behavior.expose_right_click_close.title" = "Right-Click to Close in Mission Control";
+"behavior.expose_section.title" = "Mission Control & App Exposé";
+"behavior.expose_right_click_close.title" = "Right-Click to Close Windows";
 "behavior.expose_right_click_close.subtitle" = "Right-click any window preview in Mission Control or App Exposé to close it directly.";
+"menu.expose_right_click_close" = "Right-Click Close in Mission Control";
 
 /* General Page */
 "general.language.title" = "Language";

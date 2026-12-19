@@ -966,6 +966,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     item.state = settings.defaultBehavior == behavior ? .on : .off
                 }
                 command(L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
+                menu.addItem(.separator())
+                let exposeItem = command(L10n.string("menu.expose_right_click_close"), "xmark.rectangle", #selector(menuToggleExposeRightClickClose))
+                exposeItem.state = settings.rightClickCloseInExpose ? .on : .off
             }
         }
         menu.addItem(.separator())
@@ -1008,6 +1011,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     @objc private func menuToggleEnabled() {
         guard isAccessibilityTrusted else { return }
         settings.isEnabled.toggle()
+    }
+
+    @objc private func menuToggleExposeRightClickClose() {
+        guard isAccessibilityTrusted else { return }
+        settings.rightClickCloseInExpose.toggle()
     }
 
     @objc private func menuSelectBehavior(_ item: NSMenuItem) {
