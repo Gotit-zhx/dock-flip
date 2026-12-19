@@ -453,7 +453,7 @@ public struct ExposeWindowTarget: Equatable, Sendable {
     }
 }
 
-/// 按下阶段只读预取的窗口关闭目标（抬起时 0ms 直发 AXPress，避免卡顿）
+/// 按下阶段只读预取的窗口关闭目标（保留公开兼容契约）
 public struct PrefetchedCloseWindow {
     public let pid: pid_t
     public let windowID: CGWindowID
@@ -487,8 +487,9 @@ public extension ExposeWindowInspecting {
     func warmUpHostCache() {}
 }
 
-/// 支持按 CGWindowID 预取、预热并直接关闭指定窗口的执行器协议
+/// 支持按 CGWindowID 预热并直接关闭指定窗口的执行器协议
 public protocol ExposeWindowClosing: AnyObject {
+    /// 兼容旧调用方保留；当前右键按下即异步关闭路径已直接调用 `closeWindow(pid:windowID:shouldContinue:)`
     func prefetchCloseTarget(
         pid: pid_t,
         windowID: CGWindowID,
@@ -522,21 +523,37 @@ public extension ExposeWindowClosing {
         _ targets: [ExposeWindowTarget],
         shouldContinue: () -> Bool
     ) {}
+
+    /// 简化关闭入口：单向转发至唯一协议实现，避免双向默认实现递归
+    @discardableResult
+    func closeWindow(
+        pid: pid_t,
+        windowID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> Bool {
+        closeWindow(pid: pid, windowID: windowID, prefetched: nil, shouldContinue: shouldContinue)
+    }
 }
 
-/// 调度中心 / 应用程序窗口右键关闭手势判定（纯逻辑，零 IPC）
+/// 调度中心 / 应用程序窗口右键关闭防重入与兼容规则（纯逻辑，零 IPC）
 public enum ExposeCloseGesture {
-    /// 与 Dock 左键一致的基础抖动容差
+    /// 与 Dock 左键一致的基础抖动容差（旧松开判定兼容常量）
+    @available(*, deprecated, message: "Right-click in Exposé now closes on mouse-down; use sameWindowCooldownSeconds / shouldAllowClose(now:lastCloseTime:).")
     public static let maxJitterDistancePt: CGFloat = 14.0
-    /// 超过该按住时长视为取消，避免误关窗口
+    /// 超过该按住时长视为取消（旧松开判定兼容常量）
+    @available(*, deprecated, message: "Right-click in Exposé now closes on mouse-down; use sameWindowCooldownSeconds / shouldAllowClose(now:lastCloseTime:).")
     public static let maxPressDurationSeconds: TimeInterval = 0.65
     /// 同一窗口防重入冷却时间（不同窗口零延迟并行关闭）
     public static let sameWindowCooldownSeconds: TimeInterval = 0.25
 
-    /// 抬起时判定本次右键点击是否应执行关闭：
-    /// - 移动 ≤ 14pt 直接确认；
-    /// - 快速扫过多个大尺寸预览窗时，只要抬起仍在同一窗口预览区域内（frame.contains）同样顺畅确认；
-    /// - 拖出预览窗区域或按住超 0.65s 则自然取消。
+    /// 判定当前时刻是否允许对同一窗口再次发起关闭（首次或已超过冷却时间返回 true）
+    public static func shouldAllowClose(now: TimeInterval, lastCloseTime: TimeInterval?) -> Bool {
+        guard let lastCloseTime else { return true }
+        return now - lastCloseTime >= sameWindowCooldownSeconds
+    }
+
+    /// 兼容旧公开 API 的抬起判定逻辑（仅供旧调用方兼容，不接入当前事件主路径）
+    @available(*, deprecated, message: "Right-click in Exposé now closes on mouse-down; use shouldAllowClose(now:lastCloseTime:).")
     public static func shouldCloseOnRelease(
         downLocation: CGPoint,
         upLocation: CGPoint,
@@ -555,6 +572,59 @@ public enum ExposeCloseGesture {
             return frame.contains(upLocation)
         }
         return false
+    }
+}
+
+internal extension AXError {
+    @inline(__always)
+    var isTransient: Bool {
+        self == .cannotComplete || self == .invalidUIElement || self == .apiDisabled
+    }
+}
+
+internal enum AXHitTestResult {
+    case hit(AXUIElement)
+    case miss
+    case unavailable
+}
+
+/// 统一 AX 位置命中检测、过期缓存单次重试与瞬态错误失效（非逃逸闭包，零堆分配、零额外 IPC）
+internal enum AXHitTest {
+    @inline(__always)
+    static func element(
+        at point: CGPoint,
+        before lastStart: DispatchTime,
+        resolve: () -> (element: AXUIElement, fromCache: Bool)?,
+        invalidate: () -> Void,
+        copyAtPosition: (AXUIElement, Float, Float, inout AXUIElement?) -> AXError
+    ) -> AXHitTestResult {
+        guard let resolved = resolve(), .now() < lastStart else {
+            return .unavailable
+        }
+
+        let x = Float(point.x)
+        let y = Float(point.y)
+        var hitElement: AXUIElement?
+        var err = copyAtPosition(resolved.element, x, y, &hitElement)
+
+        // 仅缓存句柄明确失效时重试一次；系统无响应时立即返回，不阻塞鼠标回调。
+        if err == .invalidUIElement && resolved.fromCache {
+            invalidate()
+            guard .now() < lastStart, let fresh = resolve(), .now() < lastStart else {
+                return .unavailable
+            }
+            hitElement = nil
+            err = copyAtPosition(fresh.element, x, y, &hitElement)
+        }
+
+        if err.isTransient {
+            invalidate()
+            return .unavailable
+        }
+        guard err == .success, let element = hitElement else {
+            return .miss
+        }
+        return .hit(element)
     }
 }
 
@@ -581,8 +651,6 @@ public final class SystemDockItemInspector: DockItemInspecting {
     private var rulePaths: [pid_t: (source: String, resolved: String)] = [:]
     private let spaceResolver: SpaceWindowResolver
     private let minimizedRegistry: MinimizedWindowSpaceRegistry
-    private var closeCacheLock = os_unfair_lock_s()
-    private var cachedCloseButtons: [CGWindowID: (pid: pid_t, button: AXUIElement, expiresAt: TimeInterval)] = [:]
 
     public init(
         spaceResolver: SpaceWindowResolver = .shared,
@@ -634,36 +702,7 @@ public final class SystemDockItemInspector: DockItemInspecting {
         }
 
         let lastStart = DispatchTime.now() + Double(Self.dockMessagingTimeout)
-        guard let resolved = resolvedDockAXElement(), .now() < lastStart else {
-            return nil
-        }
-
-        var hitElement: AXUIElement?
-        var copyErr = AXUIElementCopyElementAtPosition(
-            resolved.element,
-            Float(point.x),
-            Float(point.y),
-            &hitElement
-        )
-
-        // 仅缓存句柄明确失效时重试一次。Dock 无响应时放行这次点击，不再阻塞抬起。
-        if copyErr == .invalidUIElement && resolved.fromCache {
-            invalidateDockCache()
-            guard .now() < lastStart, let fresh = resolvedDockAXElement(), .now() < lastStart else { return nil }
-            hitElement = nil
-            copyErr = AXUIElementCopyElementAtPosition(
-                fresh.element,
-                Float(point.x),
-                Float(point.y),
-                &hitElement
-            )
-        }
-
-        if copyErr == .invalidUIElement || copyErr == .cannotComplete {
-            invalidateDockCache()
-            return nil
-        }
-        guard copyErr == .success, let element = hitElement else {
+        guard case let .hit(element) = hitDockElement(at: point, before: lastStart) else {
             return nil
         }
 
@@ -792,41 +831,27 @@ public final class SystemDockItemInspector: DockItemInspecting {
         os_unfair_lock_unlock(&lock)
     }
 
+    private func hitDockElement(at point: CGPoint, before lastStart: DispatchTime) -> AXHitTestResult {
+        AXHitTest.element(
+            at: point,
+            before: lastStart,
+            resolve: { resolvedDockAXElement() },
+            invalidate: { invalidateDockCache() },
+            copyAtPosition: { AXUIElementCopyElementAtPosition($0, $1, $2, &$3) }
+        )
+    }
+
     public func verifyDockApp(at point: CGPoint, expectedPID: pid_t) -> DockTargetVerification {
         guard expectedPID > 0 else { return .leftTarget }
         let lastStart = DispatchTime.now() + Double(Self.dockMessagingTimeout)
-        guard let resolved = resolvedDockAXElement(), .now() < lastStart else {
+        let element: AXUIElement
+        switch hitDockElement(at: point, before: lastStart) {
+        case .unavailable:
             return .unavailable
-        }
-
-        var hitElement: AXUIElement?
-        var copyErr = AXUIElementCopyElementAtPosition(
-            resolved.element,
-            Float(point.x),
-            Float(point.y),
-            &hitElement
-        )
-
-        if copyErr == .invalidUIElement && resolved.fromCache {
-            invalidateDockCache()
-            guard .now() < lastStart, let fresh = resolvedDockAXElement(), .now() < lastStart else {
-                return .unavailable
-            }
-            hitElement = nil
-            copyErr = AXUIElementCopyElementAtPosition(
-                fresh.element,
-                Float(point.x),
-                Float(point.y),
-                &hitElement
-            )
-        }
-
-        if copyErr == .invalidUIElement || copyErr == .cannotComplete || copyErr == .apiDisabled {
-            invalidateDockCache()
-            return .unavailable
-        }
-        guard copyErr == .success, let element = hitElement else {
+        case .miss:
             return .leftTarget
+        case let .hit(hit):
+            element = hit
         }
 
         switch dockItemAttributesResult(from: element, before: lastStart) {
@@ -887,7 +912,7 @@ public final class SystemDockItemInspector: DockItemInspecting {
             guard .now() < lastStart else { return .unavailable }
             var parentRef: CFTypeRef?
             let parentErr = AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef)
-            if parentErr == .cannotComplete || parentErr == .invalidUIElement || parentErr == .apiDisabled {
+            if parentErr.isTransient {
                 return .unavailable
             }
             guard parentErr == .success,
@@ -935,14 +960,14 @@ public final class SystemDockItemInspector: DockItemInspecting {
         }
 
         // 不支持批量读取时保留逐项兼容路径。通信失败时不再发起下一次 IPC。
-        guard batchErr != .cannotComplete, batchErr != .invalidUIElement, batchErr != .apiDisabled else {
+        guard !batchErr.isTransient else {
             return .unavailable
         }
         func read(_ key: CFString, _ value: inout CFTypeRef?) -> Bool {
             guard .now() < lastStart else { return false }
             let result = AXUIElementCopyAttributeValue(dockItem, key, &value)
             if result != .success { value = nil }
-            return result != .cannotComplete && result != .invalidUIElement && result != .apiDisabled
+            return !result.isTransient
         }
         var roleRef: CFTypeRef?
         guard read(kAXRoleAttribute as CFString, &roleRef) else { return .unavailable }
@@ -2708,7 +2733,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
     }
 
     private static func isTransientError(_ error: AXError) -> Bool {
-        error == .cannotComplete || error == .invalidUIElement || error == .apiDisabled
+        error.isTransient
     }
 
     /// 不支持批量查询时才逐项读取。超时或窗口已关闭时，不能将未知状态当成可写窗口。
@@ -2999,18 +3024,11 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         return closeButton
     }
 
-    public func prefetchCloseTarget(
+    private func resolveCloseTarget(
         pid: pid_t,
         windowID: CGWindowID,
         shouldContinue: () -> Bool
-    ) -> PrefetchedCloseWindow? {
-        guard pid > 0, windowID != 0, shouldContinue() else { return nil }
-        if pid == ProcessInfo.processInfo.processIdentifier {
-            return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: nil)
-        }
-        if let cached = cachedCloseButton(for: windowID, pid: pid) {
-            return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: cached)
-        }
+    ) -> (window: AXUIElement, closeButton: AXUIElement)? {
         guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
             return nil
         }
@@ -3024,9 +3042,27 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         guard shouldContinue(), let closeButton = extractEnabledCloseButton(from: targetWindow, timeout: 0.20) else {
             return nil
         }
+        return (targetWindow, closeButton)
+    }
 
-        storeCachedCloseButton(closeButton, for: windowID, pid: pid)
-        return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: targetWindow, closeButton: closeButton)
+    public func prefetchCloseTarget(
+        pid: pid_t,
+        windowID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedCloseWindow? {
+        guard pid > 0, windowID != 0, shouldContinue() else { return nil }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: nil)
+        }
+        if let cached = cachedCloseButton(for: windowID, pid: pid) {
+            return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: cached)
+        }
+        guard let resolved = resolveCloseTarget(pid: pid, windowID: windowID, shouldContinue: shouldContinue) else {
+            return nil
+        }
+
+        storeCachedCloseButton(resolved.closeButton, for: windowID, pid: pid)
+        return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: resolved.window, closeButton: resolved.closeButton)
     }
 
     @discardableResult
@@ -3063,16 +3099,13 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             }
         }
 
-        guard let fresh = prefetchCloseTarget(pid: pid, windowID: windowID, shouldContinue: shouldContinue),
-              shouldContinue(),
-              let closeButton = fresh.closeButton else {
+        guard let resolved = resolveCloseTarget(pid: pid, windowID: windowID, shouldContinue: shouldContinue),
+              shouldContinue() else {
             return false
         }
 
-        AXUIElementSetMessagingTimeout(closeButton, 0.25)
-        let err = AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
-        removeCachedCloseButton(for: windowID)
-        guard err == .success else { return false }
+        AXUIElementSetMessagingTimeout(resolved.closeButton, 0.25)
+        guard AXUIElementPerformAction(resolved.closeButton, kAXPressAction as CFString) == .success else { return false }
 
         minimizedRegistry.removeRestored(pid: pid, windowIDs: [windowID])
         return true

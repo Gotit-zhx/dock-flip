@@ -1,5 +1,13 @@
 # Changelog
 
+## 未发布 / Unreleased
+
+- 修复隐藏或正在退出的表单误改设置窗口高度的问题。原表单重新显示后，即使没有新的布局回调，也能继续根据内容缩放。
+- 菜单栏和设置页共用默认动作定义。切换最小化范围时，事件处理只读取完整的新旧配置。
+- 缓存本地化资源和系统快捷键查询入口，统一辅助功能命中检测与重试逻辑。保留 `DockFlipCore` 旧版窗口关闭接口，标记旧的松手手势判定为弃用。
+
+Settings ignores height changes from hidden or outgoing forms and resumes resizing when the same form returns. The menu bar and Settings share the default action, and event handlers see complete configuration snapshots. DockFlip also reuses localization resources and system shortcut lookups, consolidates Accessibility hit testing, and keeps the previous window-closing API available. The legacy mouse-up gesture check is deprecated.
+
 ## v1.3.2
 
 - 根治调度中心切换桌面（尤其是新桌面仅有一个窗口）后首次右键无法立刻关闭的问题：当 macOS 桌面切换尚未提交导致 `kAXWindowsAttribute` 返回空数组时，自动通过 `_AXUIElementCreateWithRemoteToken` 跨桌面直查目标窗口并触发 `AXCloseButton`，同时修复关闭失败误记冷却时间、补齐动画过渡帧子元素命中兜底与启动预热 `WindowManager` 句柄。

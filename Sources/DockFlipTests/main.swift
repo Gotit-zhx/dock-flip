@@ -701,8 +701,58 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s2.showInDock == false, "Reset should restore showInDock false")
 }
 
+// 独立旧版协议实现者：仅实现带 prefetched 的 closeWindow，其余沿用协议默认实现
+private final class LegacyExposeCloser: ExposeWindowClosing {
+    var calls: [(pid: pid_t, windowID: CGWindowID, hasPrefetched: Bool)] = []
+    var resultToReturn = true
+
+    func closeWindow(
+        pid: pid_t,
+        windowID: CGWindowID,
+        prefetched: PrefetchedCloseWindow?,
+        shouldContinue: () -> Bool
+    ) -> Bool {
+        guard shouldContinue() else { return false }
+        calls.append((pid: pid, windowID: windowID, hasPrefetched: prefetched != nil))
+        return resultToReturn
+    }
+}
+
 runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules") {
+    // 1. 新版右键按下即关闭防重入规则
+    expect(
+        ExposeCloseGesture.sameWindowCooldownSeconds == 0.25,
+        "Same-window close cooldown must remain 0.25s for right-click-on-down deduplication"
+    )
+    expect(
+        ExposeCloseGesture.shouldAllowClose(now: 10.0, lastCloseTime: nil),
+        "First right-click close on a window must be allowed immediately"
+    )
+    expect(
+        !ExposeCloseGesture.shouldAllowClose(now: 10.10, lastCloseTime: 10.0),
+        "Duplicate right-click on same window within 0.25s cooldown must be deduplicated"
+    )
+    expect(
+        !ExposeCloseGesture.shouldAllowClose(now: 10.249, lastCloseTime: 10.0),
+        "Right-click just before cooldown expiry must remain deduplicated"
+    )
+    expect(
+        ExposeCloseGesture.shouldAllowClose(now: 10.25, lastCloseTime: 10.0),
+        "Right-click at exact cooldown boundary must be allowed"
+    )
+    expect(
+        ExposeCloseGesture.shouldAllowClose(now: 11.0, lastCloseTime: 10.0),
+        "Right-click after cooldown must be allowed"
+    )
+    expect(
+        !ExposeCloseGesture.shouldAllowClose(now: 9.95, lastCloseTime: 10.0),
+        "Backward timestamp jitter inside cooldown must not trigger duplicate close"
+    )
+
+    // 2. 旧版公开手势 API 兼容边界（不接入主路径，仅保障旧调用方源码与语义兼容）
     let thumb = CGRect(x: 100, y: 100, width: 350, height: 220)
+    expect(ExposeCloseGesture.maxJitterDistancePt == 14.0, "Legacy maxJitterDistancePt must remain 14pt")
+    expect(ExposeCloseGesture.maxPressDurationSeconds == 0.65, "Legacy maxPressDurationSeconds must remain 0.65s")
     expect(
         ExposeCloseGesture.shouldCloseOnRelease(
             downLocation: CGPoint(x: 200, y: 200),
@@ -711,7 +761,7 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
             pressDuration: 0.08,
             hasModifiers: false
         ),
-        "Clean right-click within jitter tolerance must confirm close"
+        "Legacy clean right-click within jitter tolerance must confirm close"
     )
     expect(
         ExposeCloseGesture.shouldCloseOnRelease(
@@ -721,7 +771,7 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
             pressDuration: 0.09,
             hasModifiers: false
         ),
-        "Fast sweeping right-click staying inside large thumbnail frame must confirm close"
+        "Legacy sweeping right-click inside thumbnail frame must confirm close"
     )
     expect(
         !ExposeCloseGesture.shouldCloseOnRelease(
@@ -731,7 +781,7 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
             pressDuration: 0.12,
             hasModifiers: false
         ),
-        "Dragging outside thumbnail frame must cancel close"
+        "Legacy dragging outside thumbnail frame must cancel close"
     )
     expect(
         !ExposeCloseGesture.shouldCloseOnRelease(
@@ -741,7 +791,7 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
             pressDuration: 0.70,
             hasModifiers: false
         ),
-        "Holding right-click longer than 0.65s must cancel close"
+        "Legacy holding longer than 0.65s must cancel close"
     )
     expect(
         !ExposeCloseGesture.shouldCloseOnRelease(
@@ -751,7 +801,7 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
             pressDuration: 0.05,
             hasModifiers: true
         ),
-        "Right-click with modifiers must cancel close"
+        "Legacy right-click with modifiers must cancel close"
     )
     expect(
         !ExposeCloseGesture.shouldCloseOnRelease(
@@ -761,9 +811,44 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
             pressDuration: 0.05,
             hasModifiers: false
         ),
-        "Without thumbnail frame, moving past 14pt must cancel close"
+        "Legacy moving past 14pt without thumbnail frame must cancel close"
     )
 
+    // 3. 独立旧协议实现者与协议类型转发（验证只执行一次、无递归、取消生效）
+    let legacyCloser = LegacyExposeCloser()
+    let asProtocol: any ExposeWindowClosing = legacyCloser
+    expect(
+        asProtocol.prefetchCloseTarget(pid: 42, windowID: 99, shouldContinue: { true }) == nil,
+        "Default prefetchCloseTarget must return nil for legacy conformer"
+    )
+    let prefetched = PrefetchedCloseWindow(pid: 42, windowID: 99)
+    expect(prefetched.pid == 42 && prefetched.windowID == 99, "PrefetchedCloseWindow public init must preserve pid and windowID")
+    expect(
+        asProtocol.closeWindow(pid: 42, windowID: 99, shouldContinue: { true }) == true,
+        "Simplified closeWindow on protocol existential must forward to legacy conformer"
+    )
+    expect(
+        legacyCloser.calls.count == 1 && legacyCloser.calls[0] == (42, 99, false),
+        "Simplified closeWindow must invoke legacy implementation exactly once with prefetched == nil"
+    )
+    expect(
+        asProtocol.closeWindow(pid: 42, windowID: 100, prefetched: prefetched, shouldContinue: { true }) == true,
+        "Legacy closeWindow on protocol existential must invoke legacy conformer directly"
+    )
+    expect(
+        legacyCloser.calls.count == 2 && legacyCloser.calls[1] == (42, 100, true),
+        "Legacy closeWindow must execute once with provided PrefetchedCloseWindow"
+    )
+    expect(
+        asProtocol.closeWindow(pid: 42, windowID: 101, shouldContinue: { false }) == false,
+        "Cancelled simplified closeWindow must abort without invoking close"
+    )
+    expect(
+        legacyCloser.calls.count == 2,
+        "Cancelled simplified closeWindow must not record a close call"
+    )
+
+    // 4. 具体执行器 SystemAppFlipper 边界校验（含新旧两种入口）
     let flipper = SystemAppFlipper()
     expect((flipper as Any) is ExposeWindowClosing, "SystemAppFlipper must conform to ExposeWindowClosing")
     expect(
@@ -771,13 +856,30 @@ runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules"
         "Cancelled close prefetch must abort immediately"
     )
     expect(
-        flipper.closeWindow(pid: 99999, windowID: 1234, prefetched: nil, shouldContinue: { false }) == false,
-        "Cancelled closeWindow must abort immediately"
+        flipper.closeWindow(pid: 99999, windowID: 1234, shouldContinue: { false }) == false,
+        "Cancelled simplified closeWindow must abort immediately"
     )
     expect(
-        flipper.closeWindow(pid: 0, windowID: 0, prefetched: nil, shouldContinue: { true }) == false,
+        flipper.closeWindow(pid: 99999, windowID: 1234, prefetched: nil, shouldContinue: { false }) == false,
+        "Cancelled legacy closeWindow must abort immediately"
+    )
+    expect(
+        flipper.closeWindow(pid: 0, windowID: 0, shouldContinue: { true }) == false,
         "Invalid pid/windowID must return false safely"
     )
+    expect(
+        flipper.closeWindow(pid: 99999, windowID: 0, shouldContinue: { true }) == false,
+        "Zero windowID must return false safely"
+    )
+    expect(
+        flipper.closeWindow(pid: 0, windowID: 1234, prefetched: prefetched, shouldContinue: { true }) == false,
+        "Zero pid must return false safely on legacy overload"
+    )
+    var warmUpChecks = 0
+    flipper.warmUpCloseTargets([], shouldContinue: { warmUpChecks += 1; return true })
+    expect(warmUpChecks == 0, "Empty warmUpCloseTargets must return immediately without work")
+    flipper.warmUpCloseTargets([ExposeWindowTarget(windowID: 1234, ownerPID: 99999)], shouldContinue: { warmUpChecks += 1; return false })
+    expect(warmUpChecks == 1, "Cancelled warmUpCloseTargets must abort before resolving target windows")
 }
 
 // MARK: - 4. Shortcuts & Conflict Detection Tests
@@ -840,6 +942,36 @@ runTest("L10n - Bilingual Key Parity & Resolution") {
     expect(enKeys == zhKeys, "en and zh-Hans must have identical key sets (missing in zh: \(enKeys.subtracting(zhKeys)), extra in zh: \(zhKeys.subtracting(enKeys)))")
     expect(enDict.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "No empty en strings")
     expect(zhDict.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, "No empty zh-Hans strings")
+
+    let savedOverride = L10n.overrideLanguageCodeForTesting
+    let savedPreferred = L10n.preferredLanguageOverride
+    defer {
+        L10n.overrideLanguageCodeForTesting = savedOverride
+        L10n.preferredLanguageOverride = savedPreferred
+    }
+
+    L10n.overrideLanguageCodeForTesting = nil
+    L10n.preferredLanguageOverride = "zh_hans"
+    expect(L10n.currentLanguageCode == "zh-Hans", "Manual override must canonicalize and match installed zh-Hans")
+    expect(L10n.string("tab.about") == zhDict["tab.about"], "Manual zh-Hans string lookup must return Chinese text")
+    expect(L10n.format("rules.list", "3").contains("3"), "format() must format with active manual language")
+
+    L10n.preferredLanguageOverride = "en"
+    expect(L10n.currentLanguageCode == "en", "Switching manual override to en must take effect immediately")
+    expect(L10n.string("tab.about") == enDict["tab.about"], "Manual en string lookup must return English text")
+
+    L10n.overrideLanguageCodeForTesting = "zh-Hans"
+    expect(L10n.currentLanguageCode == "zh-Hans", "Testing override must take precedence over manual override")
+    expect(L10n.string("tab.about") == zhDict["tab.about"], "Testing override must switch active strings")
+
+    L10n.overrideLanguageCodeForTesting = "fr-FR"
+    expect(L10n.string("tab.about") == enDict["tab.about"], "Unsupported language override must fall back to English")
+
+    L10n.overrideLanguageCodeForTesting = nil
+    L10n.preferredLanguageOverride = L10n.systemLanguageOption
+    expect(L10n.preferredLanguageOverride == nil, "Setting system option must clear manual override")
+    expect(L10n.currentLanguageCode == L10n.systemResolvedLanguageCode, "System mode must match systemResolvedLanguageCode")
+    expect(L10n.bundledLanguageOptions.map(\.code) == available, "Bundled language options must align with availableLocalizations")
 }
 
 runTest("Per-app rules - precedence, isolation, persistence and recovery") {

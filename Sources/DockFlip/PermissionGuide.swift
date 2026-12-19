@@ -57,9 +57,7 @@ private final class BundleDragSource: NSView, NSDraggingSource {
         guard let start, hypot(point.x - start.x, point.y - start.y) >= 3,
               let image = icon?.copy() as? NSImage else { return }
         self.start = nil
-        let bundle = Bundle.main
-        let url = bundle.bundleURL.pathExtension == "app" ? bundle.bundleURL : bundle.executableURL ?? bundle.bundleURL
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+        let item = NSDraggingItem(pasteboardWriter: AppIconLoader.draggableBundleURL as NSURL)
         let cursor = convert(point, from: nil)
         image.size = NSSize(width: 42, height: 42)
         item.setDraggingFrame(NSRect(x: cursor.x - 21, y: cursor.y - 21, width: 42, height: 42), contents: image)
@@ -88,7 +86,7 @@ private struct DragSurface: NSViewRepresentable {
     func makeNSView(context: Context) -> BundleDragSource { BundleDragSource() }
     func updateNSView(_ view: BundleDragSource, context: Context) {
         view.model = model
-        view.icon = AppIconLoader.loadSmallIcon(pointSize: 42) ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
+        view.icon = AppIconLoader.dragIcon(pointSize: 42)
     }
 }
 

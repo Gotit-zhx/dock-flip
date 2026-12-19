@@ -77,6 +77,10 @@ The default global shortcut for Settings is **`⌃⌥⌘.`**. If you hide the me
 
 DockFlip hides the whole app by default. Use **Behavior**, **App Rules**, and **General** to tailor it to your workflow.
 
+You can change the default action in **Settings → Behavior** or by right-clicking the menu bar icon. An app with its own rule keeps that rule when you change the default. To use **Smart Minimize**, select it for that app in **App Rules**.
+
+After you resize Settings vertically, longer content scrolls within the height you chose. The window shrinks when the content gets shorter than that height. Changing tabs or languages recalculates the height.
+
 <table>
   <tr>
     <th width="50%" align="center">Behavior</th>
@@ -105,6 +109,7 @@ DockFlip hides the whole app by default. Use **Behavior**, **App Rules**, and **
 - **Minimize All / Minimize Front** — Put away all visible windows or just the frontmost one. Keep **Current Desktop Only** enabled to leave other Spaces untouched.
 - **Smart Minimize** — Remembers only the windows it minimized on the current desktop. If you’re comparing two PDFs in Preview while a third was already minimized manually, only those two come back.
 - **App Rules** — Press `⌘N` or drag an `.app` into **Settings → App Rules** to set per-app actions (including **Use macOS** for apps like Finder). Click the minus button to remove a rule.
+- **Right-Click to Close Windows** — This is on by default. To disable it, go to **Behavior → Mission Control & App Exposé**. DockFlip sends the close request as soon as you press the right mouse button on a window preview. Dragging away before releasing the button won’t cancel it.
 - **Native Dock gestures** — Right-clicks, long presses, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), icon reordering, and file drag-and-drop continue to work natively.
 
 > [!TIP]
@@ -117,7 +122,7 @@ DockFlip hides the whole app by default. Use **Behavior**, **App Rules**, and **
 <details>
 <summary><strong>Why does DockFlip need Accessibility access? Does it collect data?</strong></summary>
 
-macOS requires Accessibility access to identify which Dock icon you clicked and to hide or minimize another app’s windows.
+DockFlip uses Accessibility access to identify the Dock icon you clicked, hide or minimize windows, and close windows when you right-click their previews.
 
 DockFlip runs 100% locally without network requests, analytics, or automatic crash reporting. It never logs keystrokes, reads your clipboard, or captures the screen. See [Security & Privacy (中文)](SECURITY.md) for full details.
 

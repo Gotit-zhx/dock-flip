@@ -228,7 +228,6 @@ public final class DockEventTapService {
     }
 
     /// 调度中心 / 应用程序窗口右键关闭独立状态（与左键 Dock 状态完全隔离）
-    private var exposeCloseGeneration: UInt64 = 0
     private var swallowedExposeRightDown: SwallowedExposeRightDown?
     private var inFlightExposeCloseWindowIDs: Set<CGWindowID> = []
     private var lastExposeCloseTimeByWindowID: [CGWindowID: TimeInterval] = [:]
@@ -290,14 +289,30 @@ public final class DockEventTapService {
             self.deadline = started + min(8, max(1.2, Double(count) * 0.5))
         }
     }
+    private struct PendingPrefetches {
+        var restore: PrefetchBox<[AXUIElement]?>?
+        var otherSpaceRestore: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
+        var minimize: PrefetchBox<PrefetchedMinimizeSnapshot>?
+
+        mutating func takeAll() -> PendingPrefetches {
+            let taken = self
+            self = PendingPrefetches()
+            return taken
+        }
+
+        func cancelAll() {
+            restore?.cancel()
+            otherSpaceRestore?.cancel()
+            minimize?.cancel()
+        }
+    }
+
     // 同一应用的下一击可等待这一批写完。切走、暂停或换桌面会立即取消后续写入。
     private var activeBatch: MinimizeBatch?
     private var lastMinimizeBatch: MinimizeBatch?
     private var pendingReverse: MinimizeBatch?
     /// 当前尚未抬起确认的预取容器（一旦抬起确认便移交所有权并置空，后续连点互不干扰）
-    private var pendingRestorePrefetch: PrefetchBox<[AXUIElement]?>?
-    private var pendingOtherSpaceRestorePrefetch: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
-    private var pendingMinimizePrefetch: PrefetchBox<PrefetchedMinimizeSnapshot>?
+    private var pendingPrefetches = PendingPrefetches()
     /// 正在执行中的单 PID 互斥集合，防止连点时对同一应用叠加重复 AX 收起操作
     private var inFlightFlipPIDs: Set<pid_t> = []
     /// 抑制对本应用自身触发收起后紧随而来的 Dock reopen 回弹
@@ -441,21 +456,20 @@ public final class DockEventTapService {
             if queuedFlipPID != pid { foregroundGeneration &+= 1 }
             decisionEngine.recordApplicationActivated(pid: pid, at: now)
         }
-        cancelUnrelatedActionsLocked(target: pid)
+        let stalePrefetches = cancelUnrelatedActionsLocked(target: pid)
         stateLock.unlock()
+        stalePrefetches.cancelAll()
     }
 
     /// 明确由系统处理的跨桌面点击可继续。其余旧手势不能在新桌面重放或夺回焦点。
     public func recordActiveSpaceChanged() {
         let warmUpGen: UInt64
+        var stalePrefetches = PendingPrefetches()
         stateLock.lock()
         if pendingClick?.intent != .restoreOtherSpaceMRUMinimized {
             flipGeneration &+= 1
             queuedFlipPID = nil
-            clearPendingClickLocked()
-            pendingReverse = nil
-            pendingRestorePrefetch?.cancel()
-            pendingMinimizePrefetch?.cancel()
+            stalePrefetches = clearPendingGestureLocked()
         }
         exposeWarmUpGeneration &+= 1
         warmUpGen = exposeWarmUpGeneration
@@ -467,10 +481,10 @@ public final class DockEventTapService {
             restoreTargetPID = nil
         }
         stateLock.unlock()
+        stalePrefetches.cancelAll()
 
         // 切换桌面后在后台异步预热新桌面调度中心预览窗的 AXCloseButton，消除首次右键关闭的冷启动卡顿
-        let config = settings.configSnapshot()
-        guard config.isEnabled, config.rightClickCloseInExpose, !isPaused(),
+        guard isExposeCloseActive(),
               let closer = flipper as? ExposeWindowClosing else {
             return
         }
@@ -479,9 +493,7 @@ public final class DockEventTapService {
                 autoreleasepool {
                     guard let self else { return }
                     let stillValid = { [weak self] () -> Bool in
-                        guard let self else { return false }
-                        let cfg = self.settings.configSnapshot()
-                        guard cfg.isEnabled, cfg.rightClickCloseInExpose, !self.isPaused() else { return false }
+                        guard let self, self.isExposeCloseActive() else { return false }
                         return self.stateLock.withLock { self.exposeWarmUpGeneration == warmUpGen }
                     }
                     guard stillValid() else { return }
@@ -624,18 +636,10 @@ public final class DockEventTapService {
         activeBatch = nil
         lastMinimizeBatch = nil
         recentRestore = nil
-        pendingReverse = nil
-        let staleRestoreBox = pendingRestorePrefetch
-        let staleOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-        let staleMinimizeBox = pendingMinimizePrefetch
-        pendingRestorePrefetch = nil
-        pendingOtherSpaceRestorePrefetch = nil
-        pendingMinimizePrefetch = nil
+        let stalePrefetches = clearPendingGestureLocked()
         swallowedExposeRightDown = nil
-        exposeCloseGeneration &+= 1
         exposeWarmUpGeneration &+= 1
         lastExposeCloseTimeByWindowID.removeAll(keepingCapacity: true)
-        clearPendingClickLocked()
         // 已吞掉的按下仍需配对丢弃在途的抬起。若系统直接停掉监听，新按下会清除该标记。
         inFlightFlipPIDs.removeAll()
         suppressSelfReopenUntil = 0
@@ -643,9 +647,7 @@ public final class DockEventTapService {
         pendingSelfFlipGeneration = nil
         decisionEngine.reset()
         stateLock.unlock()
-        staleRestoreBox?.cancel()
-        staleOtherSpaceRestoreBox?.cancel()
-        staleMinimizeBox?.cancel()
+        stalePrefetches.cancelAll()
     }
 
     // MARK: - 独立高优先级 EventTap 线程
@@ -943,7 +945,24 @@ public final class DockEventTapService {
         return gen
     }
 
-    private func cancelUnrelatedActionsLocked(target: pid_t?) {
+    private func isExposeCloseActive() -> Bool {
+        let config = settings.configSnapshot()
+        return config.isEnabled && config.rightClickCloseInExpose && !isPaused()
+    }
+
+    private func isReleaseUnrelated(
+        _ event: CGEvent,
+        pressNumber: Int64,
+        pressTime: TimeInterval,
+        releaseTime: TimeInterval
+    ) -> Bool {
+        let releaseNumber = event.getIntegerValueField(.mouseEventNumber)
+        let numbered = pressNumber != 0 && releaseNumber != 0
+        return (numbered && releaseNumber != pressNumber)
+            || pressTime - releaseTime > DockClickDecisionEngine.clockTolerance(pressTime, releaseTime)
+    }
+
+    private func cancelUnrelatedActionsLocked(target: pid_t?) -> PendingPrefetches {
         if restoreTargetPID != nil && restoreTargetPID != target {
             restoreLifecycleGeneration &+= 1
             restoreTargetPID = nil
@@ -956,12 +975,9 @@ public final class DockEventTapService {
             lastMinimizeBatch = nil
         }
         if let pending = pendingClick, pending.pid != target {
-            clearPendingClickLocked()
-            pendingReverse = nil
-            pendingRestorePrefetch?.cancel()
-            pendingOtherSpaceRestorePrefetch?.cancel()
-            pendingMinimizePrefetch?.cancel()
+            return clearPendingGestureLocked()
         }
+        return PendingPrefetches()
     }
 
     // 某些驱动事件已有 userData，直接再写该字段可能保留旧值。只给重放副本换源，
@@ -992,24 +1008,28 @@ public final class DockEventTapService {
 
     // 发生超时时系统可能已放行原始按下。不能再补按，或者吞掉后续真实松开。
     private func interruptPress() {
+        var stalePrefetches = PendingPrefetches()
         stateLock.lock()
         swallowedMouseDown = nil
         if pendingClick != nil {
             if recentRestore?.minimizeGeneration != nil { recentRestore = nil }
-            clearPendingClickLocked()
-            pendingReverse = nil
-            pendingRestorePrefetch?.cancel()
-            pendingOtherSpaceRestorePrefetch?.cancel()
-            pendingMinimizePrefetch?.cancel()
+            stalePrefetches = clearPendingGestureLocked()
         }
         swallowedExposeRightDown = nil
         stateLock.unlock()
+        stalePrefetches.cancelAll()
     }
 
     private func clearPendingClickLocked() {
         pendingClick = nil
         longPressTimer?.cancel()
         longPressTimer = nil
+    }
+
+    private func clearPendingGestureLocked() -> PendingPrefetches {
+        clearPendingClickLocked()
+        pendingReverse = nil
+        return pendingPrefetches.takeAll()
     }
 
     private func scheduleLongPressLocked(generation: UInt64, downTime: TimeInterval) {
@@ -1060,8 +1080,9 @@ public final class DockEventTapService {
             return nil
         }
         swallowedMouseDown = nil
-        cancelUnrelatedActionsLocked(target: nil)
+        let stalePrefetches = cancelUnrelatedActionsLocked(target: nil)
         stateLock.unlock()
+        stalePrefetches.cancelAll()
         setDragTracking(false)
         return Unmanaged.passUnretained(event)
     }
@@ -1146,8 +1167,7 @@ public final class DockEventTapService {
         stateLock.unlock()
 
         guard !modified else { return Unmanaged.passUnretained(event) }
-        let config = settings.configSnapshot()
-        guard config.isEnabled, config.rightClickCloseInExpose, !isPaused(),
+        guard isExposeCloseActive(),
               let closer = flipper as? ExposeWindowClosing else {
             return Unmanaged.passUnretained(event)
         }
@@ -1173,15 +1193,13 @@ public final class DockEventTapService {
             stateLock.unlock()
             return Unmanaged.passUnretained(event)
         }
-        exposeCloseGeneration &+= 1
         swallowedExposeRightDown = SwallowedExposeRightDown(
             pressTimeBound: min(now, received),
             eventNumber: event.getIntegerValueField(.mouseEventNumber),
             tapLocation: origin
         )
-        let lastClose = lastExposeCloseTimeByWindowID[wid] ?? -.infinity
         if !inFlightExposeCloseWindowIDs.contains(wid),
-           now - lastClose >= ExposeCloseGesture.sameWindowCooldownSeconds {
+           ExposeCloseGesture.shouldAllowClose(now: now, lastCloseTime: lastExposeCloseTimeByWindowID[wid]) {
             inFlightExposeCloseWindowIDs.insert(wid)
             shouldDispatchClose = true
         }
@@ -1215,9 +1233,7 @@ public final class DockEventTapService {
                     self.stateLock.unlock()
                 }
                 let stillActive = { [weak self] () -> Bool in
-                    guard let self else { return false }
-                    let cfg = self.settings.configSnapshot()
-                    return cfg.isEnabled && cfg.rightClickCloseInExpose && !self.isPaused()
+                    self?.isExposeCloseActive() ?? false
                 }
                 guard stillActive() else {
                     releaseInFlight()
@@ -1226,7 +1242,6 @@ public final class DockEventTapService {
                 let closed = closer.closeWindow(
                     pid: pid,
                     windowID: windowID,
-                    prefetched: nil,
                     shouldContinue: stillActive
                 )
                 if closed {
@@ -1276,12 +1291,8 @@ public final class DockEventTapService {
             stateLock.unlock()
             return Unmanaged.passUnretained(event)
         }
-        let releaseNumber = event.getIntegerValueField(.mouseEventNumber)
-        let numbered = swallowed.eventNumber != 0 && releaseNumber != 0
         let now = eventTime(event)
-        let unrelated = (numbered && releaseNumber != swallowed.eventNumber)
-            || swallowed.pressTimeBound - now > DockClickDecisionEngine.clockTolerance(swallowed.pressTimeBound, now)
-        if unrelated {
+        if isReleaseUnrelated(event, pressNumber: swallowed.eventNumber, pressTime: swallowed.pressTimeBound, releaseTime: now) {
             stateLock.unlock()
             return Unmanaged.passUnretained(event)
         }
@@ -1305,12 +1316,6 @@ public final class DockEventTapService {
         let downGeneration = flipGeneration
         queuedFlipPID = nil
         let foregroundAtPress = foregroundGeneration
-        let abandonedRestoreBox = pendingRestorePrefetch
-        let abandonedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-        let abandonedMinimizeBox = pendingMinimizePrefetch
-        pendingRestorePrefetch = nil
-        pendingOtherSpaceRestorePrefetch = nil
-        pendingMinimizePrefetch = nil
         swallowedMouseDown = nil
         // 若上一击对本应用自身的收起已完成，或尚未执行便已被本次连点取消，立刻解除 reopen 抑制避免吞掉本击还原
         if selfFlipCompleted || pendingSelfFlipGeneration != nil {
@@ -1319,15 +1324,12 @@ public final class DockEventTapService {
             pendingSelfFlipGeneration = nil
         }
         let hadPending = (pendingClick != nil)
-        if hadPending { clearPendingClickLocked() }
-        pendingReverse = nil
+        let abandonedPrefetches = clearPendingGestureLocked()
         let inDockZone = dockZones.isEmpty || DockHitZoneTester.contains(point: location, in: dockZones)
-        if modified || !inDockZone { cancelUnrelatedActionsLocked(target: nil) }
+        if modified || !inDockZone { _ = cancelUnrelatedActionsLocked(target: nil) }
         stateLock.unlock()
 
-        abandonedRestoreBox?.cancel()
-        abandonedOtherSpaceRestoreBox?.cancel()
-        abandonedMinimizeBox?.cancel()
+        abandonedPrefetches.cancelAll()
 
         if hadPending { setDragTracking(false) }
 
@@ -1345,9 +1347,8 @@ public final class DockEventTapService {
         var shouldSwallowDown = false
         autoreleasepool {
             guard let clickedApp = inspector.inspectDockApp(at: location, configuration: global) else {
-                stateLock.lock()
-                cancelUnrelatedActionsLocked(target: nil)
-                stateLock.unlock()
+                let stalePrefetches = stateLock.withLock { cancelUnrelatedActionsLocked(target: nil) }
+                stalePrefetches.cancelAll()
                 return
             }
 
@@ -1374,7 +1375,7 @@ public final class DockEventTapService {
                 stateLock.unlock()
                 return
             }
-            cancelUnrelatedActionsLocked(target: config.isEnabled ? clickedApp.pid : nil)
+            _ = cancelUnrelatedActionsLocked(target: config.isEnabled ? clickedApp.pid : nil)
             if let batch = recentRestore, batch.config != config || now >= batch.deadline {
                 recentRestore = nil
             }
@@ -1440,30 +1441,28 @@ public final class DockEventTapService {
                 }
             }
 
-            var newRestoreBox: PrefetchBox<[AXUIElement]?>?
-            var newOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
-            var newMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
+            var newPrefetches = PendingPrefetches()
             if let pending = pending, pendingReverse == nil,
                pending.pid != ProcessInfo.processInfo.processIdentifier {
                 switch pending.intent {
                 case .restoreAllMinimized, .restoreFrontMinimized:
                     if !config.managedOnly, self.flipper is MinimizedWindowRestoring {
                         let box = PrefetchBox<[AXUIElement]?>()
-                        pendingRestorePrefetch = box
-                        newRestoreBox = box
+                        pendingPrefetches.restore = box
+                        newPrefetches.restore = box
                     }
                 case .restoreOtherSpaceMRUMinimized:
                     if self.flipper is MinimizedWindowRestoring {
                         let box = PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>()
-                        pendingOtherSpaceRestorePrefetch = box
-                        newOtherSpaceRestoreBox = box
+                        pendingPrefetches.otherSpaceRestore = box
+                        newPrefetches.otherSpaceRestore = box
                     }
                 case let .flip(action, _, _) where action == .minimize:
                     // 还原动画中的快照只含部分窗口。等用户松手确认后再取完整快照。
                     if recentRestore == nil, self.flipper is BounceRecoverableAppFlipping {
                         let box = PrefetchBox<PrefetchedMinimizeSnapshot>()
-                        pendingMinimizePrefetch = box
-                        newMinimizeBox = box
+                        pendingPrefetches.minimize = box
+                        newPrefetches.minimize = box
                     }
                 case .flip:
                     break
@@ -1490,7 +1489,7 @@ public final class DockEventTapService {
                             || (self.restoreTargetPID == targetPID && self.restorePressGeneration == downGeneration)
                     } && self.ruleIsCurrent(pending)
                 }
-                if let box = newRestoreBox,
+                if let box = newPrefetches.restore,
                    let restorer = self.flipper as? MinimizedWindowRestoring {
                     actionQueue.async {
                         autoreleasepool {
@@ -1504,7 +1503,7 @@ public final class DockEventTapService {
                             box.complete(with: windows)
                         }
                     }
-                } else if let box = newOtherSpaceRestoreBox,
+                } else if let box = newPrefetches.otherSpaceRestore,
                           let restorer = self.flipper as? MinimizedWindowRestoring {
                     actionQueue.async {
                         autoreleasepool {
@@ -1515,7 +1514,7 @@ public final class DockEventTapService {
                             box.complete(with: snapshot)
                         }
                     }
-                } else if let box = newMinimizeBox,
+                } else if let box = newPrefetches.minimize,
                           case let .flip(_, minimizeScope, _) = pending.intent,
                           let recoverable = self.flipper as? BounceRecoverableAppFlipping {
                     actionQueue.async {
@@ -1704,12 +1703,8 @@ public final class DockEventTapService {
         }
         // 迟到的其他松开不能提交本次手势，也不能取消它的长按或拖动。
         // 部分输入工具不填配对编号，此时只排除明确早于按下的松开。
-        let releaseNumber = event.getIntegerValueField(.mouseEventNumber)
-        let numbered = pressEvent.number != 0 && releaseNumber != 0
         let now = eventTime(event)
-        let unrelated = (numbered && releaseNumber != pressEvent.number)
-            || pressEvent.time - now > DockClickDecisionEngine.clockTolerance(pressEvent.time, now)
-        if unrelated {
+        if isReleaseUnrelated(event, pressNumber: pressEvent.number, pressTime: pressEvent.time, releaseTime: now) {
             stateLock.unlock()
             return Unmanaged.passUnretained(event)
         }
@@ -1755,16 +1750,9 @@ public final class DockEventTapService {
             upTime: now
         )
         // 每次按下至多创建一个预取容器，统一移交给这次松手，避免旧任务影响下一击。
-        let committedRestoreBox = pendingRestorePrefetch
-        let committedOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-        let committedMinimizeBox = pendingMinimizePrefetch
         let reverse = pendingReverse
-        clearPendingClickLocked()
-        pendingReverse = nil
+        let committedPrefetches = clearPendingGestureLocked()
         lastMinimizeBatch = nil
-        pendingRestorePrefetch = nil
-        pendingOtherSpaceRestorePrefetch = nil
-        pendingMinimizePrefetch = nil
         let afterRestore: RestoreBatch?
         if case .flip = decision, let batch = recentRestore, batch.pid == pending.pid,
            batch.config == pending.effectiveConfig {
@@ -1816,9 +1804,7 @@ public final class DockEventTapService {
 
         switch decision {
         case .passThrough:
-            committedRestoreBox?.cancel()
-            committedOtherSpaceRestoreBox?.cancel()
-            committedMinimizeBox?.cancel()
+            committedPrefetches.cancelAll()
             if let down = capturedDown {
                 // 仅确认已移出原图标（或规则变更）时丢弃；若只是 Dock AX 暂时超时/不可用，交还原生 Dock 避免吞点击。
                 guard !leftTarget else { return nil }
@@ -1919,7 +1905,7 @@ public final class DockEventTapService {
                             reverse, pending: pending, restorer: restorer, restoreGeneration: restoreGeneration, perform: performRestore
                         )
                     } else {
-                        let result = committedRestoreBox?.takeValue()
+                        let result = committedPrefetches.restore?.takeValue()
                         // 查询失败不能等同于“已确认没有窗口”，否则会误触发跨桌面点击。
                         if case .some(nil) = result {
                             self?.discardRestore(restoreGeneration)
@@ -1936,7 +1922,7 @@ public final class DockEventTapService {
             // 优先级 3/4：始终放行给系统 Dock（由系统自然跳去 MRU 桌面）；
             // 若后台预取已明确返回 .some(nil)（优先级 3：其他桌面存在可见窗口），直接零开销退出，绝不干预；
             // 否则在 actionQueue 确认是否属于优先级 4（其他桌面全为最小化窗口）并仅展开 MRU 目标桌面的全部最小化窗口。
-            if let peeked = committedOtherSpaceRestoreBox?.peekValue(), peeked == nil {
+            if let peeked = committedPrefetches.otherSpaceRestore?.peekValue(), peeked == nil {
                 discardRestore(restoreGeneration)
                 return Unmanaged.passUnretained(event)
             }
@@ -1946,7 +1932,7 @@ public final class DockEventTapService {
                     autoreleasepool {
                         guard let self = self else { return }
 
-                        let prefetchedResult = committedOtherSpaceRestoreBox?.takeValue()
+                        let prefetchedResult = committedPrefetches.otherSpaceRestore?.takeValue()
                         if case .some(nil) = prefetchedResult {
                             self.discardRestore(restoreGeneration)
                             return
@@ -2061,7 +2047,7 @@ public final class DockEventTapService {
                     let receipt: FlipReceipt?
                     if let recoverable = self.flipper as? BounceRecoverableAppFlipping {
                         let cachedMinimize: PrefetchedMinimizeSnapshot? = {
-                            guard let snapshot = refreshed ?? committedMinimizeBox?.takeValue(),
+                            guard let snapshot = refreshed ?? committedPrefetches.minimize?.takeValue(),
                                   snapshot.pid == pid,
                                   snapshot.scope == minimizeScope,
                                   snapshot.currentSpaceOnly == currentSpaceOnly else {
@@ -2256,29 +2242,18 @@ public final class DockEventTapService {
             return Unmanaged.passUnretained(event)
         }
         let dragged = decisionEngine.isDragExceeded(from: pending.downLocation, to: loc)
-        var cancelledRestoreBox: PrefetchBox<[AXUIElement]?>?
-        var cancelledOtherSpaceRestoreBox: PrefetchBox<PrefetchedOtherSpaceMinimizedSnapshot?>?
-        var cancelledMinimizeBox: PrefetchBox<PrefetchedMinimizeSnapshot>?
+        var cancelledPrefetches = PendingPrefetches()
         var replayDown: CGEvent?
         let hasSwallowedDown = (swallowedMouseDown != nil)
         if dragged {
-            clearPendingClickLocked()
-            pendingReverse = nil
-            cancelUnrelatedActionsLocked(target: nil)
+            cancelledPrefetches = clearPendingGestureLocked()
+            _ = cancelUnrelatedActionsLocked(target: nil)
             replayDown = swallowedMouseDown
             swallowedMouseDown = nil
-            cancelledRestoreBox = pendingRestorePrefetch
-            cancelledOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
-            cancelledMinimizeBox = pendingMinimizePrefetch
-            pendingRestorePrefetch = nil
-            pendingOtherSpaceRestorePrefetch = nil
-            pendingMinimizePrefetch = nil
         }
         stateLock.unlock()
 
-        cancelledRestoreBox?.cancel()
-        cancelledOtherSpaceRestoreBox?.cancel()
-        cancelledMinimizeBox?.cancel()
+        cancelledPrefetches.cancelAll()
 
         if dragged {
             setDragTracking(false)

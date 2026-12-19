@@ -48,10 +48,21 @@ enum AppIconLoader {
     private static let appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
         .flatMap(NSImage.init(contentsOf:))
 
+    static var draggableBundleURL: URL {
+        let bundle = Bundle.main
+        return bundle.bundleURL.pathExtension == "app"
+            ? bundle.bundleURL
+            : (bundle.executableURL ?? bundle.bundleURL)
+    }
+
     static func loadSmallIcon(pointSize: CGFloat) -> NSImage? {
         guard let image = appIcon?.copy() as? NSImage else { return nil }
         image.size = NSSize(width: pointSize, height: pointSize)
         return image
+    }
+
+    static func dragIcon(pointSize: CGFloat) -> NSImage {
+        loadSmallIcon(pointSize: pointSize) ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundleURL.path)
     }
 
     static func menuBarIcon(for status: MonitoringStatus = .running) -> NSImage? {

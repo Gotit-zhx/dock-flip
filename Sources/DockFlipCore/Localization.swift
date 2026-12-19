@@ -21,10 +21,64 @@ public enum L10n {
         }
     }
 
+    private struct ResourceCatalog {
+        let availableLocalizations: [String]
+        let normalizedAvailable: [(lower: String, original: String)]
+        let canonicalByLowerCode: [String: String]
+        let lprojURLByLowerCode: [String: URL]
+
+        static func load() -> ResourceCatalog {
+            let urls = L10n.discoveredLprojURLs()
+            var urlByLower: [String: URL] = [:]
+            urlByLower.reserveCapacity(urls.count)
+            for url in urls {
+                let key = L10n.normalizedLookupKey(url.deletingPathExtension().lastPathComponent)
+                if !key.isEmpty, urlByLower[key] == nil {
+                    urlByLower[key] = url
+                }
+            }
+
+            var result: [String] = []
+            var seenLower: Set<String> = []
+
+            func appendIfNew(_ raw: String) {
+                let canonical = L10n.canonicalCode(raw)
+                let lower = canonical.lowercased()
+                guard !canonical.isEmpty, lower != "base", seenLower.insert(lower).inserted else { return }
+                result.append(canonical)
+            }
+
+            for url in urls {
+                appendIfNew(url.deletingPathExtension().lastPathComponent)
+            }
+            for code in Bundle.module.localizations {
+                appendIfNew(code)
+            }
+
+            let sorted = result.sorted { lhs, rhs in
+                if lhs.caseInsensitiveCompare(L10n.defaultLanguageCode) == .orderedSame { return true }
+                if rhs.caseInsensitiveCompare(L10n.defaultLanguageCode) == .orderedSame { return false }
+                return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
+            }
+            let normalized = sorted.map { (lower: $0.lowercased(), original: $0) }
+            let byLower = Dictionary(uniqueKeysWithValues: normalized)
+            return ResourceCatalog(
+                availableLocalizations: sorted,
+                normalizedAvailable: normalized,
+                canonicalByLowerCode: byLower,
+                lprojURLByLowerCode: urlByLower
+            )
+        }
+    }
+
     private static let lock = NSLock()
     private static var _overrideLanguageCodeForTesting: String?
     private static var _preferredLanguageOverride: String?
     private static var cachedBundles: [String: Bundle] = [:]
+    private static let resourceCatalog = ResourceCatalog.load()
+    private static let cachedBundledLanguageOptions: [LanguageOption] = resourceCatalog.availableLocalizations.map { code in
+        LanguageOption(code: code, displayName: nativeDisplayName(forLocalization: code))
+    }
 
     /// 供单元测试或离线截图临时覆盖语言代码（如 `"en"` / `"zh-Hans"`），优先级高于用户手动设置
     public static var overrideLanguageCodeForTesting: String? {
@@ -63,28 +117,7 @@ public enum L10n {
 
     /// 自动发现当前资源 Bundle 中所有可用的 `.lproj` 语言代码（排除 Base，统一规范为标准 BCP-47 大小写）
     public static var availableLocalizations: [String] {
-        var result: [String] = []
-        var seenLower: Set<String> = []
-
-        func appendIfNew(_ raw: String) {
-            let canonical = canonicalCode(raw)
-            let lower = canonical.lowercased()
-            guard !canonical.isEmpty, lower != "base", !seenLower.contains(lower) else { return }
-            seenLower.insert(lower)
-            result.append(canonical)
-        }
-
-        for url in discoveredLprojURLs() {
-            appendIfNew(url.deletingPathExtension().lastPathComponent)
-        }
-        for code in Bundle.module.localizations {
-            appendIfNew(code)
-        }
-        return result.sorted { lhs, rhs in
-            if lhs.caseInsensitiveCompare(defaultLanguageCode) == .orderedSame { return true }
-            if rhs.caseInsensitiveCompare(defaultLanguageCode) == .orderedSame { return false }
-            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
-        }
+        resourceCatalog.availableLocalizations
     }
 
     /// 规范化 BCP-47 语言代码大小写（例如 `zh-hans` -> `zh-Hans`，`pt-br` -> `pt-BR`，`en` -> `en`）
@@ -126,16 +159,14 @@ public enum L10n {
 
     /// 供设置页语言选择器展示的所有具体语种选项（不含「跟随系统」）
     public static var bundledLanguageOptions: [LanguageOption] {
-        availableLocalizations.map { code in
-            LanguageOption(code: code, displayName: nativeDisplayName(forLocalization: code))
-        }
+        cachedBundledLanguageOptions
     }
 
     /// 系统自动解析出的语言代码（忽略用户手动覆盖）
     public static var systemResolvedLanguageCode: String {
         resolveLocalizationCode(
             preferredLanguages: Locale.preferredLanguages,
-            availableLocalizations: availableLocalizations
+            normalizedMap: resourceCatalog.normalizedAvailable
         )
     }
 
@@ -155,17 +186,20 @@ public enum L10n {
 
     /// 当前生效的目标语言代码
     public static var currentLanguageCode: String {
-        if let forced = overrideLanguageCodeForTesting {
+        lock.lock()
+        let forced = _overrideLanguageCodeForTesting
+        let manual = _preferredLanguageOverride
+        lock.unlock()
+
+        if let forced {
             return forced
         }
-        let available = availableLocalizations
-        if let manual = preferredLanguageOverride,
-           let matched = available.first(where: { $0.caseInsensitiveCompare(manual) == .orderedSame }) {
+        if let manual, let matched = resourceCatalog.canonicalByLowerCode[manual.lowercased()] {
             return matched
         }
         return resolveLocalizationCode(
             preferredLanguages: Locale.preferredLanguages,
-            availableLocalizations: available
+            normalizedMap: resourceCatalog.normalizedAvailable
         )
     }
 
@@ -177,9 +211,15 @@ public enum L10n {
         let normalizedMap: [(lower: String, original: String)] = availableLocalizations.map {
             ($0.lowercased().replacingOccurrences(of: "_", with: "-"), $0)
         }
+        return resolveLocalizationCode(preferredLanguages: preferredLanguages, normalizedMap: normalizedMap)
+    }
 
+    private static func resolveLocalizationCode(
+        preferredLanguages: [String],
+        normalizedMap: [(lower: String, original: String)]
+    ) -> String {
         for language in preferredLanguages {
-            let primary = canonicalCode(language).lowercased()
+            let primary = normalizedLookupKey(language)
             if let matched = matchLanguage(primary, in: normalizedMap) {
                 return matched
             }
@@ -225,8 +265,18 @@ public enum L10n {
 
     /// 读取指定 Key 的本地化字符串（若目标语言缺失该 Key，自动回退英文 `en.lproj`）
     public static func string(_ key: String) -> String {
-        let missingSentinel = "__DOCKFLIP_L10N_MISSING__"
+        string(key, languageCode: currentLanguageCode)
+    }
+
+    /// 读取带格式化占位符的本地化字符串
+    public static func format(_ key: String, _ args: CVarArg...) -> String {
         let lang = currentLanguageCode
+        let template = string(key, languageCode: lang)
+        return String(format: template, locale: Locale(identifier: lang), arguments: args)
+    }
+
+    private static func string(_ key: String, languageCode lang: String) -> String {
+        let missingSentinel = "__DOCKFLIP_L10N_MISSING__"
 
         if let langBundle = bundle(forLocalization: lang) {
             let value = langBundle.localizedString(forKey: key, value: missingSentinel, table: "Localizable")
@@ -243,12 +293,6 @@ public enum L10n {
         }
 
         return Bundle.module.localizedString(forKey: key, value: key, table: "Localizable")
-    }
-
-    /// 读取带格式化占位符的本地化字符串
-    public static func format(_ key: String, _ args: CVarArg...) -> String {
-        let template = string(key)
-        return String(format: template, locale: Locale(identifier: currentLanguageCode), arguments: args)
     }
 
     /// 读取指定语言 `Localizable.strings` 的完整字典
@@ -303,24 +347,18 @@ public enum L10n {
         return urls
     }
 
-    private static func lprojURL(forLocalization code: String) -> URL? {
-        let normalizedTarget = code
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func normalizedLookupKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .lowercased()
             .replacingOccurrences(of: "_", with: "-")
+    }
 
-        if let match = discoveredLprojURLs().first(where: {
-            $0.deletingPathExtension()
-                .lastPathComponent
-                .lowercased()
-                .replacingOccurrences(of: "_", with: "-") == normalizedTarget
-        }) {
+    private static func lprojURL(forLocalization code: String) -> URL? {
+        let normalizedTarget = normalizedLookupKey(code)
+        if let match = resourceCatalog.lprojURLByLowerCode[normalizedTarget] {
             return match
         }
-        if let url = Bundle.module.url(forResource: code, withExtension: "lproj") {
-            return url
-        }
-        return nil
+        return Bundle.module.url(forResource: code, withExtension: "lproj")
     }
 
     private static func bundle(forLocalization code: String) -> Bundle? {

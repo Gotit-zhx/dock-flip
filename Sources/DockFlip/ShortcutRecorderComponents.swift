@@ -112,7 +112,7 @@ final class ShortcutRecorderController: ObservableObject {
             return event
         }
 
-        let currentModifiers = modifierMask(from: event.modifierFlags)
+        let currentModifiers = ModifierKeyMask.from(cgEventFlags: CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue)))
 
         if event.type == .flagsChanged {
             liveModifierPreview = currentModifiers
@@ -143,15 +143,6 @@ final class ShortcutRecorderController: ObservableObject {
         }
 
         return nil
-    }
-
-    private func modifierMask(from flags: NSEvent.ModifierFlags) -> ModifierKeyMask {
-        var mask: ModifierKeyMask = []
-        if flags.contains(.control) { mask.insert(.control) }
-        if flags.contains(.option) { mask.insert(.option) }
-        if flags.contains(.shift) { mask.insert(.shift) }
-        if flags.contains(.command) { mask.insert(.command) }
-        return mask
     }
 }
 

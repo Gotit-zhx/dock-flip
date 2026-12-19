@@ -10,33 +10,9 @@ public enum FlipAction: String, CaseIterable, Identifiable, Equatable, Sendable 
     case minimize
 
     public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .hide:
-            return L10n.string("flip_action.hide.title")
-        case .minimize:
-            return L10n.string("flip_action.minimize.title")
-        }
-    }
-
-    public var shortTitle: String {
-        switch self {
-        case .hide:
-            return L10n.string("flip_action.hide.short")
-        case .minimize:
-            return L10n.string("flip_action.minimize.short")
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .hide:
-            return L10n.string("flip_action.hide.subtitle")
-        case .minimize:
-            return L10n.string("flip_action.minimize.subtitle")
-        }
-    }
+    public var title: String { L10n.string("flip_action.\(rawValue).title") }
+    public var shortTitle: String { L10n.string("flip_action.\(rawValue).short") }
+    public var subtitle: String { L10n.string("flip_action.\(rawValue).subtitle") }
 
     public var symbol: String {
         switch self {
@@ -56,33 +32,48 @@ public enum MinimizeScope: String, CaseIterable, Identifiable, Equatable, Sendab
     case frontWindowOnly
 
     public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .allWindows:
-            return L10n.string("minimize_scope.all.title")
-        case .frontWindowOnly:
-            return L10n.string("minimize_scope.front.title")
-        }
-    }
-
-    public var subtitle: String {
-        switch self {
-        case .allWindows:
-            return L10n.string("minimize_scope.all.subtitle")
-        case .frontWindowOnly:
-            return L10n.string("minimize_scope.front.subtitle")
-        }
-    }
+    private var localizationKey: String { self == .allWindows ? "all" : "front" }
+    public var title: String { L10n.string("minimize_scope.\(localizationKey).title") }
+    public var subtitle: String { L10n.string("minimize_scope.\(localizationKey).subtitle") }
 }
 
 /// 指定应用独享的点击行为。移除规则即恢复全局偏好。
 public enum ApplicationBehavior: String, CaseIterable, Identifiable, Codable, Sendable {
     case system, hide, minimizeAll, minimizeFront, managed
 
+    /// 全局默认行为的可选列表（设置页与菜单栏共用唯一来源）
+    public static let defaultChoices: [ApplicationBehavior] = [.hide, .minimizeAll, .minimizeFront]
+
     public var id: String { rawValue }
     public var title: String { L10n.string("rules.mode.\(rawValue).title") }
     public var subtitle: String { L10n.string("rules.mode.\(rawValue).subtitle") }
+
+    /// 常规最小化行为对应的窗口处理范围；`.managed` 拥有独立固定策略，返回 `nil`
+    public var minimizeScope: MinimizeScope? {
+        switch self {
+        case .minimizeAll: return .allWindows
+        case .minimizeFront: return .frontWindowOnly
+        case .system, .hide, .managed: return nil
+        }
+    }
+
+    public init(flipAction: FlipAction, minimizeScope: MinimizeScope) {
+        switch flipAction {
+        case .hide:
+            self = .hide
+        case .minimize:
+            self = minimizeScope == .allWindows ? .minimizeAll : .minimizeFront
+        }
+    }
+
+    /// 专用模式不适用于当前应用自身
+    public func isAvailable(
+        forApplicationAt url: URL,
+        currentAppBundleURL: URL = Bundle.main.bundleURL
+    ) -> Bool {
+        guard self == .managed else { return true }
+        return ApplicationRule.lookupPath(url.path) != ApplicationRule.lookupPath(currentAppBundleURL.path)
+    }
 }
 
 public struct ApplicationRule: Identifiable, Equatable, Codable, Sendable {
@@ -105,7 +96,7 @@ public struct ApplicationRule: Identifiable, Equatable, Codable, Sendable {
         return String(path.dropFirst("/private".count))
     }
 
-    static func isLocal(_ url: URL) -> Bool {
+    public static func isLocal(_ url: URL) -> Bool {
         let host = url.host ?? ""
         return url.isFileURL && (host.isEmpty || host.lowercased() == "localhost")
     }
@@ -162,7 +153,7 @@ public struct DockFlipConfig: Equatable, Sendable {
         case .hide: config.flipAction = .hide
         case .minimizeAll, .minimizeFront:
             config.flipAction = .minimize
-            config.minimizeScope = behavior == .minimizeAll ? .allWindows : .frontWindowOnly
+            if let scope = behavior?.minimizeScope { config.minimizeScope = scope }
         case .managed:
             config.flipAction = .minimize
             config.minimizeScope = .allWindows
@@ -221,6 +212,26 @@ public final class DockFlipSettings: ObservableObject {
     private var snapshotLock = os_unfair_lock_s()
     private var cachedConfig: DockFlipConfig
     private var cachedConfigVersion: UInt64 = 1
+    private var deferringSnapshotSync = false
+    private var snapshotSyncNeeded = false
+
+    /// 全局默认点击行为（保留原有持久化键，并在设置页、菜单栏与应用规则间共用同一定义）
+    public var defaultBehavior: ApplicationBehavior {
+        get { ApplicationBehavior(flipAction: flipAction, minimizeScope: minimizeScope) }
+        set {
+            withBatchedSnapshotSync {
+                switch newValue {
+                case .hide:
+                    if flipAction != .hide { flipAction = .hide }
+                case .minimizeAll, .minimizeFront:
+                    if let scope = newValue.minimizeScope, minimizeScope != scope { minimizeScope = scope }
+                    if flipAction != .minimize { flipAction = .minimize }
+                case .system, .managed:
+                    break // Per-app only.
+                }
+            }
+        }
+    }
 
     @Published public private(set) var applicationRules: [ApplicationRule] {
         didSet {
@@ -443,14 +454,16 @@ public final class DockFlipSettings: ObservableObject {
 
     public func resetToDefaults(resetHotKey: Bool = true) {
         let defaultsConfig = DockFlipConfig()
-        if !applicationRules.isEmpty { applicationRules = [] }
-        isEnabled = defaultsConfig.isEnabled
-        flipAction = defaultsConfig.flipAction
-        minimizeScope = defaultsConfig.minimizeScope
-        fallbackToHideOnNonMinimizable = defaultsConfig.fallbackToHideOnNonMinimizable
-        restoreAllMinimizedOnClick = defaultsConfig.restoreAllMinimizedOnClick
-        currentSpaceOnly = defaultsConfig.currentSpaceOnly
-        rightClickCloseInExpose = defaultsConfig.rightClickCloseInExpose
+        withBatchedSnapshotSync {
+            if !applicationRules.isEmpty { applicationRules = [] }
+            isEnabled = defaultsConfig.isEnabled
+            flipAction = defaultsConfig.flipAction
+            minimizeScope = defaultsConfig.minimizeScope
+            fallbackToHideOnNonMinimizable = defaultsConfig.fallbackToHideOnNonMinimizable
+            restoreAllMinimizedOnClick = defaultsConfig.restoreAllMinimizedOnClick
+            currentSpaceOnly = defaultsConfig.currentSpaceOnly
+            rightClickCloseInExpose = defaultsConfig.rightClickCloseInExpose
+        }
         hideStatusBarIcon = false
         showInDock = false
         appLanguage = L10n.systemLanguageOption
@@ -460,7 +473,24 @@ public final class DockFlipSettings: ObservableObject {
         }
     }
 
+    private func withBatchedSnapshotSync(_ body: () -> Void) {
+        let wasDeferring = deferringSnapshotSync
+        deferringSnapshotSync = true
+        defer {
+            deferringSnapshotSync = wasDeferring
+            if !wasDeferring && snapshotSyncNeeded {
+                snapshotSyncNeeded = false
+                syncSnapshot()
+            }
+        }
+        body()
+    }
+
     private func syncSnapshot() {
+        if deferringSnapshotSync {
+            snapshotSyncNeeded = true
+            return
+        }
         let next = DockFlipConfig(
             isEnabled: isEnabled,
             flipAction: flipAction,

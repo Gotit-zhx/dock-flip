@@ -51,23 +51,28 @@ final class SettingsHostingController<Content: View>: NSHostingController<Conten
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        refreshDocumentObserver()
-        reportCurrentHeight()
+        if let height = refreshScrollViewAndMeasure() {
+            onContentHeightChanged?(height)
+        }
     }
 
     func measuredContentHeight() -> CGFloat? {
         view.layoutSubtreeIfNeeded()
-        refreshDocumentObserver()
-        guard let scrollView = findActiveScrollView(in: view),
-              let document = scrollView.documentView else { return nil }
-        let height = document.frame.height + scrollView.contentInsets.top + scrollView.contentInsets.bottom
-        return height.isFinite && height > 1 ? ceil(height) : nil
+        return refreshScrollViewAndMeasure()
     }
 
-    private func refreshDocumentObserver() {
-        let document = findActiveScrollView(in: view)?.documentView
+    private func refreshScrollViewAndMeasure() -> CGFloat? {
+        let scrollView = findActiveScrollView(in: view)
+        syncDocumentObserver(for: scrollView)
+        return contentHeight(for: scrollView)
+    }
+
+    private func syncDocumentObserver(for scrollView: NSScrollView?) {
+        let document = scrollView?.documentView
         guard document !== observedDocument else { return }
         if let previous = observedDocument {
+            // 临时隐藏时不测量，但保留监听，重新显示同一文档时可能没有布局回调。
+            if document == nil, previous.isDescendant(of: view), previous.isHiddenOrHasHiddenAncestor { return }
             NotificationCenter.default.removeObserver(self, name: NSView.frameDidChangeNotification, object: previous)
         }
         observedDocument = document
@@ -82,30 +87,36 @@ final class SettingsHostingController<Content: View>: NSHostingController<Conten
     }
 
     @objc private func documentFrameDidChange(_ notification: Notification) {
-        reportCurrentHeight()
+        // 旧滚动视图即便尚未隐藏或移除，也可能已被新视图取代；始终以当前活动滚动视图为准。
+        let scrollView = findActiveScrollView(in: view)
+        let previousDocument = observedDocument
+        syncDocumentObserver(for: scrollView)
+        guard let height = contentHeight(for: scrollView) else { return }
+        if let sender = notification.object as? NSView,
+           sender !== observedDocument,
+           previousDocument === observedDocument {
+            return
+        }
+        onContentHeightChanged?(height)
     }
 
-    private func reportCurrentHeight() {
-        guard let scrollView = findActiveScrollView(in: view),
-              let document = scrollView.documentView else { return }
+    private func contentHeight(for scrollView: NSScrollView?) -> CGFloat? {
+        guard let scrollView, let document = scrollView.documentView else { return nil }
         let height = document.frame.height + scrollView.contentInsets.top + scrollView.contentInsets.bottom
-        guard height.isFinite && height > 1 else { return }
-        onContentHeightChanged?(ceil(height))
+        return height.isFinite && height > 1 ? ceil(height) : nil
     }
 
     private func findActiveScrollView(in root: NSView) -> NSScrollView? {
-        var scrollViews: [NSScrollView] = []
-        func collect(_ current: NSView) {
+        func search(_ current: NSView) -> NSScrollView? {
             if let scrollView = current as? NSScrollView {
-                scrollViews.append(scrollView)
-                return
+                return scrollView.isHiddenOrHasHiddenAncestor ? nil : scrollView
             }
-            for subview in current.subviews {
-                collect(subview)
+            for subview in current.subviews.reversed() {
+                if let match = search(subview) { return match }
             }
+            return nil
         }
-        collect(root)
-        return scrollViews.last(where: { !$0.isHidden }) ?? scrollViews.last
+        return search(root)
     }
 }
 
@@ -137,19 +148,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
     }
 
     func fitContentNow() {
-        resizePending = false
-        guard !inLiveResize else { return }
-        if let latest = hostingController.measuredContentHeight() {
-            lastMeasuredHeight = latest
-        }
-        if let manual = manualHeight {
-            if lastMeasuredHeight < manual - 1 {
-                manualHeight = nil
-            } else {
-                return
-            }
-        }
-        applyHeight(lastMeasuredHeight, animated: false)
+        fitContent(animated: false)
     }
 
     init(view: SettingsWindowView) {
@@ -230,16 +229,28 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
         scheduleFit()
     }
 
+    private func shouldAutoFit(for height: CGFloat) -> Bool {
+        guard let manual = manualHeight else { return true }
+        if height < manual - 1 {
+            manualHeight = nil
+            return true
+        }
+        return false
+    }
+
+    private func fitContent(animated: Bool) {
+        resizePending = false
+        guard !inLiveResize else { return }
+        if let latest = hostingController.measuredContentHeight() {
+            lastMeasuredHeight = latest
+        }
+        guard shouldAutoFit(for: lastMeasuredHeight) else { return }
+        applyHeight(lastMeasuredHeight, animated: animated)
+    }
+
     private func handleMeasuredHeight(_ height: CGFloat) {
         lastMeasuredHeight = height
-        guard !inLiveResize else { return }
-        if let manual = manualHeight {
-            if height < manual - 1 {
-                manualHeight = nil
-            } else {
-                return
-            }
-        }
+        guard !inLiveResize, shouldAutoFit(for: height) else { return }
         scheduleFit()
     }
 
@@ -248,19 +259,7 @@ final class SettingsWindow: NSWindow, NSToolbarDelegate {
         resizePending = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            self.resizePending = false
-            guard !self.inLiveResize else { return }
-            if let latest = self.hostingController.measuredContentHeight() {
-                self.lastMeasuredHeight = latest
-            }
-            if let manual = self.manualHeight {
-                if self.lastMeasuredHeight < manual - 1 {
-                    self.manualHeight = nil
-                } else {
-                    return
-                }
-            }
-            self.applyHeight(self.lastMeasuredHeight, animated: self.isVisible)
+            self.fitContent(animated: self.isVisible)
         }
     }
 
@@ -360,7 +359,7 @@ struct SettingsWindowView: View {
     private var minimizeRuleCount: Int {
         // Smart Minimize uses its own fixed scope and restore policy.
         settings.applicationRules.reduce(into: 0) { count, rule in
-            if rule.behavior == .minimizeAll || rule.behavior == .minimizeFront { count += 1 }
+            if rule.behavior.minimizeScope != nil { count += 1 }
         }
     }
 
@@ -410,7 +409,7 @@ struct SettingsWindowView: View {
                 Text(L10n.string("rules.default.action")).accessibilityHidden(true)
                 Spacer()
                 Picker(L10n.string("rules.default.action"), selection: $settings.defaultBehavior) {
-                    ForEach([ApplicationBehavior.hide, .minimizeAll, .minimizeFront]) { action in
+                    ForEach(ApplicationBehavior.defaultChoices) { action in
                         Text(action.title).tag(action)
                     }
                 }

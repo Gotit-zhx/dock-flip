@@ -31,7 +31,7 @@ By default, clicking the active app’s Dock icon on macOS does nothing. DockFli
 
 - **Hide App (Default)** — Hide the frontmost app’s windows and click again to bring them back, without adding Dock thumbnails.
 - **Minimize** — Put away all windows at once, or minimize just the frontmost window one at a time.
-- **Smart Minimize** — Minimize visible windows on the current desktop and restore only that same set on the next click, leaving previously minimized windows untouched.
+- **Smart Minimize** — Enable it for a specific app in **App Rules**. Click once to minimize its visible windows on this desktop, then click again to restore just that group.
 
 <p align="center">
   <img src="assets/demo-hide.svg" width="264" alt="Hide an app">
@@ -42,6 +42,7 @@ By default, clicking the active app’s Dock icon on macOS does nothing. DockFli
 ## Features
 
 - **Per-app rules** — Assign different actions to individual apps: for example, Smart Minimize for Preview, Minimize Front for Mail, and native macOS behavior for Finder.
+- **Close windows from previews** — Right-click a window preview in Mission Control or App Exposé to close it. You can turn this off in [Settings → Behavior](GUIDE_EN.md#settings).
 - **Multi-Space & multi-display aware** — Minimize stays on the current desktop by default so windows in other Spaces remain untouched.
 - **Mouse remapping** — DockFlip can pick up left clicks forwarded by mouse utilities and filter duplicate deliveries.
 - **Preserves native Dock gestures** — Right-clicks, long presses, modifier-clicks, icon reordering, and drag-and-drop continue to work normally.
@@ -109,7 +110,7 @@ DockFlip is a free, self-signed open-source app and isn’t notarized through Ap
 | [FAQ & Troubleshooting](GUIDE_EN.md#faq--troubleshooting) | Common questions, full-screen windows, and quick troubleshooting checks |
 | [Homebrew & Verification (中文)](HOMEBREW.md) | Installing, upgrading, uninstalling, and SHA-256 verification |
 | [Security & Privacy (中文)](SECURITY.md) | Permission scope, input event handling, local data, and vulnerability reporting |
-| [Changelog](CHANGELOG.md) | Release notes and fixes for each version |
+| [Changelog](CHANGELOG.md) | Settings window fixes, performance improvements, and release history |
 | [Feedback & Issues](https://github.com/Gotit-zhx/dock-flip/issues/new/choose) | Ask a question, suggest a feature, or report a bug (also in **Settings → About**) |
 | [Contributing (中文)](CONTRIBUTING.md) | Local builds, tests, and release workflow (for developers) |
 

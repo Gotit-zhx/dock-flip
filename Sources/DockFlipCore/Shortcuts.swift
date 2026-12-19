@@ -254,31 +254,38 @@ public enum ShortcutConflictDetector {
         return .ok
     }
 
-    public static func currentEnabledSystemHotKeys() -> [SystemHotKeyEntry] {
-        typealias GetSymbolicHotKeyFn = @convention(c) (
-            Int32,
-            UnsafeMutablePointer<UInt16>?,
-            UnsafeMutablePointer<UInt16>?,
-            UnsafeMutablePointer<UInt32>?
-        ) -> Int32
-        typealias IsSymbolicHotKeyEnabledFn = @convention(c) (Int32) -> Bool
+    private typealias GetSymbolicHotKeyFn = @convention(c) (
+        Int32,
+        UnsafeMutablePointer<UInt16>?,
+        UnsafeMutablePointer<UInt16>?,
+        UnsafeMutablePointer<UInt32>?
+    ) -> Int32
+    private typealias IsSymbolicHotKeyEnabledFn = @convention(c) (Int32) -> Bool
 
+    private static let symbolicHotKeySymbols: (get: GetSymbolicHotKeyFn, isEnabled: IsSymbolicHotKeyEnabledFn)? = {
         guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
               let getSym = dlsym(handle, "CGSGetSymbolicHotKeyValue"),
               let enabledSym = dlsym(handle, "CGSIsSymbolicHotKeyEnabled") else {
+            return nil
+        }
+        return (
+            get: unsafeBitCast(getSym, to: GetSymbolicHotKeyFn.self),
+            isEnabled: unsafeBitCast(enabledSym, to: IsSymbolicHotKeyEnabledFn.self)
+        )
+    }()
+
+    public static func currentEnabledSystemHotKeys() -> [SystemHotKeyEntry] {
+        guard let symbols = symbolicHotKeySymbols else {
             return []
         }
 
-        let getFn = unsafeBitCast(getSym, to: GetSymbolicHotKeyFn.self)
-        let isEnabledFn = unsafeBitCast(enabledSym, to: IsSymbolicHotKeyEnabledFn.self)
-
         var entries: [SystemHotKeyEntry] = []
         for (hotKeyID, name) in symbolicHotKeyCatalog {
-            guard isEnabledFn(hotKeyID) else { continue }
+            guard symbols.isEnabled(hotKeyID) else { continue }
             var keyEquivalent: UInt16 = 0
             var virtualKeyCode: UInt16 = 0
             var modifierFlags: UInt32 = 0
-            let status = getFn(hotKeyID, &keyEquivalent, &virtualKeyCode, &modifierFlags)
+            let status = symbols.get(hotKeyID, &keyEquivalent, &virtualKeyCode, &modifierFlags)
             guard status == 0, virtualKeyCode != 0xFFFF else { continue }
 
             let cgFlags = CGEventFlags(rawValue: UInt64(modifierFlags))

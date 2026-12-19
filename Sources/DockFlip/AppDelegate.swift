@@ -59,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var pendingOpenSettingsAfterAuth = false
     private var didPresentLaunchUI = false
     private var wakeRecoveryWorkItem: DispatchWorkItem?
-    private enum Suspension { case sleep, display, inactiveUser, locked }
+    private enum Suspension: CaseIterable { case sleep, display, inactiveUser, locked }
     private var suspensions = Set<Suspension>()
     private var systemSuspended: Bool { !suspensions.isEmpty }
     private var memoryReclaimWorkItem: DispatchWorkItem?
@@ -108,10 +108,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard systemSuspended, let info = CGSessionCopyCurrentDictionary() as? [String: Any],
               info[kCGSessionOnConsoleKey as String] as? Bool == true,
               info["CGSSessionScreenIsLocked"] as? Bool != true else { return }
-        handleSuspension(.locked, entering: false)
-        handleSuspension(.inactiveUser, entering: false)
-        handleSuspension(.display, entering: false)
-        handleSuspension(.sleep, entering: false)
+        for reason in Suspension.allCases {
+            handleSuspension(reason, entering: false)
+        }
     }
 
     private func presentLaunchUI() {
@@ -144,12 +143,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         if eventTapService.shouldSuppressSelfReopen() {
             return false
         }
-        handleReopenRequest()
-        return true
-    }
-
-    private func handleReopenRequest() {
         showSettingsWindow()
+        return true
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -435,14 +430,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             .store(in: &cancellables)
     }
 
+    private func setHotKeyRegistrationError(_ message: String?) {
+        hotKeyRegistrationError = message
+        appState?.hotKeyRegistrationError = message
+    }
+
     private func refreshLocalizedChrome() {
         setupMainMenu()
         updateStatusIconAppearance()
         appState?.shortcutRecorder.clearFeedback()
         if hotKeyRegistrationError != nil, let hotKey = settings.settingsHotKey {
-            let errorMessage = L10n.format("conflict.global_occupied", hotKey.displayString)
-            hotKeyRegistrationError = errorMessage
-            appState?.hotKeyRegistrationError = errorMessage
+            setHotKeyRegistrationError(L10n.format("conflict.global_occupied", hotKey.displayString))
         }
     }
 
@@ -526,13 +524,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private func syncGlobalHotKey(enabled: Bool, hotKey: KeyCombo?) {
         if isAccessibilityTrusted, enabled, let hotKey {
             let registered = ensureHotKeyMonitor().start(hotKey: hotKey)
-            let errorMessage = registered ? nil : L10n.format("conflict.global_occupied", hotKey.displayString)
-            hotKeyRegistrationError = errorMessage
-            appState?.hotKeyRegistrationError = errorMessage
+            setHotKeyRegistrationError(registered ? nil : L10n.format("conflict.global_occupied", hotKey.displayString))
         } else {
             hotKeyMonitor?.stop()
-            hotKeyRegistrationError = nil
-            appState?.hotKeyRegistrationError = nil
+            setHotKeyRegistrationError(nil)
         }
     }
 
@@ -543,6 +538,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.delegate = self
         item.menu = menu
         statusItem = item
+    }
+
+    private func detachSettingsWindow(_ window: NSWindow) {
+        appState?.shortcutRecorder.stopRecording()
+        window.delegate = nil
+        window.contentViewController = nil
+        settingsWindow = nil
+        releaseUIContextIfIdle()
     }
 
     private func closeAndReleaseSettingsWindow() {
@@ -556,12 +559,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
             current = sheet.attachedSheet
         }
         for sheet in sheets.reversed() { sheet.sheetParent?.endSheet(sheet, returnCode: .cancel) }
-        window.delegate = nil
         window.orderOut(nil)
-        window.contentViewController = nil
+        detachSettingsWindow(window)
         window.close()
-        settingsWindow = nil
-        releaseUIContextIfIdle()
     }
 
     func windowDidBecomeKey(_ notification: Notification) {
@@ -589,11 +589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         guard let closedWindow = notification.object as? NSWindow, closedWindow === settingsWindow else {
             return
         }
-        appState?.shortcutRecorder.stopRecording()
-        settingsWindow?.contentViewController = nil
-        settingsWindow?.delegate = nil
-        settingsWindow = nil
-        releaseUIContextIfIdle()
+        detachSettingsWindow(closedWindow)
     }
 
     func showSettingsWindow(selecting tab: SettingsTab? = nil) {
@@ -670,51 +666,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         )
 
         let dnc = DistributedNotificationCenter.default()
+        func observeDistributed(_ name: Notification.Name, _ handler: @escaping @MainActor (AppDelegate) -> Void) {
+            distributedObservers.append(
+                dnc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        handler(self)
+                    }
+                }
+            )
+        }
 
         // 监听二次启动发来的唤起通知（隐藏状态栏图标后再次打开应用直接进入设置）
-        distributedObservers.append(
-            dnc.addObserver(
-                forName: Self.reopenExistingInstanceNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.handleReopenRequest()
-                }
-            }
-        )
-
+        observeDistributed(Self.reopenExistingInstanceNotification) { $0.showSettingsWindow() }
         // 监听系统 Dock 偏好变更（如用户切换 Dock 位置：底部/左侧/右侧 或调整图标大小）
-        distributedObservers.append(
-            dnc.addObserver(
-                forName: Self.dockPrefChangedNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.refreshDockZones()
-                }
-            }
-        )
-
+        observeDistributed(Self.dockPrefChangedNotification) { $0.refreshDockZones() }
         // 事件驱动监听辅助功能权限变更，授权或吊销时无需等待轮询立即响应
-        distributedObservers.append(
-            dnc.addObserver(
-                forName: Self.accessibilityChangedNotification,
-                object: nil,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    self?.pollAccessibilityStatus()
-                }
-            }
-        )
-
+        observeDistributed(Self.accessibilityChangedNotification) { $0.pollAccessibilityStatus() }
         // 锁屏、显示器休眠、系统睡眠和快速切换用户可重叠，只有最后一个状态解除才恢复。
         for (name, entering) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
-            distributedObservers.append(dnc.addObserver(forName: .init(name), object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.handleSuspension(.locked, entering: entering) }
-            })
+            observeDistributed(.init(name)) { $0.handleSuspension(.locked, entering: entering) }
         }
         let transitions: [(Notification.Name, Suspension, Bool)] = [
             (NSWorkspace.willSleepNotification, .sleep, true),
@@ -959,7 +930,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
                     settings.isEnabled ? "pause.circle" : "play.circle", #selector(menuToggleEnabled))
             if mode == .context {
                 menu.addItem(.separator())
-                for behavior in [ApplicationBehavior.hide, .minimizeAll, .minimizeFront] {
+                for behavior in ApplicationBehavior.defaultChoices {
                     let item = menu.addItem(withTitle: behavior.title, action: #selector(menuSelectBehavior(_:)), keyEquivalent: "")
                     item.target = self
                     item.representedObject = behavior

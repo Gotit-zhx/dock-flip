@@ -154,27 +154,13 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
         wmPID: pid_t,
         dockPID: pid_t
     ) -> ExposeWindowTarget? {
-        guard let resolved = resolvedAXElement(for: host), .now() < lastStart else {
-            return nil
-        }
-
-        var hitElement: AXUIElement?
-        var err = AXUIElementCopyElementAtPosition(resolved.element, Float(point.x), Float(point.y), &hitElement)
-
-        if err == .invalidUIElement && resolved.fromCache {
-            invalidateCache(for: host)
-            guard .now() < lastStart, let fresh = resolvedAXElement(for: host), .now() < lastStart else {
-                return nil
-            }
-            hitElement = nil
-            err = AXUIElementCopyElementAtPosition(fresh.element, Float(point.x), Float(point.y), &hitElement)
-        }
-
-        if err == .invalidUIElement || err == .cannotComplete || err == .apiDisabled {
-            invalidateCache(for: host)
-            return nil
-        }
-        guard err == .success, let element = hitElement else {
+        guard case let .hit(element) = AXHitTest.element(
+            at: point,
+            before: lastStart,
+            resolve: { resolvedAXElement(for: host) },
+            invalidate: { invalidateCache(for: host) },
+            copyAtPosition: { AXUIElementCopyElementAtPosition($0, $1, $2, &$3) }
+        ) else {
             return nil
         }
 
@@ -409,11 +395,25 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
 
     // MARK: - Process & AX Handle Caching
 
-    private func currentPID(for host: HostKind) -> pid_t {
+    private func cachedHost(for host: HostKind) -> CachedHost {
         os_unfair_lock_lock(&lock)
-        let cachedPID = (host == .windowManager ? wmCache.pid : dockCache.pid)
+        let cached = (host == .windowManager ? wmCache : dockCache)
         os_unfair_lock_unlock(&lock)
+        return cached
+    }
 
+    private func storeCachedHost(_ entry: CachedHost, for host: HostKind) {
+        os_unfair_lock_lock(&lock)
+        if host == .windowManager {
+            wmCache = entry
+        } else {
+            dockCache = entry
+        }
+        os_unfair_lock_unlock(&lock)
+    }
+
+    private func currentPID(for host: HostKind) -> pid_t {
+        let cachedPID = cachedHost(for: host).pid
         if cachedPID > 0, kill(cachedPID, 0) == 0 {
             return cachedPID
         }
@@ -425,21 +425,12 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
         let pid = app.processIdentifier
         let element = AXUIElementCreateApplication(pid)
         _ = AXUIElementSetMessagingTimeout(element, Self.axMessagingTimeout)
-        os_unfair_lock_lock(&lock)
-        if host == .windowManager {
-            wmCache = CachedHost(pid: pid, element: element)
-        } else {
-            dockCache = CachedHost(pid: pid, element: element)
-        }
-        os_unfair_lock_unlock(&lock)
+        storeCachedHost(CachedHost(pid: pid, element: element), for: host)
         return pid
     }
 
     private func resolvedAXElement(for host: HostKind) -> (element: AXUIElement, fromCache: Bool)? {
-        os_unfair_lock_lock(&lock)
-        let cached = (host == .windowManager ? wmCache : dockCache)
-        os_unfair_lock_unlock(&lock)
-
+        let cached = cachedHost(for: host)
         if cached.pid > 0, let element = cached.element, kill(cached.pid, 0) == 0 {
             return (element, true)
         }
@@ -456,23 +447,11 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             return nil
         }
 
-        os_unfair_lock_lock(&lock)
-        if host == .windowManager {
-            wmCache = CachedHost(pid: newPID, element: newElement)
-        } else {
-            dockCache = CachedHost(pid: newPID, element: newElement)
-        }
-        os_unfair_lock_unlock(&lock)
+        storeCachedHost(CachedHost(pid: newPID, element: newElement), for: host)
         return (newElement, false)
     }
 
     private func invalidateCache(for host: HostKind) {
-        os_unfair_lock_lock(&lock)
-        if host == .windowManager {
-            wmCache = CachedHost()
-        } else {
-            dockCache = CachedHost()
-        }
-        os_unfair_lock_unlock(&lock)
+        storeCachedHost(CachedHost(), for: host)
     }
 }

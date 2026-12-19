@@ -473,6 +473,100 @@ private typealias AccessibleItem = (node: AnyObject, name: String, value: String
         throw Failure(reason: "Pane switch did not auto-fit height after manual vertical resize")
     }
 
+    // 回归：旧滚动视图迟到的尺寸变化（隐藏 / 移除 / 共存 / 空窗期 / 父容器隐藏）不得清除用户手动高度；
+    // 同时验证当前活动文档真实变矮时仍能正常清除手动高度并自动收缩。
+    for mode in ["hidden", "detached", "overlap", "gap", "ancestor"] {
+        let testWindow = SettingsWindow(view: settingsView)
+        testWindow.isReleasedWhenClosed = false
+        defer { testWindow.close() }
+        guard let hostView = testWindow.contentView else { throw Failure(reason: "Missing host view for \(mode)") }
+        for existing in hostView.subviews { existing.isHidden = true }
+        let bounds = NSRect(x: 0, y: 0, width: 400, height: 80)
+        let wrapper = NSView(frame: bounds)
+        let first = NSScrollView(frame: bounds)
+        first.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 410))
+        wrapper.addSubview(first)
+        hostView.addSubview(wrapper)
+        testWindow.fitContentNow()
+        testWindow.setContentSize(NSSize(width: 620, height: 300))
+        testWindow.handleLiveResizeEnded()
+        let next = NSScrollView(frame: bounds)
+        next.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        switch mode {
+        case "gap":
+            first.isHidden = true
+            first.documentView!.setFrameSize(NSSize(width: 400, height: 215))
+            hostView.addSubview(next)
+        case "ancestor":
+            wrapper.isHidden = true
+            hostView.addSubview(next, positioned: .below, relativeTo: wrapper)
+            guard !first.isHidden && first.isHiddenOrHasHiddenAncestor && !next.isHiddenOrHasHiddenAncestor else {
+                throw Failure(reason: "ancestor: unexpected hidden state setup")
+            }
+            first.documentView!.setFrameSize(NSSize(width: 400, height: 215))
+        default:
+            if mode == "hidden" { first.isHidden = true }
+            if mode == "detached" { first.removeFromSuperview() }
+            hostView.addSubview(next)
+            first.documentView!.setFrameSize(NSSize(width: 400, height: 215))
+        }
+        testWindow.fitContentNow()
+        let heightAfterStale = testWindow.contentRect(forFrameRect: testWindow.frame).height
+        guard abs(heightAfterStale - 300) < 0.5 else {
+            throw Failure(reason: "\(mode): stale document notification cleared manual height (got \(heightAfterStale), expected 300)")
+        }
+        // 新活动文档继续增高时，手动高度应仍有效而不回弹
+        next.documentView!.setFrameSize(NSSize(width: 400, height: 450))
+        testWindow.fitContentNow()
+        let heightAfterGrow = testWindow.contentRect(forFrameRect: testWindow.frame).height
+        guard abs(heightAfterGrow - 300) < 0.5 else {
+            throw Failure(reason: "\(mode): manual height did not persist on active growth (got \(heightAfterGrow), expected 300)")
+        }
+    }
+    do {
+        let testWindow = SettingsWindow(view: settingsView)
+        testWindow.isReleasedWhenClosed = false
+        defer { testWindow.close() }
+        guard let hostView = testWindow.contentView else { throw Failure(reason: "Missing host view for shrink test") }
+        for existing in hostView.subviews { existing.isHidden = true }
+        let active = NSScrollView(frame: NSRect(x: 0, y: 0, width: 400, height: 80))
+        active.documentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 410))
+        hostView.addSubview(active)
+        testWindow.fitContentNow()
+        testWindow.setContentSize(NSSize(width: 620, height: 300))
+        testWindow.handleLiveResizeEnded()
+        active.documentView!.setFrameSize(NSSize(width: 400, height: 215))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        let shrunkHeight = testWindow.contentRect(forFrameRect: testWindow.frame).height
+        guard abs(shrunkHeight - 215) < 0.5 else {
+            throw Failure(reason: "Active document shrink did not auto-fit from manual 300 to 215 (got \(shrunkHeight))")
+        }
+    }
+    print("PASS \(language) stale document notifications preserve manual height and active shrink auto-fits")
+
+    // 重新显示原文档不一定触发布局，直接验证通知，避免 fitContentNow() 重新绑定观察者。
+    do {
+        let controller = SettingsHostingController(rootView: EmptyView())
+        let wrapper = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 80))
+        let scroll = NSScrollView(frame: wrapper.bounds)
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 410))
+        scroll.documentView = document
+        wrapper.addSubview(scroll)
+        controller.view.addSubview(wrapper)
+        _ = controller.measuredContentHeight()
+        var reports: [CGFloat] = []
+        controller.onContentHeightChanged = { reports.append($0) }
+        wrapper.isHidden = true
+        document.setFrameSize(NSSize(width: 400, height: 390))
+        wrapper.isHidden = false
+        document.setFrameSize(NSSize(width: 400, height: 230))
+        document.setFrameSize(NSSize(width: 400, height: 380))
+        guard reports == [230, 380] else {
+            throw Failure(reason: "Expected only visible document heights after resuming without layout, got \(reports)")
+        }
+    }
+    print("PASS \(language) document observation resumes without layout")
+
     StubLoginService.mainApp.status = .notRegistered
     let onboarding = PermissionOnboardingViewModel()
     // Capture the inactive window shown beside System Settings. Active glass relies on

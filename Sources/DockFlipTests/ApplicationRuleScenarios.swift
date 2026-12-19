@@ -96,4 +96,30 @@ func checkApplicationRules(_ check: (Bool, String) -> Void) {
     check(
         recovered.applicationRules.count == 1 && recovered.applicationRule(for: first)?.behavior == .minimizeAll,
         "Malformed, duplicate and unknown entries are isolated")
+
+    check(ApplicationBehavior.defaultChoices == [.hide, .minimizeAll, .minimizeFront],
+          "Default behavior choices remain canonical")
+    check(ApplicationBehavior.minimizeAll.minimizeScope == .allWindows
+          && ApplicationBehavior.minimizeFront.minimizeScope == .frontWindowOnly
+          && ApplicationBehavior.hide.minimizeScope == nil
+          && ApplicationBehavior.managed.minimizeScope == nil,
+          "ApplicationBehavior.minimizeScope maps only standard minimize modes")
+    let selfBundle = URL(fileURLWithPath: "/private/var/tmp/DockFlip.app", isDirectory: true)
+    let selfAlias = URL(fileURLWithPath: "/var/tmp/DockFlip.app", isDirectory: true)
+    check(!ApplicationBehavior.managed.isAvailable(forApplicationAt: selfAlias, currentAppBundleURL: selfBundle)
+          && ApplicationBehavior.hide.isAvailable(forApplicationAt: selfAlias, currentAppBundleURL: selfBundle)
+          && ApplicationBehavior.managed.isAvailable(forApplicationAt: first, currentAppBundleURL: selfBundle),
+          "Managed mode excludes self bundle including symlinked path alias")
+    check(ApplicationRule.isLocal(first)
+          && ApplicationRule.isLocal(URL(string: "file://localhost/Applications/Editor.app")!)
+          && !ApplicationRule.isLocal(URL(string: "file://remote.invalid/Applications/Editor.app")!)
+          && !ApplicationRule.isLocal(URL(string: "https://example.invalid/Editor.app")!),
+          "ApplicationRule.isLocal accepts only local file URLs")
+    settings.defaultBehavior = .minimizeFront
+    check(settings.defaultBehavior == .minimizeFront
+          && settings.configSnapshot().flipAction == .minimize
+          && settings.configSnapshot().minimizeScope == .frontWindowOnly,
+          "defaultBehavior setter atomically updates flipAction, minimizeScope and snapshot")
+    settings.defaultBehavior = .managed
+    check(settings.defaultBehavior == .minimizeFront, "Per-app behaviors are ignored by defaultBehavior setter")
 }

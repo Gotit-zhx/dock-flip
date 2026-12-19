@@ -3,28 +3,6 @@ import DockFlipCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-extension DockFlipSettings {
-    // Keep existing stored preferences and use the same three names in Settings and App Rules.
-    var defaultBehavior: ApplicationBehavior {
-        get {
-            if flipAction == .hide { return .hide }
-            return minimizeScope == .allWindows ? .minimizeAll : .minimizeFront
-        }
-        set {
-            switch newValue {
-            case .hide:
-                if flipAction != .hide { flipAction = .hide }
-            case .minimizeAll, .minimizeFront:
-                let scope: MinimizeScope = newValue == .minimizeAll ? .allWindows : .frontWindowOnly
-                if minimizeScope != scope { minimizeScope = scope }
-                if flipAction != .minimize { flipAction = .minimize }
-            case .system, .managed:
-                break // Per-app only.
-            }
-        }
-    }
-}
-
 /// 仅在用户打开选择器时列出运行中的应用，不扫描磁盘上的应用。
 @MainActor
 private final class RuleEditor: ObservableObject {
@@ -52,7 +30,7 @@ private final class RuleEditor: ObservableObject {
             var seen = Set<String>()
             var invalid = false
             let apps = urls.compactMap { url -> URL? in
-                guard url.isFileURL, ["", "localhost"].contains(url.host?.lowercased() ?? "") else {
+                guard ApplicationRule.isLocal(url) else {
                     invalid = true
                     return nil
                 }
@@ -333,7 +311,7 @@ private struct RuleActionPicker: View {
                 Divider()
             }
             ForEach(ApplicationBehavior.allCases) { option in
-                if option != .managed || url.path != Bundle.main.bundleURL.path {
+                if option.isAvailable(forApplicationAt: url) {
                     Text(option.title).tag(Optional(option))
                 }
             }
@@ -377,7 +355,7 @@ private struct RuleSelectionSheet: View {
                         }
                         ForEach(ApplicationBehavior.allCases) { behavior in
                             choice(behavior, for: url, selected: currentBehavior == behavior,
-                                   unavailable: behavior == .managed && url.path == Bundle.main.bundleURL.path)
+                                   unavailable: !behavior.isAvailable(forApplicationAt: url))
                         }
                     }
                     .padding(.horizontal, 4)

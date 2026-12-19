@@ -32,12 +32,8 @@ final class DockFlipWelcomeArtworkNSView: NSView, NSDraggingSource {
     init(reduceMotion: Bool, slowMotion: Bool = false) {
         self.reduceMotion = reduceMotion
         self.slowMotion = slowMotion
-        let bundle = Bundle.main
-        self.appURL = bundle.bundleURL.pathExtension == "app"
-            ? bundle.bundleURL
-            : (bundle.executableURL ?? bundle.bundleURL)
-        self.dragIcon = AppIconLoader.loadSmallIcon(pointSize: Self.iconSize)
-            ?? NSWorkspace.shared.icon(forFile: bundle.bundleURL.path)
+        self.appURL = AppIconLoader.draggableBundleURL
+        self.dragIcon = AppIconLoader.dragIcon(pointSize: Self.iconSize)
         super.init(frame: NSRect(origin: .zero, size: Self.stageSize))
         wantsLayer = true
         layer?.masksToBounds = false
@@ -167,16 +163,20 @@ final class DockFlipWelcomeArtworkNSView: NSView, NSDraggingSource {
         triggerSheenSweep(beginTime: CACurrentMediaTime(), speed: 1.0)
     }
 
+    private var entranceAnimatedLayers: [CALayer] {
+        [iconHostLayer, windowCardLayer, windowDotsLayer, arrowLayer, dockBarLayer, sheenContainerLayer, sheenLayer]
+    }
+
+    private func removeEntranceAnimations(includePulse: Bool = false) {
+        if includePulse { pulseRingLayer.removeAllAnimations() }
+        for layer in entranceAnimatedLayers {
+            layer.removeAllAnimations()
+        }
+    }
+
     func stop() {
         stopped = true
-        pulseRingLayer.removeAllAnimations()
-        iconHostLayer.removeAllAnimations()
-        windowCardLayer.removeAllAnimations()
-        windowDotsLayer.removeAllAnimations()
-        arrowLayer.removeAllAnimations()
-        dockBarLayer.removeAllAnimations()
-        sheenContainerLayer.removeAllAnimations()
-        sheenLayer.removeAllAnimations()
+        removeEntranceAnimations(includePulse: true)
         sheenContainerLayer.opacity = 0
         pulseRingLayer.opacity = 0
     }
@@ -266,8 +266,7 @@ final class DockFlipWelcomeArtworkNSView: NSView, NSDraggingSource {
 
     private func updateContentsScale() {
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
-        for sub in [pulseRingLayer, shadowLayer, iconHostLayer, tileLayer, topGlowLayer, tileRimLayer,
-                    windowCardLayer, windowDotsLayer, dockBarLayer, arrowLayer, sheenContainerLayer, sheenLayer] {
+        for sub in [pulseRingLayer, shadowLayer, tileLayer, topGlowLayer, tileRimLayer] + entranceAnimatedLayers {
             sub.contentsScale = scale
         }
     }
@@ -353,13 +352,7 @@ final class DockFlipWelcomeArtworkNSView: NSView, NSDraggingSource {
     private func snapToSettled() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        iconHostLayer.removeAllAnimations()
-        windowCardLayer.removeAllAnimations()
-        windowDotsLayer.removeAllAnimations()
-        arrowLayer.removeAllAnimations()
-        dockBarLayer.removeAllAnimations()
-        sheenContainerLayer.removeAllAnimations()
-        sheenLayer.removeAllAnimations()
+        removeEntranceAnimations()
         iconHostLayer.opacity = 1
         iconHostLayer.transform = CATransform3DIdentity
         windowCardLayer.opacity = 1
