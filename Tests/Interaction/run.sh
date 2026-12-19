@@ -57,8 +57,14 @@ case "${1:-}" in
                 s/CGWindowListCopyWindowInfo(/ProbeWorkspace.windows(/g
             }
         ' "$core/WindowActionController.swift" > WindowActionController.swift
+        sed -e 's/NSRunningApplication.runningApplications/ExposeProbe.runningApplications/g' \
+            -e 's/spaceResolver\./ExposeProbe./g' \
+            -e 's/AXUIElementCopyElementAtPosition(/ExposeProbe.element(/g' \
+            -e 's/AXUIElementCopyMultipleAttributeValues(/ExposeProbe.attributes(/g' \
+            -e 's/AXUIElementCopyAttributeValue(/ExposeProbe.attribute(/g' \
+            "$core/ExposeWindowInspector.swift" > ExposeWindowInspector.swift
         cat "$here"/Events/TapProbe.swift >> DockEventTapService.swift
-        swiftc "$here/Report.swift" ./*.swift "$here"/Events/{InspectorProbe,main}.swift -o probe
+        swiftc "$here/Report.swift" ./*.swift "$here"/Events/{InspectorProbe,ExposeProbe,main}.swift -o probe
         ./probe
         ;;
     lifecycle|tap-lifecycle)

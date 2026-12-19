@@ -1486,5 +1486,7 @@ runExpose("E07 Space change warms up Expose targets and does not drop an active 
     tap.probe(.rightMouseUp, 200, at: t + 40_000_000, number: 41, y: 180)
 }
 
+verifyExposeSpaces(settings: settings)
+
 defaults.removePersistentDomain(forName: name)
 finish()

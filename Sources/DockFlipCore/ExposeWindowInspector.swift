@@ -10,11 +10,7 @@ import os
 /// 性能与防卡顿设计：
 /// - **Stage 1（约 23µs 零 AX IPC 快剪枝）**：先经 SkyLight `SLSFindWindowAndOwner` 查询光标最顶层窗口，
 ///   非 `WindowManager` / `Dock` 且层级低于 14 的常规桌面右键直接返回 `nil`，零感知影响。
-/// - **Stage 2（约 0.1–0.2ms 极速定向 AX 命中）**：
-///   - macOS 26/27+ 仅查 `WindowManager`（绝不回退查 Dock，也不做多余父链遍历或 67ms 的 `CGWindowList` 扫描），
-///     直接批量读取 `role` / `identifier` / `"wid"` / `AXPosition` / `AXSize`；
-///   - 紧凑 35ms AX 超时，即使在切换桌面或退出动画期间也绝不阻塞 `CGEventTap` 鼠标事件流；
-///   - macOS 13–25 仅在 `Dock` 宿主模式下启用旧版 Exposé 容器几何回退。
+/// - 只查询命中的宿主，在 35ms 预算内读取预览和容器。仅旧版 Dock 无 wid 时扫描 CGWindowList。
 /// - **后台预热枚举**：提供 `enumerateVisibleExposeTargets()` 供切桌面后后台异步预热 `AXCloseButton`，
 ///   消除切换桌面后首次右键关闭的冷启动 AX 握手延迟。
 public final class SystemExposeWindowInspector: ExposeWindowInspecting {
@@ -126,19 +122,12 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
                   let kids = kidsRef as? [AXUIElement] else {
                 continue
             }
+            let spaces = displayID == "mc.display" ? spaceResolver.activeSpaceIDs() : nil
             for kid in kids {
-                var widRef: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(kid, "wid" as CFString, &widRef) == .success,
-                      let widNum = widRef as? NSNumber else {
+                guard let target = previewTarget(fetchElementSnapshot(kid), on: spaces, wmPID: wmPID, dockPID: dockPID) else {
                     continue
                 }
-                let wid = widNum.uint32Value
-                guard wid != 0,
-                      let ownerPID = spaceResolver.ownerPID(forWindowID: wid),
-                      ownerPID > 0, ownerPID != wmPID, ownerPID != dockPID else {
-                    continue
-                }
-                targets.append(ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: nil))
+                targets.append(target)
                 if targets.count >= 24 { return targets }
             }
         }
@@ -164,11 +153,11 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             return nil
         }
 
-        // 向上最多回溯 1 层以兼容缩略图内子元素；单次批量 IPC 取齐 role/identifier/wid/frame
+        // AX 可能先命中另一桌面的同位置预览。保留候选，直到确认它属于哪种容器。
         var current = element
-        var inLegacyDockExpose = false
+        var directHit: ElementSnapshot?
         var candidateThumbnailFrame: CGRect?
-        let maxDepth = (host == .windowManager) ? 1 : 2
+        let maxDepth = host == .windowManager ? 2 : 4
 
         for depth in 0...maxDepth {
             guard .now() < lastStart,
@@ -179,35 +168,23 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             if snap.role == "AXDockItem" {
                 return nil
             }
-            if let id = snap.identifier {
-                if id.hasPrefix("mc.spaces") {
-                    return nil
+            if snap.identifier?.hasPrefix("mc.spaces") == true { return nil }
+            if snap.windowID != nil { directHit = snap }
+            if let id = snap.identifier,
+               id == "mc.display" || id == "appexpose.display" ||
+               (host == .dock && (id == "mc.windows" || id.hasPrefix("appexpose."))) {
+                // App Exposé 可以同时展示多个桌面的窗口。
+                let spaces = id.hasPrefix("mc.") ? spaceResolver.activeSpaceIDs() : nil
+                if let directHit, directHit.frame?.contains(point) == true,
+                   let target = previewTarget(directHit, on: spaces, wmPID: wmPID, dockPID: dockPID) {
+                    return target
                 }
-                // WindowManager 上命中根容器本身（如切桌面动画帧或底部应用图标徽标处）时，
-                // 直接在根容器子元素中按几何区域做 ~0.25ms 兜底匹配（零 CGWindowList 扫描；真正空白背景仍返回 nil）。
-                if host == .windowManager,
-                   (id == "mc.display" || id == "appexpose.display") {
-                    return matchWindowManagerChild(
-                        in: current,
-                        at: point,
-                        before: lastStart,
-                        wmPID: wmPID,
-                        dockPID: dockPID
+                if host == .dock && directHit == nil {
+                    return matchLayerZeroWindow(
+                        at: point, preferredFrame: candidateThumbnailFrame, on: spaces, wmPID: wmPID, dockPID: dockPID
                     )
                 }
-                if host == .dock,
-                   (id == "mc.display" || id == "mc.windows" || id == "appexpose.display" || id.hasPrefix("appexpose.")) {
-                    inLegacyDockExpose = true
-                }
-            }
-
-            if let wid = snap.windowID, wid != 0 {
-                // WindowManager 上带 "wid" 的元素直接就是窗口预览（空间栏与程序坞均不含 "wid"），零额外父链 IPC
-                guard let ownerPID = spaceResolver.ownerPID(forWindowID: wid),
-                      ownerPID > 0, ownerPID != dockPID, ownerPID != wmPID else {
-                    return nil
-                }
-                return ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: snap.frame)
+                return matchPreview(in: current, at: point, on: spaces, before: lastStart, wmPID: wmPID, dockPID: dockPID)
             }
 
             if host == .dock, depth == 0,
@@ -228,21 +205,31 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             current = parent as! AXUIElement
         }
 
-        // 仅在旧版 macOS（13–25，由 Dock 宿主承载 Exposé 且未提供 "wid" 属性）走层 0 几何回退
-        if host == .dock,
-           (inLegacyDockExpose || hasLegacyDockExposeAncestor(element, before: lastStart)),
-           let matched = matchLayerZeroWindow(at: point, preferredFrame: candidateThumbnailFrame, wmPID: wmPID, dockPID: dockPID) {
-            return matched
-        }
-
         return nil
     }
 
-    /// 当 `AXUIElementCopyElementAtPosition` 在动画过渡帧或应用图标徽标上落到 `mc.display` / `appexpose.display` 时，
-    /// 仅遍历带 `"wid"` 的直接缩略图子元素做精确矩形命中（自动跳过空间栏 `mc.spaces`，绝不调用 67ms `CGWindowList`）。
-    private func matchWindowManagerChild(
+    /// mc.display 的 AXChildren 包含其他桌面。拖动时 AX 标识与实际归属可能短暂不同步。
+    private func previewTarget(
+        _ snap: ElementSnapshot, on activeSpaces: Set<UInt64>?, wmPID: pid_t, dockPID: pid_t
+    ) -> ExposeWindowTarget? {
+        guard let wid = snap.windowID, snap.identifier?.hasPrefix("mc.spaces") != true else { return nil }
+        if let activeSpaces {
+            let liveSpaces = spaceResolver.spaces(for: wid)
+            guard !activeSpaces.isDisjoint(with: liveSpaces) else { return nil }
+            // 固定在多个桌面的窗口也可能有多个预览，按标识末尾的 .space.<id> 区分。
+            if let id = snap.identifier, let suffix = id.range(of: ".space.", options: .backwards) {
+                guard let space = UInt64(id[suffix.upperBound...]),
+                      activeSpaces.contains(space), liveSpaces.contains(space) else { return nil }
+            }
+        }
+        guard let pid = spaceResolver.ownerPID(forWindowID: wid), pid > 0, pid != wmPID, pid != dockPID else { return nil }
+        return ExposeWindowTarget(windowID: wid, ownerPID: pid, frame: snap.frame)
+    }
+
+    private func matchPreview(
         in displayContainer: AXUIElement,
         at point: CGPoint,
+        on spaces: Set<UInt64>?,
         before lastStart: DispatchTime,
         wmPID: pid_t,
         dockPID: pid_t
@@ -253,20 +240,18 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
               let kids = kidsRef as? [AXUIElement] else {
             return nil
         }
+        var match: ExposeWindowTarget?
         for kid in kids {
             guard .now() < lastStart else { return nil }
             AXUIElementSetMessagingTimeout(kid, Self.axMessagingTimeout)
             let snap = fetchElementSnapshot(kid)
-            guard let wid = snap.windowID, wid != 0,
-                  let frame = snap.frame,
-                  frame.contains(point),
-                  let ownerPID = spaceResolver.ownerPID(forWindowID: wid),
-                  ownerPID > 0, ownerPID != wmPID, ownerPID != dockPID else {
-                continue
-            }
-            return ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: frame)
+            guard snap.frame?.contains(point) == true,
+                  let target = previewTarget(snap, on: spaces, wmPID: wmPID, dockPID: dockPID) else { continue }
+            // 重排时多个预览重叠，不能根据 AXChildren 顺序猜测目标。
+            if let match, match.windowID != target.windowID { return nil }
+            match = target
         }
-        return nil
+        return match
     }
 
     private func fetchElementSnapshot(_ element: AXUIElement) -> ElementSnapshot {
@@ -315,34 +300,10 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
         return CGRect(origin: origin, size: size)
     }
 
-    private func hasLegacyDockExposeAncestor(_ element: AXUIElement, before lastStart: DispatchTime) -> Bool {
-        var current = element
-        for _ in 0..<4 {
-            guard .now() < lastStart else { return false }
-            var parentRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(current, kAXParentAttribute as CFString, &parentRef) == .success,
-                  let parent = parentRef,
-                  CFGetTypeID(parent) == AXUIElementGetTypeID() else {
-                return false
-            }
-            let parentAX = parent as! AXUIElement
-            AXUIElementSetMessagingTimeout(parentAX, Self.axMessagingTimeout)
-            var idRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(parentAX, kAXIdentifierAttribute as CFString, &idRef) == .success,
-               let id = idRef as? String {
-                if id.hasPrefix("mc.spaces") { return false }
-                if id == "mc.display" || id == "mc.windows" || id == "appexpose.display" || id.hasPrefix("appexpose.") {
-                    return true
-                }
-            }
-            current = parentAX
-        }
-        return false
-    }
-
     private func matchLayerZeroWindow(
         at point: CGPoint,
         preferredFrame: CGRect?,
+        on activeSpaces: Set<UInt64>?,
         wmPID: pid_t,
         dockPID: pid_t
     ) -> ExposeWindowTarget? {
@@ -368,6 +329,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
                   bounds.contains(point) else {
                 continue
             }
+            if let activeSpaces, activeSpaces.isDisjoint(with: spaceResolver.spaces(for: wid)) { continue }
             let frame = preferredFrame.flatMap { $0.contains(point) ? $0 : nil } ?? bounds
             return ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: frame)
         }
