@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.1
+
+- 优化调度中心与应用程序窗口右键关闭的开关入口：在「设置 → 点击行为」中增加独立的「调度中心与应用程序窗口」分组与说明，并在菜单栏图标右键菜单中新增快捷勾选开关。
+- 优化单窗口桌面关闭流畅度：改为在右键按下瞬间即刻异步触发原生关闭并成对吞掉抬起事件，同时移除热路径中多余的父链遍历、次宿主回退与 `CGWindowList` 扫描，将事件监听回调耗时降至亚毫秒级。
+- 修复调度中心切换桌面后首次关闭窗口卡顿与偶发漏关：切换桌面后在后台并行预热新桌面各预览窗的 `AXCloseButton` 缓存，并在系统桌面过渡期内提供非阻塞短重试。
+
+Improves the Mission Control / App Exposé right-click close toggle discoverability (dedicated Behavior section with subtitle plus a quick toggle in the menu bar right-click menu), switches closing to fire immediately on right-mouse-down while removing unnecessary EventTap-thread AX parent walks and window-list scans for smoother single-window closing, and pre-warms close buttons in parallel after switching Spaces with non-blocking transition retries so the first close on a new desktop is instant.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.3.0
 
 - 新增「调度中心与应用程序窗口右键关闭窗口」功能：在调度中心（Mission Control）或应用程序窗口（App Exposé）中右键点按任意窗口预览即可直接关闭对应窗口，保持视图打开并平滑重排，支持多窗连续快速关闭。
