@@ -660,6 +660,7 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s1.minimizeScope == .allWindows, "Default minimizeScope should be .allWindows")
     expect(s1.restoreAllMinimizedOnClick == true, "Default restoreAllMinimizedOnClick should be true")
     expect(s1.currentSpaceOnly == true, "Default currentSpaceOnly should be true")
+    expect(s1.rightClickCloseInExpose == true, "Default rightClickCloseInExpose should be true")
     expect(s1.settingsHotKey == .defaultSettingsHotKey, "Default hotkey should be ⌃⌥⌘.")
 
     s1.flipAction = .minimize
@@ -667,6 +668,7 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     s1.fallbackToHideOnNonMinimizable = false
     s1.restoreAllMinimizedOnClick = false
     s1.currentSpaceOnly = false
+    s1.rightClickCloseInExpose = false
     s1.hideStatusBarIcon = true
     s1.showInDock = true
 
@@ -676,6 +678,7 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(snapshot.fallbackToHideOnNonMinimizable == false, "Snapshot should reflect fallback setting")
     expect(snapshot.restoreAllMinimizedOnClick == false, "Snapshot should reflect restoreAllMinimizedOnClick setting")
     expect(snapshot.currentSpaceOnly == false, "Snapshot should reflect currentSpaceOnly setting")
+    expect(snapshot.rightClickCloseInExpose == false, "Snapshot should reflect rightClickCloseInExpose setting")
 
     let s2 = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
     expect(s2.flipAction == .minimize, "Persisted flipAction should reload")
@@ -683,6 +686,7 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s2.fallbackToHideOnNonMinimizable == false, "Persisted fallback setting should reload")
     expect(s2.restoreAllMinimizedOnClick == false, "Persisted restoreAllMinimizedOnClick should reload")
     expect(s2.currentSpaceOnly == false, "Persisted currentSpaceOnly should reload")
+    expect(s2.rightClickCloseInExpose == false, "Persisted rightClickCloseInExpose should reload")
     expect(s2.hideStatusBarIcon == true, "Persisted hideStatusBarIcon should reload")
     expect(s2.showInDock == true, "Persisted showInDock should reload")
 
@@ -692,8 +696,88 @@ runTest("DockFlipSettings - Persistence, Snapshot & Reset") {
     expect(s2.fallbackToHideOnNonMinimizable == true, "Reset should restore fallback true")
     expect(s2.restoreAllMinimizedOnClick == true, "Reset should restore restoreAllMinimizedOnClick true")
     expect(s2.currentSpaceOnly == true, "Reset should restore currentSpaceOnly true")
+    expect(s2.rightClickCloseInExpose == true, "Reset should restore rightClickCloseInExpose true")
     expect(s2.hideStatusBarIcon == false, "Reset should restore hideStatusBarIcon false")
     expect(s2.showInDock == false, "Reset should restore showInDock false")
+}
+
+runTest("ExposeCloseGesture & SystemAppFlipper - Right-Click Window Close Rules") {
+    let thumb = CGRect(x: 100, y: 100, width: 350, height: 220)
+    expect(
+        ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: CGPoint(x: 200, y: 200),
+            upLocation: CGPoint(x: 208, y: 205),
+            thumbnailFrame: thumb,
+            pressDuration: 0.08,
+            hasModifiers: false
+        ),
+        "Clean right-click within jitter tolerance must confirm close"
+    )
+    expect(
+        ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: CGPoint(x: 150, y: 180),
+            upLocation: CGPoint(x: 260, y: 210),
+            thumbnailFrame: thumb,
+            pressDuration: 0.09,
+            hasModifiers: false
+        ),
+        "Fast sweeping right-click staying inside large thumbnail frame must confirm close"
+    )
+    expect(
+        !ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: CGPoint(x: 200, y: 200),
+            upLocation: CGPoint(x: 520, y: 200),
+            thumbnailFrame: thumb,
+            pressDuration: 0.12,
+            hasModifiers: false
+        ),
+        "Dragging outside thumbnail frame must cancel close"
+    )
+    expect(
+        !ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: CGPoint(x: 200, y: 200),
+            upLocation: CGPoint(x: 201, y: 200),
+            thumbnailFrame: thumb,
+            pressDuration: 0.70,
+            hasModifiers: false
+        ),
+        "Holding right-click longer than 0.65s must cancel close"
+    )
+    expect(
+        !ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: CGPoint(x: 200, y: 200),
+            upLocation: CGPoint(x: 200, y: 200),
+            thumbnailFrame: thumb,
+            pressDuration: 0.05,
+            hasModifiers: true
+        ),
+        "Right-click with modifiers must cancel close"
+    )
+    expect(
+        !ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: CGPoint(x: 200, y: 200),
+            upLocation: CGPoint(x: 230, y: 200),
+            thumbnailFrame: nil,
+            pressDuration: 0.05,
+            hasModifiers: false
+        ),
+        "Without thumbnail frame, moving past 14pt must cancel close"
+    )
+
+    let flipper = SystemAppFlipper()
+    expect((flipper as Any) is ExposeWindowClosing, "SystemAppFlipper must conform to ExposeWindowClosing")
+    expect(
+        flipper.prefetchCloseTarget(pid: 99999, windowID: 1234, shouldContinue: { false }) == nil,
+        "Cancelled close prefetch must abort immediately"
+    )
+    expect(
+        flipper.closeWindow(pid: 99999, windowID: 1234, prefetched: nil, shouldContinue: { false }) == false,
+        "Cancelled closeWindow must abort immediately"
+    )
+    expect(
+        flipper.closeWindow(pid: 0, windowID: 0, prefetched: nil, shouldContinue: { true }) == false,
+        "Invalid pid/windowID must return false safely"
+    )
 }
 
 // MARK: - 4. Shortcuts & Conflict Detection Tests

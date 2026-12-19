@@ -440,6 +440,107 @@ public extension BounceRecoverableAppFlipping {
     }
 }
 
+/// 调度中心（Mission Control）或应用程序窗口（App Exposé）中命中的可关闭窗口预览
+public struct ExposeWindowTarget: Equatable, Sendable {
+    public let windowID: CGWindowID
+    public let ownerPID: pid_t
+    public let frame: CGRect?
+
+    public init(windowID: CGWindowID, ownerPID: pid_t, frame: CGRect? = nil) {
+        self.windowID = windowID
+        self.ownerPID = ownerPID
+        self.frame = frame
+    }
+}
+
+/// 按下阶段只读预取的窗口关闭目标（抬起时 0ms 直发 AXPress，避免卡顿）
+public struct PrefetchedCloseWindow {
+    public let pid: pid_t
+    public let windowID: CGWindowID
+    internal let window: AXUIElement?
+    internal let closeButton: AXUIElement?
+
+    public init(pid: pid_t, windowID: CGWindowID) {
+        self.pid = pid
+        self.windowID = windowID
+        self.window = nil
+        self.closeButton = nil
+    }
+
+    internal init(pid: pid_t, windowID: CGWindowID, window: AXUIElement?, closeButton: AXUIElement?) {
+        self.pid = pid
+        self.windowID = windowID
+        self.window = window
+        self.closeButton = closeButton
+    }
+}
+
+/// 查询当前坐标是否命中调度中心或应用程序窗口中的某个窗口预览（可注入 Mock 进行单元测试）
+public protocol ExposeWindowInspecting: AnyObject {
+    func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget?
+}
+
+/// 支持按 CGWindowID 预取并直接关闭指定窗口的执行器协议
+public protocol ExposeWindowClosing: AnyObject {
+    func prefetchCloseTarget(
+        pid: pid_t,
+        windowID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedCloseWindow?
+
+    @discardableResult
+    func closeWindow(
+        pid: pid_t,
+        windowID: CGWindowID,
+        prefetched: PrefetchedCloseWindow?,
+        shouldContinue: () -> Bool
+    ) -> Bool
+}
+
+public extension ExposeWindowClosing {
+    func prefetchCloseTarget(
+        pid: pid_t,
+        windowID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedCloseWindow? {
+        nil
+    }
+}
+
+/// 调度中心 / 应用程序窗口右键关闭手势判定（纯逻辑，零 IPC）
+public enum ExposeCloseGesture {
+    /// 与 Dock 左键一致的基础抖动容差
+    public static let maxJitterDistancePt: CGFloat = 14.0
+    /// 超过该按住时长视为取消，避免误关窗口
+    public static let maxPressDurationSeconds: TimeInterval = 0.65
+    /// 同一窗口防重入冷却时间（不同窗口零延迟并行关闭）
+    public static let sameWindowCooldownSeconds: TimeInterval = 0.25
+
+    /// 抬起时判定本次右键点击是否应执行关闭：
+    /// - 移动 ≤ 14pt 直接确认；
+    /// - 快速扫过多个大尺寸预览窗时，只要抬起仍在同一窗口预览区域内（frame.contains）同样顺畅确认；
+    /// - 拖出预览窗区域或按住超 0.65s 则自然取消。
+    public static func shouldCloseOnRelease(
+        downLocation: CGPoint,
+        upLocation: CGPoint,
+        thumbnailFrame: CGRect?,
+        pressDuration: TimeInterval,
+        hasModifiers: Bool
+    ) -> Bool {
+        guard !hasModifiers else { return false }
+        guard pressDuration >= -0.05 && pressDuration <= maxPressDurationSeconds else { return false }
+        let dx = upLocation.x - downLocation.x
+        let dy = upLocation.y - downLocation.y
+        if (dx * dx + dy * dy) <= (maxJitterDistancePt * maxJitterDistancePt) {
+            return true
+        }
+        if let frame = thumbnailFrame, frame.width > 0, frame.height > 0 {
+            return frame.contains(upLocation)
+        }
+        return false
+    }
+}
+
 /// 从 Dock 读取应用位置，再用 WindowServer 判断当前可见性。无法确认应用身份时保留原生点击。
 public final class SystemDockItemInspector: DockItemInspecting {
     private static let dockBundleIdentifier = "com.apple.dock"
@@ -996,7 +1097,7 @@ public final class SystemDockItemInspector: DockItemInspecting {
 }
 
 /// 原生应用隐藏与最小化执行器（批量 AX 属性拉取 + 安全回退 + 菜单栏 ⌘M/⌥⌘M 兜底 + 批量还原最小化 + 本进程主线程直调 + 回弹修正）
-public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWindowRestoring {
+public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWindowRestoring, ExposeWindowClosing {
     /// 识别菜单项快捷键对应的最小化动作（用于自定义标题栏等非原生窗口的 AXMenuBar 兜底）
     public enum MenuMinimizeShortcutKind: Equatable, Sendable {
         /// ⌘M（最小化当前窗口）
@@ -2776,5 +2877,114 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         } catch {
             return .timedOut
         }
+    }
+
+    // MARK: - 调度中心 / 应用程序窗口右键直接关闭指定窗口
+
+    public func prefetchCloseTarget(
+        pid: pid_t,
+        windowID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> PrefetchedCloseWindow? {
+        guard pid > 0, windowID != 0, shouldContinue() else { return nil }
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: nil, closeButton: nil)
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
+            return nil
+        }
+
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, 0.25)
+
+        guard let targetWindow = findAXWindow(in: axApp, matching: windowID, shouldContinue: shouldContinue) else {
+            return nil
+        }
+        guard shouldContinue() else { return nil }
+
+        AXUIElementSetMessagingTimeout(targetWindow, 0.20)
+        var closeBtnRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(targetWindow, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
+              let btnRef = closeBtnRef,
+              CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let closeButton = btnRef as! AXUIElement
+        AXUIElementSetMessagingTimeout(closeButton, 0.20)
+
+        var enabledRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(closeButton, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+           (enabledRef as? NSNumber)?.boolValue == false {
+            return nil
+        }
+
+        return PrefetchedCloseWindow(pid: pid, windowID: windowID, window: targetWindow, closeButton: closeButton)
+    }
+
+    @discardableResult
+    public func closeWindow(
+        pid: pid_t,
+        windowID: CGWindowID,
+        prefetched: PrefetchedCloseWindow?,
+        shouldContinue: () -> Bool
+    ) -> Bool {
+        guard pid > 0, windowID != 0, shouldContinue() else { return false }
+
+        if pid == ProcessInfo.processInfo.processIdentifier {
+            DispatchQueue.main.async {
+                guard let nsApp = NSApp else { return }
+                if let win = nsApp.windows.first(where: { CGWindowID($0.windowNumber) == windowID }) {
+                    win.performClose(nil)
+                }
+            }
+            return true
+        }
+
+        let resolved: PrefetchedCloseWindow?
+        if let prefetched, prefetched.pid == pid, prefetched.windowID == windowID, prefetched.closeButton != nil {
+            resolved = prefetched
+        } else {
+            resolved = prefetchCloseTarget(pid: pid, windowID: windowID, shouldContinue: shouldContinue)
+        }
+        guard shouldContinue(), let closeButton = resolved?.closeButton else {
+            return false
+        }
+
+        AXUIElementSetMessagingTimeout(closeButton, 0.25)
+        let err = AXUIElementPerformAction(closeButton, kAXPressAction as CFString)
+        guard err == .success else { return false }
+
+        minimizedRegistry.removeRestored(pid: pid, windowIDs: [windowID])
+        return true
+    }
+
+    private func findAXWindow(
+        in axApp: AXUIElement,
+        matching targetWID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> AXUIElement? {
+        var windowsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+           let windows = windowsRef as? [AXUIElement] {
+            for window in windows {
+                guard shouldContinue() else { return nil }
+                if spaceResolver.windowID(for: window) == targetWID {
+                    return window
+                }
+            }
+        }
+        guard shouldContinue() else { return nil }
+        for fallbackAttr in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, fallbackAttr as CFString, &ref) == .success,
+               let winRef = ref,
+               CFGetTypeID(winRef) == AXUIElementGetTypeID() {
+                let win = winRef as! AXUIElement
+                if spaceResolver.windowID(for: win) == targetWID {
+                    return win
+                }
+            }
+        }
+        return nil
     }
 }

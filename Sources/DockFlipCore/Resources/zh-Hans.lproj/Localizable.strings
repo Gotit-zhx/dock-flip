@@ -119,6 +119,8 @@
 "behavior.current_space_only.subtitle" = "当前桌面没有窗口时，系统仍可能切换桌面。";
 "behavior.fallback_hide.title" = "无法最小化时隐藏应用";
 "behavior.fallback_hide.subtitle" = "普通窗口不支持最小化时，改为隐藏整个应用。";
+"behavior.expose_right_click_close.title" = "调度中心与应用程序窗口右键关闭窗口";
+"behavior.expose_right_click_close.subtitle" = "在调度中心或应用程序窗口中，右键点按窗口预览即可直接关闭对应窗口。";
 
 /* 通用设置页 */
 "general.language.title" = "界面语言";

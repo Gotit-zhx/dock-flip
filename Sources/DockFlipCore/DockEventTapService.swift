@@ -163,6 +163,7 @@ public final class DockEventTapService {
     private let inspector: DockItemInspecting
     private let flipper: AppFlipping
     private let decisionEngine: DockClickDecisionEngine
+    private let exposeInspector: ExposeWindowInspecting
 
     private let stateLock = UnfairLock()
     private let tapLifecycleLock = NSLock()
@@ -218,6 +219,78 @@ public final class DockEventTapService {
             return value
         }
     }
+
+    /// 调度中心 / 应用程序窗口右键预取容器：支持零阻塞异步衔接（普通点击 0ms 命中，极速轻点零重复 IPC）
+    private final class ExposePrefetchBox {
+        private let lock = UnfairLock()
+        private var cancelled = false
+        private var completed = false
+        private var storedValue: PrefetchedCloseWindow?
+        private var continuation: ((PrefetchedCloseWindow?) -> Void)?
+
+        var isCancelled: Bool {
+            lock.withLock { cancelled }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            storedValue = nil
+            continuation = nil
+            lock.unlock()
+        }
+
+        func complete(with value: PrefetchedCloseWindow?) {
+            let pendingContinuation: ((PrefetchedCloseWindow?) -> Void)?
+            lock.lock()
+            if cancelled {
+                pendingContinuation = nil
+            } else {
+                completed = true
+                storedValue = value
+                pendingContinuation = continuation
+                continuation = nil
+            }
+            lock.unlock()
+            pendingContinuation?(value)
+        }
+
+        func consume(_ body: @escaping (PrefetchedCloseWindow?) -> Void) {
+            let immediate: (ready: Bool, value: PrefetchedCloseWindow?)
+            lock.lock()
+            if cancelled {
+                immediate = (false, nil)
+            } else if completed {
+                let value = storedValue
+                storedValue = nil
+                immediate = (true, value)
+            } else {
+                continuation = body
+                immediate = (false, nil)
+            }
+            lock.unlock()
+            if immediate.ready {
+                body(immediate.value)
+            }
+        }
+    }
+
+    private struct PendingExposeClose {
+        let generation: UInt64
+        let downLocation: CGPoint
+        let downTime: TimeInterval
+        let pressTimeBound: TimeInterval
+        let eventNumber: Int64
+        let tapLocation: CGEventTapLocation
+        let target: ExposeWindowTarget
+        let prefetchBox: ExposePrefetchBox?
+    }
+
+    /// 调度中心 / 应用程序窗口右键关闭独立状态（与左键 Dock 状态完全隔离）
+    private var exposeCloseGeneration: UInt64 = 0
+    private var pendingExposeClose: PendingExposeClose?
+    private var inFlightExposeCloseWindowIDs: Set<CGWindowID> = []
+    private var lastExposeCloseTimeByWindowID: [CGWindowID: TimeInterval] = [:]
 
     /// 每次新的 leftMouseDown 递增，用于在新点击到来时立刻取消尚未执行的延迟收起或回弹校验
     private var flipGeneration: UInt64 = 0
@@ -357,11 +430,18 @@ public final class DockEventTapService {
 
     // 异步执行隐藏/最小化动作的专用队列
     private let actionQueue = DispatchQueue(label: "com.dockflip.action", qos: .userInteractive)
+    // 调度中心 / 应用程序窗口右键关闭专用并发队列（多窗连续右键并行关闭，不阻塞彼此也不影响左键队列）
+    private let exposeCloseQueue = DispatchQueue(
+        label: "com.dockflip.expose-close",
+        qos: .userInteractive,
+        attributes: .concurrent
+    )
 
     public var onAccessibilityRevoked: (() -> Void)?
     /// 系统禁用监听器或健康检查改变其可用状态时，在主线程通知界面。
     public var onHealthChanged: ((Bool) -> Void)?
     public var onAppFlipped: ((pid_t, FlipAction) -> Void)?
+    public var onExposeWindowClosed: ((pid_t, CGWindowID) -> Void)?
 
     public var isRunning: Bool {
         tapLifecycleLock.lock()
@@ -374,12 +454,14 @@ public final class DockEventTapService {
         settings: DockFlipSettings,
         inspector: DockItemInspecting = SystemDockItemInspector(),
         flipper: AppFlipping = SystemAppFlipper(),
-        decisionEngine: DockClickDecisionEngine = DockClickDecisionEngine()
+        decisionEngine: DockClickDecisionEngine = DockClickDecisionEngine(),
+        exposeInspector: ExposeWindowInspecting = SystemExposeWindowInspector()
     ) {
         self.settings = settings
         self.inspector = inspector
         self.flipper = flipper
         self.decisionEngine = decisionEngine
+        self.exposeInspector = exposeInspector
     }
 
     deinit {
@@ -421,6 +503,7 @@ public final class DockEventTapService {
 
     /// 明确由系统处理的跨桌面点击可继续。其余旧手势不能在新桌面重放或夺回焦点。
     public func recordActiveSpaceChanged() {
+        var cancelledExposeBox: ExposePrefetchBox?
         stateLock.lock()
         if pendingClick?.intent != .restoreOtherSpaceMRUMinimized {
             flipGeneration &+= 1
@@ -430,6 +513,8 @@ public final class DockEventTapService {
             pendingRestorePrefetch?.cancel()
             pendingMinimizePrefetch?.cancel()
         }
+        cancelledExposeBox = pendingExposeClose?.prefetchBox
+        pendingExposeClose = nil
         activeBatch = nil
         lastMinimizeBatch = nil
         recentRestore = nil
@@ -438,6 +523,7 @@ public final class DockEventTapService {
             restoreTargetPID = nil
         }
         stateLock.unlock()
+        cancelledExposeBox?.cancel()
     }
 
     /// 供 AppDelegate.applicationShouldHandleReopen 调用：当刚刚触发本应用自身收起时抑制紧随其后的 Dock reopen 回弹
@@ -570,9 +656,13 @@ public final class DockEventTapService {
         let staleRestoreBox = pendingRestorePrefetch
         let staleOtherSpaceRestoreBox = pendingOtherSpaceRestorePrefetch
         let staleMinimizeBox = pendingMinimizePrefetch
+        let staleExposeBox = pendingExposeClose?.prefetchBox
         pendingRestorePrefetch = nil
         pendingOtherSpaceRestorePrefetch = nil
         pendingMinimizePrefetch = nil
+        pendingExposeClose = nil
+        exposeCloseGeneration &+= 1
+        lastExposeCloseTimeByWindowID.removeAll(keepingCapacity: true)
         clearPendingClickLocked()
         // 已吞掉的按下仍需配对丢弃在途的抬起。若系统直接停掉监听，新按下会清除该标记。
         inFlightFlipPIDs.removeAll()
@@ -584,6 +674,7 @@ public final class DockEventTapService {
         staleRestoreBox?.cancel()
         staleOtherSpaceRestoreBox?.cancel()
         staleMinimizeBox?.cancel()
+        staleExposeBox?.cancel()
     }
 
     // MARK: - 独立高优先级 EventTap 线程
@@ -703,6 +794,8 @@ public final class DockEventTapService {
 
         let clickMask = (CGEventMask(1) << CGEventType.leftMouseDown.rawValue)
             | (CGEventMask(1) << CGEventType.leftMouseUp.rawValue)
+            | (CGEventMask(1) << CGEventType.rightMouseDown.rawValue)
+            | (CGEventMask(1) << CGEventType.rightMouseUp.rawValue)
         let dragMask = CGEventMask(1) << CGEventType.leftMouseDragged.rawValue
         let refcon = Unmanaged.passUnretained(self).toOpaque()
 
@@ -921,6 +1014,7 @@ public final class DockEventTapService {
 
     // 发生超时时系统可能已放行原始按下。不能再补按，或者吞掉后续真实松开。
     private func interruptPress() {
+        var cancelledExposeBox: ExposePrefetchBox?
         stateLock.lock()
         swallowedMouseDown = nil
         if pendingClick != nil {
@@ -931,7 +1025,10 @@ public final class DockEventTapService {
             pendingOtherSpaceRestorePrefetch?.cancel()
             pendingMinimizePrefetch?.cancel()
         }
+        cancelledExposeBox = pendingExposeClose?.prefetchBox
+        pendingExposeClose = nil
         stateLock.unlock()
+        cancelledExposeBox?.cancel()
     }
 
     private func clearPendingClickLocked() {
@@ -1001,6 +1098,15 @@ public final class DockEventTapService {
         if stateLock.withLock({ pressEvent.location == taps.location }) {
             interruptPress()
             setDragTracking(false)
+        } else {
+            var cancelledExposeBox: ExposePrefetchBox?
+            stateLock.lock()
+            if pendingExposeClose?.tapLocation == taps.location {
+                cancelledExposeBox = pendingExposeClose?.prefetchBox
+                pendingExposeClose = nil
+            }
+            stateLock.unlock()
+            cancelledExposeBox?.cancel()
         }
     }
 
@@ -1028,7 +1134,9 @@ public final class DockEventTapService {
             recoverClickTap(fallback: fallback)
             return Unmanaged.passUnretained(event)
         }
-        guard type == .leftMouseDown || type == .leftMouseUp else { return Unmanaged.passUnretained(event) }
+        let isLeft = (type == .leftMouseDown || type == .leftMouseUp)
+        let isRight = (type == .rightMouseDown || type == .rightMouseUp)
+        guard isLeft || isRight else { return Unmanaged.passUnretained(event) }
 
         let tag = event.getIntegerValueField(.eventSourceUserData)
         if tag == Self.syntheticEventMagicTag { return Unmanaged.passUnretained(event) }
@@ -1040,13 +1148,182 @@ public final class DockEventTapService {
             return swallowed ? nil : Unmanaged.passUnretained(event)
         }
         let location = fallback ? CGEventTapLocation.cgSessionEventTap : primaryTaps?.location ?? .cghidEventTap
-        let result = type == .leftMouseDown
-            ? handleLeftMouseDownEvent(event, from: location)
-            : handleLeftMouseUpEvent(event, proxy: proxy)
+        let result: Unmanaged<CGEvent>?
+        if isLeft {
+            result = type == .leftMouseDown
+                ? handleLeftMouseDownEvent(event, from: location)
+                : handleLeftMouseUpEvent(event, proxy: proxy)
+        } else {
+            result = type == .rightMouseDown
+                ? handleRightMouseDownEvent(event, from: location)
+                : handleRightMouseUpEvent(event)
+        }
         if location == .cghidEventTap {
             hidClicks.record(type, event: event, swallowed: result == nil)
         }
         return result
+    }
+
+    // MARK: - 调度中心 / 应用程序窗口右键直接关闭窗口
+
+    private func handleRightMouseDownEvent(_ event: CGEvent, from origin: CGEventTapLocation) -> Unmanaged<CGEvent>? {
+        let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
+
+        stateLock.lock()
+        let abandonedBox = pendingExposeClose?.prefetchBox
+        pendingExposeClose = nil
+        stateLock.unlock()
+        abandonedBox?.cancel()
+
+        guard !modified else { return Unmanaged.passUnretained(event) }
+        let config = settings.configSnapshot()
+        guard config.isEnabled, config.rightClickCloseInExpose, !isPaused(),
+              let closer = flipper as? ExposeWindowClosing else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let location = event.location
+        let received = monotonicUptimeSeconds()
+        let now = DockEventClock.seconds(event.timestamp, now: received)
+
+        var target: ExposeWindowTarget?
+        autoreleasepool {
+            target = exposeInspector.inspectExposeWindow(at: location)
+        }
+        guard let hit = target, hit.windowID != 0, hit.ownerPID > 0 else {
+            return Unmanaged.passUnretained(event)
+        }
+
+        let box = ExposePrefetchBox()
+        stateLock.lock()
+        guard !isPaused() else {
+            stateLock.unlock()
+            return Unmanaged.passUnretained(event)
+        }
+        exposeCloseGeneration &+= 1
+        let generation = exposeCloseGeneration
+        pendingExposeClose = PendingExposeClose(
+            generation: generation,
+            downLocation: location,
+            downTime: now,
+            pressTimeBound: min(now, received),
+            eventNumber: event.getIntegerValueField(.mouseEventNumber),
+            tapLocation: origin,
+            target: hit,
+            prefetchBox: box
+        )
+        stateLock.unlock()
+
+        // 按下阶段在独立并发队列只读预取目标窗口与 AXCloseButton，抬起瞬间 0ms 直发关闭
+        exposeCloseQueue.async {
+            autoreleasepool {
+                guard !box.isCancelled else { return }
+                let prefetched = closer.prefetchCloseTarget(
+                    pid: hit.ownerPID,
+                    windowID: hit.windowID
+                ) { !box.isCancelled }
+                box.complete(with: prefetched)
+            }
+        }
+
+        return nil
+    }
+
+    private func handleRightMouseUpEvent(_ event: CGEvent) -> Unmanaged<CGEvent>? {
+        // 极速快路径：非调度中心/应用程序窗口待关闭右键直接放行，零分配
+        stateLock.lock()
+        guard let pending = pendingExposeClose else {
+            stateLock.unlock()
+            return Unmanaged.passUnretained(event)
+        }
+        let releaseNumber = event.getIntegerValueField(.mouseEventNumber)
+        let numbered = pending.eventNumber != 0 && releaseNumber != 0
+        let now = eventTime(event)
+        let unrelated = (numbered && releaseNumber != pending.eventNumber)
+            || pending.pressTimeBound - now > DockClickDecisionEngine.clockTolerance(pending.pressTimeBound, now)
+        if unrelated {
+            stateLock.unlock()
+            return Unmanaged.passUnretained(event)
+        }
+        pendingExposeClose = nil
+
+        let upLocation = event.location
+        let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
+        let shouldClose = ExposeCloseGesture.shouldCloseOnRelease(
+            downLocation: pending.downLocation,
+            upLocation: upLocation,
+            thumbnailFrame: pending.target.frame,
+            pressDuration: now - pending.downTime,
+            hasModifiers: modified
+        )
+
+        let wid = pending.target.windowID
+        let pid = pending.target.ownerPID
+        var allowed = false
+        if shouldClose, !isPaused() {
+            let config = settings.configSnapshot()
+            if config.isEnabled, config.rightClickCloseInExpose {
+                let lastClose = lastExposeCloseTimeByWindowID[wid] ?? -.infinity
+                if !inFlightExposeCloseWindowIDs.contains(wid),
+                   now - lastClose >= ExposeCloseGesture.sameWindowCooldownSeconds {
+                    inFlightExposeCloseWindowIDs.insert(wid)
+                    if lastExposeCloseTimeByWindowID.count >= 32 {
+                        lastExposeCloseTimeByWindowID.removeAll(keepingCapacity: true)
+                    }
+                    lastExposeCloseTimeByWindowID[wid] = now
+                    allowed = true
+                }
+            }
+        }
+        stateLock.unlock()
+
+        guard allowed, let closer = flipper as? ExposeWindowClosing else {
+            pending.prefetchBox?.cancel()
+            return nil
+        }
+
+        let performClose: (PrefetchedCloseWindow?) -> Void = { [weak self] prefetched in
+            autoreleasepool {
+                guard let self else { return }
+                defer {
+                    self.stateLock.lock()
+                    self.inFlightExposeCloseWindowIDs.remove(wid)
+                    self.stateLock.unlock()
+                }
+                let current = self.settings.configSnapshot()
+                guard current.isEnabled, current.rightClickCloseInExpose, !self.isPaused() else {
+                    return
+                }
+                let closed = closer.closeWindow(
+                    pid: pid,
+                    windowID: wid,
+                    prefetched: prefetched
+                ) { [weak self] in
+                    guard let self else { return false }
+                    let cfg = self.settings.configSnapshot()
+                    return cfg.isEnabled && cfg.rightClickCloseInExpose && !self.isPaused()
+                }
+                if closed, let callback = self.onExposeWindowClosed {
+                    DispatchQueue.main.async {
+                        callback(pid, wid)
+                    }
+                }
+            }
+        }
+
+        if let box = pending.prefetchBox {
+            box.consume { [weak self] prefetched in
+                self?.exposeCloseQueue.async {
+                    performClose(prefetched)
+                }
+            }
+        } else {
+            exposeCloseQueue.async {
+                performClose(nil)
+            }
+        }
+
+        return nil
     }
 
     // 在任何 AX 查询前取时。长按定时器、激活通知和点击必须使用同一个时间基准。

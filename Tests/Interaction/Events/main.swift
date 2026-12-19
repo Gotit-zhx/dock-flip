@@ -1342,5 +1342,164 @@ run("R07 unrelated rule change keeps pending operation", expected: "restore-mana
     settings.setApplicationRule(for: second, behavior: .hide)
     tap.probe(.leftMouseUp)
 }
+
+// MARK: - Expose Right-Click Close Scenarios
+
+final class FakeExposeInspector: ExposeWindowInspecting {
+    var targets: [ExposeWindowTarget] = []
+    var calls = 0
+    func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget? {
+        calls += 1
+        return targets.first { $0.frame?.contains(point) ?? false }
+    }
+}
+
+final class FakeExposeFlipper: FakeFlipper, ExposeWindowClosing {
+    var prefetchedIDs: [CGWindowID] = []
+    var closedWindows: [(pid_t, CGWindowID, Bool)] = []
+    var closeDelay: TimeInterval = 0
+    private let exposeLock = NSLock()
+
+    func prefetchCloseTarget(pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool) -> PrefetchedCloseWindow? {
+        guard shouldContinue() else { return nil }
+        exposeLock.lock()
+        prefetchedIDs.append(windowID)
+        exposeLock.unlock()
+        return PrefetchedCloseWindow(pid: pid, windowID: windowID)
+    }
+
+    func closeWindow(pid: pid_t, windowID: CGWindowID, prefetched: PrefetchedCloseWindow?, shouldContinue: () -> Bool) -> Bool {
+        if closeDelay > 0 { Thread.sleep(forTimeInterval: closeDelay) }
+        guard shouldContinue() else { return false }
+        exposeLock.lock()
+        closedWindows.append((pid, windowID, prefetched?.windowID == windowID))
+        exposeLock.unlock()
+        record("close-\(pid)-\(windowID)")
+        return true
+    }
+}
+
+func runExpose(
+    _ title: String,
+    targets: [ExposeWindowTarget] = [ExposeWindowTarget(windowID: 501, ownerPID: 777, frame: CGRect(x: 100, y: 100, width: 320, height: 220))],
+    enabled: Bool = true,
+    expectedCloses: [(pid_t, CGWindowID)] = [],
+    expectedDelivery: [String]? = nil,
+    _ body: (DockEventTapService, FakeExposeInspector, FakeExposeFlipper) -> Void
+) {
+    timeline = []
+    settings.rightClickCloseInExpose = enabled
+    defer { settings.rightClickCloseInExpose = true }
+    let exposeInspector = FakeExposeInspector()
+    exposeInspector.targets = targets
+    let flipper = FakeExposeFlipper()
+    let tap = DockEventTapService(
+        settings: settings,
+        inspector: FakeInspector(),
+        flipper: flipper,
+        exposeInspector: exposeInspector
+    )
+    started = DispatchTime.now().uptimeNanoseconds
+    body(tap, exposeInspector, flipper)
+    tap.drain()
+    // Ensure async continuation completion has also drained
+    tap.drain()
+    let events = timeline.compactMap { $0.split(separator: " ").last.map(String.init) }
+    let delivered = events.filter { $0.hasPrefix("pass-") || $0.hasPrefix("replay-") }
+    let gotCloses = flipper.closedWindows.map { ($0.0, $0.1) }
+    let closeMatch = gotCloses.count == expectedCloses.count && zip(gotCloses, expectedCloses).allSatisfy { $0 == $1 }
+    let deliveryMatch = expectedDelivery == nil || delivered == expectedDelivery
+    compare(closeMatch && deliveryMatch, title, "closes=\(gotCloses) timeline=\(timeline.joined(separator: ", "))")
+    tap.stop()
+}
+
+runExpose("E01 right-click on Expose thumbnail swallows pair and closes window",
+          expectedCloses: [(777, 501)], expectedDelivery: []) { tap, _, flipper in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t, number: 11, y: 180)
+    tap.probe(.rightMouseUp, 204, at: t + 50_000_000, number: 11, y: 182)
+    tap.drain()
+    compare(flipper.prefetchedIDs == [501], "E01 prefetch ran on rightMouseDown")
+}
+
+runExpose("E02 right-click outside thumbnail passes through natively",
+          expectedCloses: [], expectedDelivery: ["pass-3", "pass-4"]) { tap, _, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 600, at: t, number: 12, y: 600)
+    tap.probe(.rightMouseUp, 600, at: t + 40_000_000, number: 12, y: 600)
+}
+
+runExpose("E03 disabled setting passes through with zero Expose lookups",
+          enabled: false, expectedCloses: [], expectedDelivery: ["pass-3", "pass-4"]) { tap, inspector, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t, number: 13, y: 180)
+    tap.probe(.rightMouseUp, 200, at: t + 40_000_000, number: 13, y: 180)
+    compare(inspector.calls == 0, "E03 disabled must not query Expose inspector")
+}
+
+runExpose("E04 modifier on rightMouseDown passes through natively",
+          expectedCloses: [], expectedDelivery: ["pass-3", "pass-4"]) { tap, inspector, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, flags: .maskCommand, at: t, number: 14, y: 180)
+    tap.probe(.rightMouseUp, 200, flags: .maskCommand, at: t + 40_000_000, number: 14, y: 180)
+    compare(inspector.calls == 0, "E04 modified right-click must skip Expose inspector")
+}
+
+runExpose("E05 dragging outside thumbnail cancels close cleanly",
+          expectedCloses: [], expectedDelivery: []) { tap, _, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t, number: 15, y: 180)
+    tap.probe(.rightMouseUp, 520, at: t + 80_000_000, number: 15, y: 180)
+}
+
+runExpose("E05 sweeping inside large thumbnail still closes smoothly",
+          expectedCloses: [(777, 501)], expectedDelivery: []) { tap, _, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 140, at: t, number: 16, y: 160)
+    tap.probe(.rightMouseUp, 260, at: t + 70_000_000, number: 16, y: 200)
+}
+
+runExpose("E06 long right-press > 0.65s cancels close cleanly",
+          expectedCloses: [], expectedDelivery: []) { tap, _, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t - 700_000_000, number: 17, y: 180)
+    tap.probe(.rightMouseUp, 200, at: t, number: 17, y: 180)
+}
+
+runExpose("E07 rapid right-clicks on two different thumbnails close both without delay; same window dedupes",
+          targets: [
+              ExposeWindowTarget(windowID: 501, ownerPID: 777, frame: CGRect(x: 100, y: 100, width: 300, height: 200)),
+              ExposeWindowTarget(windowID: 502, ownerPID: 888, frame: CGRect(x: 450, y: 100, width: 300, height: 200))
+          ],
+          expectedCloses: [(777, 501), (888, 502)], expectedDelivery: []) { tap, _, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t, number: 21, y: 180)
+    tap.probe(.rightMouseUp, 200, at: t + 30_000_000, number: 21, y: 180)
+    // Duplicate right-click on same window 501 within 250ms must dedupe
+    tap.probe(.rightMouseDown, 200, at: t + 60_000_000, number: 22, y: 180)
+    tap.probe(.rightMouseUp, 200, at: t + 90_000_000, number: 22, y: 180)
+    // Immediate right-click on different window 502 must succeed immediately
+    tap.probe(.rightMouseDown, 550, at: t + 110_000_000, number: 23, y: 180)
+    tap.probe(.rightMouseUp, 550, at: t + 140_000_000, number: 23, y: 180)
+}
+
+runExpose("E08 HID and Session duplicate right-click copies share one close",
+          expectedCloses: [(777, 501)], expectedDelivery: []) { tap, inspector, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t, number: 31, y: 180)
+    tap.probe(.rightMouseDown, 200, at: t, number: 31, y: 180, session: true)
+    tap.probe(.rightMouseUp, 200, at: t + 40_000_000, number: 31, y: 180)
+    tap.probe(.rightMouseUp, 200, at: t + 40_000_000, number: 31, y: 180, session: true)
+    compare(inspector.calls == 1, "E08 Session copy must not re-inspect")
+}
+
+runExpose("E09 Space change during right-press cancels pending close",
+          expectedCloses: [], expectedDelivery: ["pass-4"]) { tap, _, _ in
+    let t = DispatchTime.now().uptimeNanoseconds
+    tap.probe(.rightMouseDown, 200, at: t, number: 41, y: 180)
+    tap.recordActiveSpaceChanged()
+    tap.probe(.rightMouseUp, 200, at: t + 40_000_000, number: 41, y: 180)
+}
+
 defaults.removePersistentDomain(forName: name)
 finish()

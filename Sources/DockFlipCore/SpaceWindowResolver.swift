@@ -330,6 +330,13 @@ public struct WindowServerSpaceScan: Equatable, Sendable {
     public let hasWindowOnOtherSpace: Bool
 }
 
+/// WindowServer 单点命中窗口信息（用于 25µs 级快速判定是否处于调度中心/应用程序窗口覆盖层）
+public struct WindowHitInfo: Equatable, Sendable {
+    public let windowID: CGWindowID
+    public let ownerPID: pid_t
+    public let level: Int32
+}
+
 /// macOS 桌面（Space）与窗口归属解析器（动态解析 SkyLight / ApplicationServices 符号，零强链接、零泄漏）
 public final class SpaceWindowResolver {
     public static let shared = SpaceWindowResolver()
@@ -348,6 +355,14 @@ public final class SpaceWindowResolver {
     private typealias GetProcessForPIDFn = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
     private typealias SetFrontProcessWithOptionsFn = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, CGWindowID, UInt32) -> CGError
     private typealias PostEventRecordToFn = @convention(c) (UnsafeMutablePointer<ProcessSerialNumber>, UnsafeMutablePointer<UInt8>) -> CGError
+    private typealias FindWindowAndOwnerFn = @convention(c) (
+        Int32, Int32, Int32, Int32,
+        UnsafeMutablePointer<CGPoint>, UnsafeMutablePointer<CGPoint>,
+        UnsafeMutablePointer<CGWindowID>, UnsafeMutablePointer<Int32>
+    ) -> CGError
+    private typealias GetWindowOwnerFn = @convention(c) (Int32, CGWindowID, UnsafeMutablePointer<Int32>) -> CGError
+    private typealias ConnectionGetPIDFn = @convention(c) (Int32, UnsafeMutablePointer<pid_t>) -> CGError
+    private typealias GetWindowLevelFn = @convention(c) (Int32, CGWindowID, UnsafeMutablePointer<Int32>) -> CGError
 
     private struct DynamicSymbols {
         let axGetWindow: AXUIElementGetWindowFn?
@@ -358,6 +373,10 @@ public final class SpaceWindowResolver {
         let getProcessForPID: GetProcessForPIDFn?
         let setFrontProcessWithOptions: SetFrontProcessWithOptionsFn?
         let postEventRecordTo: PostEventRecordToFn?
+        let findWindowAndOwner: FindWindowAndOwnerFn?
+        let getWindowOwner: GetWindowOwnerFn?
+        let connectionGetPID: ConnectionGetPIDFn?
+        let getWindowLevel: GetWindowLevelFn?
 
         static let loaded: DynamicSymbols = {
             let appServices = dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_LAZY)
@@ -381,7 +400,11 @@ public final class SpaceWindowResolver {
                 getActiveSpace: resolve(skyLight, ["SLSGetActiveSpace", "CGSGetActiveSpace"], as: GetActiveSpaceFn.self),
                 getProcessForPID: resolve(appServices, ["GetProcessForPID"], as: GetProcessForPIDFn.self),
                 setFrontProcessWithOptions: resolve(skyLight, ["_SLPSSetFrontProcessWithOptions"], as: SetFrontProcessWithOptionsFn.self),
-                postEventRecordTo: resolve(skyLight, ["SLPSPostEventRecordTo"], as: PostEventRecordToFn.self)
+                postEventRecordTo: resolve(skyLight, ["SLPSPostEventRecordTo"], as: PostEventRecordToFn.self),
+                findWindowAndOwner: resolve(skyLight, ["SLSFindWindowAndOwner", "CGSFindWindowAndOwner"], as: FindWindowAndOwnerFn.self),
+                getWindowOwner: resolve(skyLight, ["SLSGetWindowOwner", "CGSGetWindowOwner"], as: GetWindowOwnerFn.self),
+                connectionGetPID: resolve(skyLight, ["SLSConnectionGetPID", "CGSConnectionGetPID"], as: ConnectionGetPIDFn.self),
+                getWindowLevel: resolve(skyLight, ["SLSGetWindowLevel", "CGSGetWindowLevel"], as: GetWindowLevelFn.self)
             )
         }()
     }
@@ -695,6 +718,58 @@ public final class SpaceWindowResolver {
             hasOffScreenWindowOnActiveSpace: hasOffScreenOnActive,
             hasWindowOnOtherSpace: hasOnOther
         )
+    }
+
+    // MARK: - WindowServer 极速点命中与窗口归属查询（调度中心 / 应用程序窗口）
+
+    /// 查询屏幕坐标下最顶层窗口的编号、归属进程与层级（约 25µs，零 AX IPC）
+    public func hitTestWindow(at point: CGPoint) -> WindowHitInfo? {
+        guard let mainConn = symbols.mainConnectionID,
+              let findWin = symbols.findWindowAndOwner,
+              let connGetPID = symbols.connectionGetPID else {
+            return nil
+        }
+        let cid = mainConn()
+        var screenPt = point
+        var windowPt = CGPoint.zero
+        var wid: CGWindowID = 0
+        var ownerCID: Int32 = 0
+        guard findWin(cid, 0, 1, 0, &screenPt, &windowPt, &wid, &ownerCID) == .success, wid != 0 else {
+            return nil
+        }
+        var pid: pid_t = 0
+        guard connGetPID(ownerCID, &pid) == .success, pid > 0 else {
+            return nil
+        }
+        var level: Int32 = 0
+        if let getLevel = symbols.getWindowLevel {
+            _ = getLevel(cid, wid, &level)
+        }
+        return WindowHitInfo(windowID: wid, ownerPID: pid, level: level)
+    }
+
+    /// 根据 CGWindowID 解析所属进程 PID（优先 20µs SkyLight 直查，不可用时回退 CGWindowList）
+    public func ownerPID(forWindowID windowID: CGWindowID) -> pid_t? {
+        guard windowID != 0 else { return nil }
+        if let mainConn = symbols.mainConnectionID,
+           let getOwner = symbols.getWindowOwner,
+           let connGetPID = symbols.connectionGetPID {
+            let cid = mainConn()
+            var ownerCID: Int32 = 0
+            if getOwner(cid, windowID, &ownerCID) == .success {
+                var pid: pid_t = 0
+                if connGetPID(ownerCID, &pid) == .success, pid > 0 {
+                    return pid
+                }
+            }
+        }
+        if let list = CGWindowListCopyWindowInfo([.optionIncludingWindow], windowID) as? [NSDictionary],
+           let first = list.first,
+           let pid = first.object(forKey: kCGWindowOwnerPID) as? pid_t,
+           pid > 0 {
+            return pid
+        }
+        return nil
     }
 
     // MARK: - 仅聚焦当前桌面指定窗口（不触发 macOS 全局跨桌面 auto-swoosh）

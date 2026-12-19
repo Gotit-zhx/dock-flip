@@ -137,6 +137,7 @@ public struct DockFlipConfig: Equatable, Sendable {
     public var fallbackToHideOnNonMinimizable: Bool
     public var restoreAllMinimizedOnClick: Bool
     public var currentSpaceOnly: Bool
+    public var rightClickCloseInExpose: Bool
     public private(set) var managedOnly = false
     private var behaviors: [String: ApplicationBehavior] = [:]
     private(set) var hasMinimizeOverrides = false
@@ -181,6 +182,7 @@ public struct DockFlipConfig: Equatable, Sendable {
         fallbackToHideOnNonMinimizable: Bool = true,
         restoreAllMinimizedOnClick: Bool = true,
         currentSpaceOnly: Bool = true,
+        rightClickCloseInExpose: Bool = true,
         applicationRules: [ApplicationRule] = []
     ) {
         self.isEnabled = isEnabled
@@ -189,6 +191,7 @@ public struct DockFlipConfig: Equatable, Sendable {
         self.fallbackToHideOnNonMinimizable = fallbackToHideOnNonMinimizable
         self.restoreAllMinimizedOnClick = restoreAllMinimizedOnClick
         self.currentSpaceOnly = currentSpaceOnly
+        self.rightClickCloseInExpose = rightClickCloseInExpose
         for rule in applicationRules { behaviors[ApplicationRule.lookupPath(rule.path)] = rule.behavior }
         hasMinimizeOverrides = behaviors.values.contains { $0 != .system && $0 != .hide }
     }
@@ -204,6 +207,7 @@ public final class DockFlipSettings: ObservableObject {
         static let fallbackToHideOnNonMinimizable = "dockflip.fallbackToHideOnNonMinimizable"
         static let restoreAllMinimizedOnClick = "dockflip.restoreAllMinimizedOnClick"
         static let currentSpaceOnly = "dockflip.currentSpaceOnly"
+        static let rightClickCloseInExpose = "dockflip.rightClickCloseInExpose"
         static let hideStatusBarIcon = "dockflip.hideStatusBarIcon"
         static let showInDock = "dockflip.showInDock"
         static let appLanguage = "dockflip.appLanguage"
@@ -290,6 +294,13 @@ public final class DockFlipSettings: ObservableObject {
         }
     }
 
+    @Published public var rightClickCloseInExpose: Bool {
+        didSet {
+            defaults.set(rightClickCloseInExpose, forKey: Keys.rightClickCloseInExpose)
+            syncSnapshot()
+        }
+    }
+
     @Published public var hideStatusBarIcon: Bool {
         didSet {
             defaults.set(hideStatusBarIcon, forKey: Keys.hideStatusBarIcon)
@@ -353,6 +364,7 @@ public final class DockFlipSettings: ObservableObject {
         let initialFallback = userDefaults.object(forKey: Keys.fallbackToHideOnNonMinimizable) as? Bool ?? true
         let initialRestoreAllMinimized = userDefaults.object(forKey: Keys.restoreAllMinimizedOnClick) as? Bool ?? true
         let initialCurrentSpaceOnly = userDefaults.object(forKey: Keys.currentSpaceOnly) as? Bool ?? true
+        let initialRightClickCloseInExpose = userDefaults.object(forKey: Keys.rightClickCloseInExpose) as? Bool ?? true
         let initialHideStatusBarIcon = userDefaults.object(forKey: Keys.hideStatusBarIcon) as? Bool ?? false
         let initialShowInDock = userDefaults.object(forKey: Keys.showInDock) as? Bool ?? false
         let initialAppLanguage = L10n.normalizedAppLanguageSetting(userDefaults.string(forKey: Keys.appLanguage))
@@ -371,6 +383,7 @@ public final class DockFlipSettings: ObservableObject {
             fallbackToHideOnNonMinimizable: initialFallback,
             restoreAllMinimizedOnClick: initialRestoreAllMinimized,
             currentSpaceOnly: initialCurrentSpaceOnly,
+            rightClickCloseInExpose: initialRightClickCloseInExpose,
             applicationRules: initialRules
         )
 
@@ -382,6 +395,7 @@ public final class DockFlipSettings: ObservableObject {
         self.fallbackToHideOnNonMinimizable = initialConfig.fallbackToHideOnNonMinimizable
         self.restoreAllMinimizedOnClick = initialConfig.restoreAllMinimizedOnClick
         self.currentSpaceOnly = initialConfig.currentSpaceOnly
+        self.rightClickCloseInExpose = initialConfig.rightClickCloseInExpose
         self.hideStatusBarIcon = initialHideStatusBarIcon
         self.showInDock = initialShowInDock
         self.appLanguage = initialAppLanguage
@@ -436,6 +450,7 @@ public final class DockFlipSettings: ObservableObject {
         fallbackToHideOnNonMinimizable = defaultsConfig.fallbackToHideOnNonMinimizable
         restoreAllMinimizedOnClick = defaultsConfig.restoreAllMinimizedOnClick
         currentSpaceOnly = defaultsConfig.currentSpaceOnly
+        rightClickCloseInExpose = defaultsConfig.rightClickCloseInExpose
         hideStatusBarIcon = false
         showInDock = false
         appLanguage = L10n.systemLanguageOption
@@ -453,6 +468,7 @@ public final class DockFlipSettings: ObservableObject {
             fallbackToHideOnNonMinimizable: fallbackToHideOnNonMinimizable,
             restoreAllMinimizedOnClick: restoreAllMinimizedOnClick,
             currentSpaceOnly: currentSpaceOnly,
+            rightClickCloseInExpose: rightClickCloseInExpose,
             applicationRules: applicationRules
         )
         os_unfair_lock_lock(&snapshotLock)

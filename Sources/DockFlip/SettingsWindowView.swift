@@ -437,6 +437,14 @@ struct SettingsWindowView: View {
                 .transition(transition)
             }
         }
+        Section {
+            settingsToggleRow(
+                symbol: "xmark.rectangle",
+                title: L10n.string("behavior.expose_right_click_close.title"),
+                hint: L10n.string("behavior.expose_right_click_close.subtitle"),
+                isOn: $settings.rightClickCloseInExpose
+            )
+        }
     }
 
     @ViewBuilder private var minimizeOptions: some View {

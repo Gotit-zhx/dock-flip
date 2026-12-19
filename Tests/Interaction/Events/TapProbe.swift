@@ -137,6 +137,9 @@ extension DockEventTapService {
         defer { stateLock.unlock() }
         return longPressTimer != nil
     }
-    func drain() { actionQueue.sync {} }
+    func drain() {
+        actionQueue.sync {}
+        exposeCloseQueue.sync(flags: .barrier) {}
+    }
     func blockPrefetch(_ sem: DispatchSemaphore) { actionQueue.async { sem.wait() } }
 }

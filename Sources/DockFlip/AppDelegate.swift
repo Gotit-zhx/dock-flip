@@ -985,7 +985,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         let lines = [
             "DockFlip \(version) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "AccessibilityTrusted: \(isAccessibilityTrusted), EventTapRunning: \(isEventTapRunning)",
-            "Enabled: \(config.isEnabled), Action: \(config.flipAction.rawValue), Scope: \(config.minimizeScope.rawValue), CurrentSpaceOnly: \(config.currentSpaceOnly)",
+            "Enabled: \(config.isEnabled), Action: \(config.flipAction.rawValue), Scope: \(config.minimizeScope.rawValue), CurrentSpaceOnly: \(config.currentSpaceOnly), ExposeRightClickClose: \(config.rightClickCloseInExpose)",
             "RulesCount: \(settings.applicationRules.count)",
             "DockOrientation: \(orientation.rawValue), DockZones: \(zones.count), Screens: \(NSScreen.screens.count)"
         ]

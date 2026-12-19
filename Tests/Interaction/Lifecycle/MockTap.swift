@@ -33,7 +33,10 @@ public enum MockTap {
     ) -> CFMachPort? {
         precondition(place == .headInsertEventTap && options == .defaultTap)
         let dragMask = CGEventMask(1) << CGEventType.leftMouseDragged.rawValue
-        let clickMask = CGEventMask(1) << CGEventType.leftMouseDown.rawValue | CGEventMask(1) << CGEventType.leftMouseUp.rawValue
+        let clickMask = (CGEventMask(1) << CGEventType.leftMouseDown.rawValue)
+            | (CGEventMask(1) << CGEventType.leftMouseUp.rawValue)
+            | (CGEventMask(1) << CGEventType.rightMouseDown.rawValue)
+            | (CGEventMask(1) << CGEventType.rightMouseUp.rawValue)
         precondition(eventsOfInterest == dragMask || eventsOfInterest == clickMask)
         if tap == refusedLayer { return nil }
         if eventsOfInterest == dragMask && (!acceptsDrag || tap == refusedDragLayer) { return nil }
