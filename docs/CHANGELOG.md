@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.3.4
+
+修复调度中心跨桌面拖动窗口后，右键点按当前桌面的预览可能误关已移走窗口的问题。DockFlip 现在会核对窗口所属的桌面。若多个预览重叠且无法确定点中了哪个窗口，DockFlip 会取消本次关闭。
+
+Fixed a Mission Control issue where right-clicking a preview could close a window you had moved to another Space. DockFlip now checks which Space the window belongs to and skips the close request if it cannot tell which overlapping preview you clicked.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.3.3
 
 - 修复设置窗口因隐藏页面的尺寸变化而丢失手动高度的问题。原页面重新显示后，窗口会继续随内容缩放。
