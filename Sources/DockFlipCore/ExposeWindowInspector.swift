@@ -94,6 +94,12 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
         return inspectHost(primaryHost, at: point, before: lastStart, wmPID: wmPID, dockPID: dockPID)
     }
 
+    /// 启动监听后在后台预热 WindowManager / Dock 进程句柄，避免首次进入调度中心时的冷握手开销
+    public func warmUpHostCache() {
+        _ = resolvedAXElement(for: .windowManager)
+        _ = resolvedAXElement(for: .dock)
+    }
+
     /// 供后台线程在切换桌面后调用：若当前正处于调度中心或应用程序窗口，返回当前屏上可见预览窗列表以预热 AX 连接
     public func enumerateVisibleExposeTargets() -> [ExposeWindowTarget] {
         let wmPID = currentPID(for: .windowManager)
@@ -191,10 +197,17 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
                 if id.hasPrefix("mc.spaces") {
                     return nil
                 }
-                // WindowManager 上命中根容器本身说明点在空白背景上，直接返回 nil（绝不跑 67ms CGWindowList 扫描）
+                // WindowManager 上命中根容器本身（如切桌面动画帧或底部应用图标徽标处）时，
+                // 直接在根容器子元素中按几何区域做 ~0.25ms 兜底匹配（零 CGWindowList 扫描；真正空白背景仍返回 nil）。
                 if host == .windowManager,
                    (id == "mc.display" || id == "appexpose.display") {
-                    return nil
+                    return matchWindowManagerChild(
+                        in: current,
+                        at: point,
+                        before: lastStart,
+                        wmPID: wmPID,
+                        dockPID: dockPID
+                    )
                 }
                 if host == .dock,
                    (id == "mc.display" || id == "mc.windows" || id == "appexpose.display" || id.hasPrefix("appexpose.")) {
@@ -236,6 +249,37 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting {
             return matched
         }
 
+        return nil
+    }
+
+    /// 当 `AXUIElementCopyElementAtPosition` 在动画过渡帧或应用图标徽标上落到 `mc.display` / `appexpose.display` 时，
+    /// 仅遍历带 `"wid"` 的直接缩略图子元素做精确矩形命中（自动跳过空间栏 `mc.spaces`，绝不调用 67ms `CGWindowList`）。
+    private func matchWindowManagerChild(
+        in displayContainer: AXUIElement,
+        at point: CGPoint,
+        before lastStart: DispatchTime,
+        wmPID: pid_t,
+        dockPID: pid_t
+    ) -> ExposeWindowTarget? {
+        guard .now() < lastStart else { return nil }
+        var kidsRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(displayContainer, kAXChildrenAttribute as CFString, &kidsRef) == .success,
+              let kids = kidsRef as? [AXUIElement] else {
+            return nil
+        }
+        for kid in kids {
+            guard .now() < lastStart else { return nil }
+            AXUIElementSetMessagingTimeout(kid, Self.axMessagingTimeout)
+            let snap = fetchElementSnapshot(kid)
+            guard let wid = snap.windowID, wid != 0,
+                  let frame = snap.frame,
+                  frame.contains(point),
+                  let ownerPID = spaceResolver.ownerPID(forWindowID: wid),
+                  ownerPID > 0, ownerPID != wmPID, ownerPID != dockPID else {
+                continue
+            }
+            return ExposeWindowTarget(windowID: wid, ownerPID: ownerPID, frame: frame)
+        }
         return nil
     }
 

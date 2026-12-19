@@ -74,7 +74,7 @@ extension AppDelegate {
                 && items[1].isSeparatorItem && items[2...4].map(\.title) == modes.map(\.title)
                 && matches(items[5], L10n.string("rules.manage"), SettingsTab.rules.symbol, #selector(menuOpenRules))
                 && items[6].isSeparatorItem
-                && matches(items[7], L10n.string("menu.expose_right_click_close"), "xmark.rectangle", #selector(menuToggleExposeRightClickClose))
+                && matches(items[7], L10n.string("menu.expose_right_click_close"), "xmark.circle", #selector(menuToggleExposeRightClickClose))
                 && items[7].state == .on
                 && items[8].isSeparatorItem
                 && matches(items[9], L10n.string("menu.settings"), "gearshape", #selector(menuOpenSettingsWindow), ",")

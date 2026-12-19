@@ -439,9 +439,9 @@ struct SettingsWindowView: View {
         }
         Section(L10n.string("behavior.expose_section.title")) {
             settingsToggleRow(
-                symbol: "xmark.rectangle",
+                symbol: "xmark.circle",
                 title: L10n.string("behavior.expose_right_click_close.title"),
-                subtitle: L10n.string("behavior.expose_right_click_close.subtitle"),
+                hint: L10n.string("behavior.expose_right_click_close.subtitle"),
                 isOn: $settings.rightClickCloseInExpose
             )
         }

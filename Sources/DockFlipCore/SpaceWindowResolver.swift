@@ -348,6 +348,7 @@ public final class SpaceWindowResolver {
     private static let minimumWindowDimension: CGFloat = 40.0
 
     private typealias AXUIElementGetWindowFn = @convention(c) (AXUIElement, UnsafeMutablePointer<CGWindowID>) -> AXError
+    private typealias AXUIElementCreateWithRemoteTokenFn = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
     private typealias MainConnectionIDFn = @convention(c) () -> Int32
     private typealias CopyManagedDisplaySpacesFn = @convention(c) (Int32) -> Unmanaged<CFArray>?
     private typealias CopySpacesForWindowsFn = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
@@ -366,6 +367,7 @@ public final class SpaceWindowResolver {
 
     private struct DynamicSymbols {
         let axGetWindow: AXUIElementGetWindowFn?
+        let axCreateWithRemoteToken: AXUIElementCreateWithRemoteTokenFn?
         let mainConnectionID: MainConnectionIDFn?
         let copyManagedDisplaySpaces: CopyManagedDisplaySpacesFn?
         let copySpacesForWindows: CopySpacesForWindowsFn?
@@ -394,6 +396,7 @@ public final class SpaceWindowResolver {
 
             return DynamicSymbols(
                 axGetWindow: resolve(appServices, ["_AXUIElementGetWindow"], as: AXUIElementGetWindowFn.self),
+                axCreateWithRemoteToken: resolve(appServices, ["_AXUIElementCreateWithRemoteToken"], as: AXUIElementCreateWithRemoteTokenFn.self),
                 mainConnectionID: resolve(skyLight, ["SLSMainConnectionID", "CGSMainConnectionID"], as: MainConnectionIDFn.self),
                 copyManagedDisplaySpaces: resolve(skyLight, ["SLSCopyManagedDisplaySpaces", "CGSCopyManagedDisplaySpaces"], as: CopyManagedDisplaySpacesFn.self),
                 copySpacesForWindows: resolve(skyLight, ["SLSCopySpacesForWindows", "CGSCopySpacesForWindows"], as: CopySpacesForWindowsFn.self),
@@ -768,6 +771,61 @@ public final class SpaceWindowResolver {
            let pid = first.object(forKey: kCGWindowOwnerPID) as? pid_t,
            pid > 0 {
             return pid
+        }
+        return nil
+    }
+
+    /// 跨桌面 / 桌面切换过渡期窗口解析：
+    /// 当 macOS `kAXWindowsAttribute` 尚未把刚切换桌面的窗口暴露出来（返回空数组）时，
+    /// 直接通过 `_AXUIElementCreateWithRemoteToken` 按 `(pid, windowID)` 定位目标窗口的 `AXUIElement`（约 1–25ms）。
+    public func findWindowViaRemoteToken(
+        pid: pid_t,
+        windowID targetWID: CGWindowID,
+        shouldContinue: () -> Bool
+    ) -> AXUIElement? {
+        guard pid > 0, targetWID != 0,
+              let createWithToken = symbols.axCreateWithRemoteToken,
+              let getWindow = symbols.axGetWindow else {
+            return nil
+        }
+
+        // 20 字节 Cocoa AX Remote Token: [pid: Int32, 0: Int32, "coco" (0x636f636f): Int32, elementID: UInt64]
+        var token = Data(count: 20)
+        token.withUnsafeMutableBytes { buf in
+            buf.storeBytes(of: pid, toByteOffset: 0, as: Int32.self)
+            buf.storeBytes(of: Int32(0), toByteOffset: 4, as: Int32.self)
+            buf.storeBytes(of: Int32(0x636f636f), toByteOffset: 8, as: Int32.self)
+        }
+
+        let deadline = DispatchTime.now() + 0.12
+        for elementID in UInt64(0)..<UInt64(2500) {
+            if (elementID & 31) == 0 {
+                guard shouldContinue(), .now() < deadline else { return nil }
+            }
+            token.withUnsafeMutableBytes { buf in
+                buf.storeBytes(of: elementID, toByteOffset: 12, as: UInt64.self)
+            }
+            guard let el = createWithToken(token as CFData)?.takeRetainedValue() else { continue }
+            var wid: CGWindowID = 0
+            guard getWindow(el, &wid) == .success, wid == targetWID else { continue }
+
+            AXUIElementSetMessagingTimeout(el, 0.15)
+            // 命中的可能是 AXWindow 本身，也可能是窗口内的子元素（如 AXGroup）；若为子元素则取其 AXWindow
+            var closeBtnRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
+               closeBtnRef != nil {
+                return el
+            }
+            var winRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(el, kAXWindowAttribute as CFString, &winRef) == .success,
+               let candidateRef = winRef,
+               CFGetTypeID(candidateRef) == AXUIElementGetTypeID() {
+                let candidate = candidateRef as! AXUIElement
+                var candidateWID: CGWindowID = 0
+                if getWindow(candidate, &candidateWID) == .success, candidateWID == targetWID {
+                    return candidate
+                }
+            }
         }
         return nil
     }

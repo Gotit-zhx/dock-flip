@@ -479,10 +479,12 @@ public struct PrefetchedCloseWindow {
 public protocol ExposeWindowInspecting: AnyObject {
     func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget?
     func enumerateVisibleExposeTargets() -> [ExposeWindowTarget]
+    func warmUpHostCache()
 }
 
 public extension ExposeWindowInspecting {
     func enumerateVisibleExposeTargets() -> [ExposeWindowTarget] { [] }
+    func warmUpHostCache() {}
 }
 
 /// 支持按 CGWindowID 预取、预热并直接关闭指定窗口的执行器协议
@@ -2956,31 +2958,45 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
             guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return }
             let axApp = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(axApp, 0.18)
+            var remaining = wantedWIDs
             var windowsRef: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-                  let windows = windowsRef as? [AXUIElement] else {
-                return
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
+               let windows = windowsRef as? [AXUIElement] {
+                for window in windows {
+                    guard shouldContinue() else { return }
+                    guard let wid = spaceResolver.windowID(for: window), remaining.remove(wid) != nil else { continue }
+                    if let btn = extractEnabledCloseButton(from: window, timeout: 0.15) {
+                        storeCachedCloseButton(btn, for: wid, pid: pid)
+                    }
+                }
             }
-            for window in windows {
+            // 切桌面瞬间 kAXWindows 可能仍未返回新桌面窗口，直接经跨桌面 remote token 预热
+            for wid in remaining {
                 guard shouldContinue() else { return }
-                guard let wid = spaceResolver.windowID(for: window), wantedWIDs.contains(wid) else { continue }
-                AXUIElementSetMessagingTimeout(window, 0.15)
-                var closeBtnRef: CFTypeRef?
-                guard AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
-                      let btnRef = closeBtnRef,
-                      CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
-                    continue
+                if let window = spaceResolver.findWindowViaRemoteToken(pid: pid, windowID: wid, shouldContinue: shouldContinue),
+                   let btn = extractEnabledCloseButton(from: window, timeout: 0.15) {
+                    storeCachedCloseButton(btn, for: wid, pid: pid)
                 }
-                let closeButton = btnRef as! AXUIElement
-                AXUIElementSetMessagingTimeout(closeButton, 0.15)
-                var enabledRef: CFTypeRef?
-                if AXUIElementCopyAttributeValue(closeButton, kAXEnabledAttribute as CFString, &enabledRef) == .success,
-                   (enabledRef as? NSNumber)?.boolValue == false {
-                    continue
-                }
-                storeCachedCloseButton(closeButton, for: wid, pid: pid)
             }
         }
+    }
+
+    private func extractEnabledCloseButton(from window: AXUIElement, timeout: Float) -> AXUIElement? {
+        AXUIElementSetMessagingTimeout(window, timeout)
+        var closeBtnRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
+              let btnRef = closeBtnRef,
+              CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+        let closeButton = btnRef as! AXUIElement
+        AXUIElementSetMessagingTimeout(closeButton, timeout)
+        var enabledRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(closeButton, kAXEnabledAttribute as CFString, &enabledRef) == .success,
+           (enabledRef as? NSNumber)?.boolValue == false {
+            return nil
+        }
+        return closeButton
     }
 
     public func prefetchCloseTarget(
@@ -3002,24 +3018,10 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, 0.25)
 
-        guard let targetWindow = findAXWindow(in: axApp, matching: windowID, shouldContinue: shouldContinue) else {
+        guard let targetWindow = findAXWindow(in: axApp, pid: pid, matching: windowID, shouldContinue: shouldContinue) else {
             return nil
         }
-        guard shouldContinue() else { return nil }
-
-        AXUIElementSetMessagingTimeout(targetWindow, 0.20)
-        var closeBtnRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(targetWindow, kAXCloseButtonAttribute as CFString, &closeBtnRef) == .success,
-              let btnRef = closeBtnRef,
-              CFGetTypeID(btnRef) == AXUIElementGetTypeID() else {
-            return nil
-        }
-        let closeButton = btnRef as! AXUIElement
-        AXUIElementSetMessagingTimeout(closeButton, 0.20)
-
-        var enabledRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(closeButton, kAXEnabledAttribute as CFString, &enabledRef) == .success,
-           (enabledRef as? NSNumber)?.boolValue == false {
+        guard shouldContinue(), let closeButton = extractEnabledCloseButton(from: targetWindow, timeout: 0.20) else {
             return nil
         }
 
@@ -3078,6 +3080,7 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
 
     private func findAXWindow(
         in axApp: AXUIElement,
+        pid: pid_t,
         matching targetWID: CGWindowID,
         shouldContinue: () -> Bool
     ) -> AXUIElement? {
@@ -3103,6 +3106,13 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
                 }
             }
         }
-        return nil
+        guard shouldContinue() else { return nil }
+        // 调度中心切换桌面后，macOS kAXWindowsAttribute 在桌面彻底提交前会持续返回空数组；
+        // 直接使用 _AXUIElementCreateWithRemoteToken 跨桌面定位该窗口，实现首次点击即刻关闭。
+        return spaceResolver.findWindowViaRemoteToken(
+            pid: pid,
+            windowID: targetWID,
+            shouldContinue: shouldContinue
+        )
     }
 }

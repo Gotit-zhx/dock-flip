@@ -233,8 +233,8 @@ public final class DockEventTapService {
     private var inFlightExposeCloseWindowIDs: Set<CGWindowID> = []
     private var lastExposeCloseTimeByWindowID: [CGWindowID: TimeInterval] = [:]
     private var exposeWarmUpGeneration: UInt64 = 0
-    /// 切桌面过渡期内 kAXWindows 可能短暂尚未同步到新桌面，按此渐进间隔在后台非阻塞重试
-    private static let postSpaceSwitchCloseRetryDelays: [TimeInterval] = [0.045, 0.095, 0.16]
+    /// 切桌面过渡期内 kAXWindows 与 remote token 可能短暂尚未就绪，按此渐进间隔在后台非阻塞重试
+    private static let postSpaceSwitchCloseRetryDelays: [TimeInterval] = [0.05, 0.10, 0.18, 0.25]
 
     /// 每次新的 leftMouseDown 递增，用于在新点击到来时立刻取消尚未执行的延迟收起或回弹校验
     private var flipGeneration: UInt64 = 0
@@ -696,6 +696,13 @@ public final class DockEventTapService {
             } else {
                 invalidateSessionLocked()
                 _ = stopTapThreadLocked()
+            }
+        }
+        if active, settings.configSnapshot().rightClickCloseInExpose {
+            exposeCloseQueue.async { [weak self] in
+                autoreleasepool {
+                    self?.exposeInspector.warmUpHostCache()
+                }
             }
         }
     }
@@ -1176,10 +1183,6 @@ public final class DockEventTapService {
         if !inFlightExposeCloseWindowIDs.contains(wid),
            now - lastClose >= ExposeCloseGesture.sameWindowCooldownSeconds {
             inFlightExposeCloseWindowIDs.insert(wid)
-            if lastExposeCloseTimeByWindowID.count >= 32 {
-                lastExposeCloseTimeByWindowID.removeAll(keepingCapacity: true)
-            }
-            lastExposeCloseTimeByWindowID[wid] = now
             shouldDispatchClose = true
         }
         stateLock.unlock()
@@ -1227,7 +1230,13 @@ public final class DockEventTapService {
                     shouldContinue: stillActive
                 )
                 if closed {
-                    releaseInFlight()
+                    self.stateLock.lock()
+                    self.inFlightExposeCloseWindowIDs.remove(windowID)
+                    if self.lastExposeCloseTimeByWindowID.count >= 32 {
+                        self.lastExposeCloseTimeByWindowID.removeAll(keepingCapacity: true)
+                    }
+                    self.lastExposeCloseTimeByWindowID[windowID] = monotonicUptimeSeconds()
+                    self.stateLock.unlock()
                     if let callback = self.onExposeWindowClosed {
                         DispatchQueue.main.async {
                             callback(pid, windowID)

@@ -62,4 +62,9 @@ extension SpaceWindowResolver {
         s.focus.append(id(window))
         return true
     }
+    public func findWindowViaRemoteToken(
+        pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool
+    ) -> AXUIElement? {
+        nil
+    }
 }
