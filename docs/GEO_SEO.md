@@ -9,14 +9,17 @@
 ## 1. 当前 GEO & SEO 状态快照
 
 - **同步版本**：`v1.3.4`（最后核查：2026-12-20）
-- **官方双语站（GitHub Pages · HTTPS）**：
-  - 英文主站：https://gotit-zhx.github.io/dock-flip/ · [Compare](https://gotit-zhx.github.io/dock-flip/compare/) · [FAQ](https://gotit-zhx.github.io/dock-flip/faq/)
-  - 简体中文：https://gotit-zhx.github.io/dock-flip/zh/ · [竞品对比](https://gotit-zhx.github.io/dock-flip/zh/compare/) · [常见问题](https://gotit-zhx.github.io/dock-flip/zh/faq/)
+- **官方双语站（GitHub Pages · HTTPS · 12 页 HTML + 12 份 `.md` AI 镜像）**：
+  - 英文主站：https://gotit-zhx.github.io/dock-flip/ · [Compare](https://gotit-zhx.github.io/dock-flip/compare/) · [FAQ](https://gotit-zhx.github.io/dock-flip/faq/) · [Changelog](https://gotit-zhx.github.io/dock-flip/changelog/)
+  - 英文专题指南：[Windows Taskbar Minimize on Mac](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/) · [Mission Control Right-Click Close](https://gotit-zhx.github.io/dock-flip/guides/mission-control-right-click-close/)
+  - 简体中文：https://gotit-zhx.github.io/dock-flip/zh/ · [竞品对比](https://gotit-zhx.github.io/dock-flip/zh/compare/) · [常见问题](https://gotit-zhx.github.io/dock-flip/zh/faq/) · [更新日志](https://gotit-zhx.github.io/dock-flip/zh/changelog/)
+  - 中文专题指南：[像 Windows 一样点击程序坞最小化](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/) · [调度中心右键关闭窗口](https://gotit-zhx.github.io/dock-flip/zh/guides/mission-control-right-click-close/)
 - **机器可读协议（官网 + 仓库双端同步）**：
-  - [`llms.txt`](../llms.txt) / [`llms-full.txt`](../llms-full.txt)（线上：[`/llms.txt`](https://gotit-zhx.github.io/dock-flip/llms.txt)、[`/llms-full.txt`](https://gotit-zhx.github.io/dock-flip/llms-full.txt)）
-  - [`sitemap.xml`](https://gotit-zhx.github.io/dock-flip/sitemap.xml)（6 页完整双向 `hreflang`：`en` / `zh-Hans` / `x-default`）
+  - [`llms.txt`](../llms.txt) / [`llms-full.txt`](../llms-full.txt) + 全站 12 份零 HTML 噪声 `.md` 镜像（`<link rel="alternate" type="text/markdown">`）
+  - [`feed.xml`](https://gotit-zhx.github.io/dock-flip/feed.xml)（Atom 1.0 发版订阅源）· [`manifest.webmanifest`](https://gotit-zhx.github.io/dock-flip/manifest.webmanifest)
+  - [`sitemap.xml`](https://gotit-zhx.github.io/dock-flip/sitemap.xml)（12 页完整双向 `hreflang`：`en` / `zh-Hans` / `x-default`）
   - [`robots.txt`](https://gotit-zhx.github.io/dock-flip/robots.txt)（显式放行 Google/Bing/OAI/GPT/Perplexity/Claude/Apple 等检索与 AI 爬虫）
-  - JSON-LD `@graph`：`SoftwareApplication`（含 `isRelatedTo` 互链 TopSwitch）+ `WebSite` + `WebPage` + `HowTo` + `FAQPage` + `BreadcrumbList`
+  - JSON-LD `@graph`：`SoftwareApplication`（含 `isRelatedTo` 互链 TopSwitch）+ `TechArticle` + `CollectionPage` + `WebSite` + `WebPage` + `HowTo` + `FAQPage` + `BreadcrumbList`
 - **GitHub 发现层**：
   - 根目录 [`README.md`](../README.md) 为英文主版，[`docs/README_ZH.md`](README_ZH.md) 为中文版，独立英文 [`docs/FAQ_EN.md`](FAQ_EN.md)
   - 仓库 Description（英文优先+中文补充）、Homepage（指向官网）、满额 20 个 Topics 均已同步

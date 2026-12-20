@@ -130,7 +130,8 @@ DockFlip 是免费开源软件，使用项目自签名证书发布，未购买 A
 
 | 文档 | 说明 |
 | --- | --- |
-| [中文官网](https://gotit-zhx.github.io/dock-flip/zh/) · [竞品对比](https://gotit-zhx.github.io/dock-flip/zh/compare/) · [在线 FAQ](https://gotit-zhx.github.io/dock-flip/zh/faq/) | 官方产品介绍、完整功能对比与常见问题 |
+| [中文官网](https://gotit-zhx.github.io/dock-flip/zh/) · [竞品对比](https://gotit-zhx.github.io/dock-flip/zh/compare/) · [在线 FAQ](https://gotit-zhx.github.io/dock-flip/zh/faq/) | 官方产品介绍、完整功能对比、[更新日志](https://gotit-zhx.github.io/dock-flip/zh/changelog/)（[Atom 订阅](https://gotit-zhx.github.io/dock-flip/feed.xml)）与常见问题 |
+| [热门场景指南](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/) | [像 Windows 任务栏一样点击程序坞最小化](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/) · [调度中心右键关闭窗口](https://gotit-zhx.github.io/dock-flip/zh/guides/mission-control-right-click-close/) |
 | [使用指南](GUIDE.md) · [English Guide](GUIDE_EN.md) | 首次授权、菜单栏操作、收起模式、应用规则与快捷键设置 |
 | [常见问题](FAQ.md) · [English FAQ](FAQ_EN.md) | 点按无响应排查、全屏窗口说明、多桌面与升级常见问题 |
 | [Homebrew 与校验](HOMEBREW.md) | 使用 Homebrew 安装、升级、卸载与校验安装包完整性 |

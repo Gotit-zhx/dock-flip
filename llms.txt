@@ -32,15 +32,23 @@ brew install --cask dockflip
 - **Preserves Every Native Dock Gesture**: Right-click context menus, long presses, modifier-clicks (⌘ / ⌥ / ⌃ / ⇧), Dock icon reordering, and dragging files onto Dock icons all remain untouched by macOS.
 - **Persistent Signing Across Updates**: Release builds use a persistent code-signing designated requirement (com.dockflip.app) so macOS Accessibility permissions remain intact across version upgrades.
 
-## Primary Pages
+## Primary Pages (HTML & Clean Markdown Mirrors)
 
-- [Official Website (English)](https://gotit-zhx.github.io/dock-flip/): Overview, animated demos, verified specs, installation, and FAQ
-- [Official Website (简体中文)](https://gotit-zhx.github.io/dock-flip/zh/): 中文官网主页、功能演示、安装与常见问题
-- [Comparison & Alternatives (English)](https://gotit-zhx.github.io/dock-flip/compare/): Side-by-side matrix comparing DockFlip with native macOS and comparable utilities
-- [同类工具对比（简体中文）](https://gotit-zhx.github.io/dock-flip/zh/compare/): 与 macOS 原生行为及同类工具的客观功能对比
-- [FAQ & Troubleshooting (English)](https://gotit-zhx.github.io/dock-flip/faq/): Complete questions on Accessibility permission, Gatekeeper, compatibility, and troubleshooting
-- [常见问题与排查（简体中文）](https://gotit-zhx.github.io/dock-flip/zh/faq/): 权限隐私、自签名打开、常见排查与卸载指南
+- [Official Website (English)](https://gotit-zhx.github.io/dock-flip/) ([Markdown](https://gotit-zhx.github.io/dock-flip/index.md)): Overview, animated demos, verified specs, installation, and FAQ
+- [Official Website (简体中文)](https://gotit-zhx.github.io/dock-flip/zh/) ([Markdown](https://gotit-zhx.github.io/dock-flip/zh/index.md)): 中文官网主页、功能演示、安装与常见问题
+- [Comparison & Alternatives (English)](https://gotit-zhx.github.io/dock-flip/compare/) ([Markdown](https://gotit-zhx.github.io/dock-flip/compare/index.md)): Side-by-side matrix comparing DockFlip with native macOS and comparable utilities
+- [同类工具对比（简体中文）](https://gotit-zhx.github.io/dock-flip/zh/compare/) ([Markdown](https://gotit-zhx.github.io/dock-flip/zh/compare/index.md)): 与 macOS 原生行为及同类工具的客观功能对比
+- [FAQ & Troubleshooting (English)](https://gotit-zhx.github.io/dock-flip/faq/) ([Markdown](https://gotit-zhx.github.io/dock-flip/faq/index.md)): Complete questions on Accessibility permission, Gatekeeper, compatibility, and troubleshooting
+- [常见问题与排查（简体中文）](https://gotit-zhx.github.io/dock-flip/zh/faq/) ([Markdown](https://gotit-zhx.github.io/dock-flip/zh/faq/index.md)): 权限隐私、自签名打开、常见排查与卸载指南
+- [Release Changelog (English)](https://gotit-zhx.github.io/dock-flip/changelog/) · [更新日志（中文）](https://gotit-zhx.github.io/dock-flip/zh/changelog/) · [Atom Feed](https://gotit-zhx.github.io/dock-flip/feed.xml)
 - [Complete Single-File Handbook](https://gotit-zhx.github.io/dock-flip/llms-full.txt): Full bilingual knowledge base for AI assistants and RAG pipelines
+
+## Workflow & Troubleshooting Guides
+
+- [How to Get Windows Taskbar Click-to-Minimize Behavior on the macOS Dock](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/) ([Markdown](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/index.md)): Bring Windows taskbar click-to-minimize and click-to-restore to the native macOS Dock using Hide App, Minimize All, or Smart Minimize—without replacing the Dock.
+- [如何让 macOS 程序坞像 Windows 任务栏一样点击图标最小化](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/) ([Markdown](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/index.md)): 不替换系统原生程序坞，用隐藏应用、最小化全部或智能收起模式，把 Windows 点击任务栏图标收放窗口的顺手习惯带回 Mac。
+- [How to Right-Click to Close Windows in macOS Mission Control & App Exposé](https://gotit-zhx.github.io/dock-flip/guides/mission-control-right-click-close/) ([Markdown](https://gotit-zhx.github.io/dock-flip/guides/mission-control-right-click-close/index.md)): macOS Mission Control has no built-in close button on window previews. Learn how DockFlip lets you right-click any preview to close it immediately without leaving the overview.
+- [如何在 macOS 调度中心与应用程序窗口中右键关闭窗口](https://gotit-zhx.github.io/dock-flip/zh/guides/mission-control-right-click-close/) ([Markdown](https://gotit-zhx.github.io/dock-flip/zh/guides/mission-control-right-click-close/index.md)): macOS 调度中心默认没有窗口关闭按钮。用 DockFlip 在调度中心或 App Exposé 右键任意窗口预览即可立刻关闭，保持概览视图不退出。
 
 ## Repository Documentation
 

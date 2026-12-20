@@ -130,7 +130,8 @@ DockFlip is a free, self-signed open-source app and is not notarized through App
 
 | Resource | What’s inside |
 | --- | --- |
-| [Official Website](https://gotit-zhx.github.io/dock-flip/) ([中文官网](https://gotit-zhx.github.io/dock-flip/zh/)) | Bilingual landing page, comparison matrix, structured FAQ, and direct download |
+| [Official Website](https://gotit-zhx.github.io/dock-flip/) ([中文官网](https://gotit-zhx.github.io/dock-flip/zh/)) | Bilingual landing page, comparison matrix, structured FAQ, [Changelog](https://gotit-zhx.github.io/dock-flip/changelog/) ([Atom](https://gotit-zhx.github.io/dock-flip/feed.xml)), and direct download |
+| [Workflow Guides](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/) | [Windows Taskbar Minimize on Mac](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/) · [Mission Control Right-Click Close](https://gotit-zhx.github.io/dock-flip/guides/mission-control-right-click-close/) |
 | [User Guide (English)](docs/GUIDE_EN.md) · [使用指南（中文）](docs/GUIDE.md) | First-time setup, menu bar controls, window behaviors, App Rules, and shortcuts |
 | [FAQ & Troubleshooting (English)](docs/FAQ_EN.md) · [常见问题（中文）](docs/FAQ.md) | Accessibility privacy, Gatekeeper, Smart Minimize, full-screen windows, and mouse fixes |
 | [Homebrew & SHA-256 Verification](docs/HOMEBREW.md) | Installing, upgrading, uninstalling, and verifying `.dmg` checksums |
