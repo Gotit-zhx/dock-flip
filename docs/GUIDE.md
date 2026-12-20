@@ -1,6 +1,6 @@
 # DockFlip 使用指南
 
-[项目主页](../README.md) · [文档目录](README.md) · [常见问题](FAQ.md) · [Homebrew 与校验](HOMEBREW.md) · [安全与隐私](SECURITY.md) · [English](GUIDE_EN.md)
+[中文主页](README_ZH.md) · [官方网站](https://gotit-zhx.github.io/dock-flip/zh/) · [文档目录](README.md) · [常见问题](FAQ.md) · [Homebrew 与校验](HOMEBREW.md) · [安全与隐私](SECURITY.md) · [English](GUIDE_EN.md)
 
 [第一次使用](#第一次使用) · [菜单栏与设置](#菜单栏与设置) · [选择收起方式](#选哪一种收起方式) · [应用规则](#为不同应用设置规则) · [多桌面与多显示器](#多桌面与多显示器) · [快捷键与重置](#快捷键与恢复默认设置) · [反馈](#提问与反馈)
 

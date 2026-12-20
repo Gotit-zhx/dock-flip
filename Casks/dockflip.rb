@@ -4,8 +4,8 @@ cask "dockflip" do
 
   url "https://github.com/Gotit-zhx/dock-flip/releases/download/v#{version}/DockFlip-#{version}.dmg"
   name "DockFlip"
-  desc "Click active macOS Dock icons to hide or minimize applications"
-  homepage "https://github.com/Gotit-zhx/dock-flip"
+  desc "Click active Dock icons to hide/minimize apps and right-click previews to close"
+  homepage "https://gotit-zhx.github.io/dock-flip/"
 
   livecheck do
     url :url

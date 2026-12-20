@@ -14,7 +14,7 @@ Closes #
 - [ ] 已运行 `make test` 且单元测试全部通过（纯文档改动可忽略）
 - [ ] 已运行 `make build` 且本地构建与签名检查通过（纯文档改动可忽略）
 - [ ] 若涉及界面或文案变动：已同步更新 `en.lproj` 与 `zh-Hans.lproj`，并检查浅/深色外观
-- [ ] 若涉及用户可见行为变动：已同步更新 `README.md`、`docs/README_EN.md`、`docs/GUIDE.md` 或 `docs/CHANGELOG.md`
+- [ ] 若涉及用户可见行为变动：已同步更新 `README.md`、`docs/README_ZH.md`、`docs/GUIDE.md`、`site/content.json` 或 `docs/CHANGELOG.md`
 - [ ] 提交的截图、测试说明中已移除个人账户名或敏感内容
 
 ## 界面对比截图（如涉及 UI 改动，可选） / Screenshots (optional)

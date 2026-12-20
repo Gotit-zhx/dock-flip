@@ -1,6 +1,6 @@
 # DockFlip 常见问题与排查（FAQ）
 
-[项目主页](../README.md) · [文档目录](README.md) · [使用指南](GUIDE.md) · [Homebrew 与校验](HOMEBREW.md) · [安全与隐私](SECURITY.md)
+[中文主页](README_ZH.md) · [中文官网](https://gotit-zhx.github.io/dock-flip/zh/faq/) · [文档目录](README.md) · [使用指南](GUIDE.md) · [Homebrew 与校验](HOMEBREW.md) · [安全与隐私](SECURITY.md) · [English FAQ](FAQ_EN.md)
 
 [权限与隐私](#权限与隐私) · [安装与升级](#安装与升级) · [点按无响应排查](#点按图标没有反应怎么办) · [窗口与系统行为](#窗口与系统行为) · [提问与反馈](#还没解决)
 
@@ -105,6 +105,14 @@ macOS 原生全屏窗口不能直接最小化。即使开启了「无法最小�
 ### 最小化窗口太多，程序坞右侧缩略图越积越多怎么办？
 
 前往「系统设置 → 桌面与程序坞」，开启**「将窗口最小化到应用程序图标」**即可保持程序坞整洁；或者直接使用默认的「隐藏应用」模式。
+
+---
+
+### DockFlip 和 Click2Minimize、Supercharge、DockDoor、uBar 有什么区别？
+
+- **DockFlip** 免费、MIT 开源、零联网且保留原生 macOS 程序坞，集齐隐藏应用、最小化全部/前窗、按应用「智能收起」、按应用「系统原生」例外与调度中心/应用程序窗口右键关闭。
+- **Click2Minimize** 与 **Supercharge** 为闭源付费工具；**uBar** 是付费任务栏替代品；**DockDoor** 侧重悬停实时缩略图预览（可与 DockFlip 互补共存）。
+- 完整横向对比见 [DockFlip 竞品对比页](https://gotit-zhx.github.io/dock-flip/zh/compare/)。
 
 ---
 

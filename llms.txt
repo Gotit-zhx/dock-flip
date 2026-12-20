@@ -1,0 +1,57 @@
+# DockFlip
+
+> DockFlip is a free, MIT-licensed native Swift utility for macOS 13+ (Apple Silicon & Intel) that lets you click the active app's Dock icon to hide, minimize, or Smart Minimize its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and right-click window previews in Mission Control or App Exposé to close them.
+
+## Verified Specifications
+
+- **Price & License**: Free · MIT
+- **Compatibility**: macOS 13+ Universal
+- **Installer Size**: 2.8 MB DMG
+- **External Deps**: 0 Packages (Swift)
+- **Right-Click Path**: ~23 µs Passthrough
+- **Privacy**: 100% Offline · 0 Telemetry
+- **Bundle Identifier**: `com.dockflip.app`
+- **Latest Release**: `v1.3.4` (2026-12-19)
+- **Direct Download**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.4/DockFlip-1.3.4.dmg
+- **DMG SHA-256**: `3585416e85034d53bc5d175b7290563eb2e0a40f71f748f0eec103d4999daadb`
+
+## Quick Install (Homebrew Cask)
+
+```bash
+brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
+brew trust --cask gotit-zhx/dock-flip/dockflip
+brew install --cask dockflip
+```
+
+## Key Capabilities
+
+- **Right-Click to Close in Mission Control & App Exposé**: Right-click any window thumbnail in Mission Control or App Exposé to close it immediately without leaving the overview. Verifies window Space ownership (v1.3.4) and passes ordinary desktop right-clicks through in ~23 µs with zero Accessibility overhead.
+- **Per-App Rules with Native Override**: Different apps behave differently. Assign Smart Minimize to Preview, Minimize Front to Mail, Hide App to Messages, and Use macOS to Finder—per-app rules always override the global default.
+- **Multi-Space & Multi-Display Aware**: With Current Desktop Only enabled (default), minimizing stays strictly inside your active Space so reference windows on other Spaces or external monitors remain undisturbed.
+- **External Mouse & Remapper Compatible**: Reads left clicks across both HID and login-session event layers, handling clicks forwarded by third-party mouse utilities while filtering duplicate deliveries and preserving long presses.
+- **Preserves Every Native Dock Gesture**: Right-click context menus, long presses, modifier-clicks (⌘ / ⌥ / ⌃ / ⇧), Dock icon reordering, and dragging files onto Dock icons all remain untouched by macOS.
+- **Persistent Signing Across Updates**: Release builds use a persistent code-signing designated requirement (com.dockflip.app) so macOS Accessibility permissions remain intact across version upgrades.
+
+## Primary Pages
+
+- [Official Website (English)](https://gotit-zhx.github.io/dock-flip/): Overview, animated demos, verified specs, installation, and FAQ
+- [Official Website (简体中文)](https://gotit-zhx.github.io/dock-flip/zh/): 中文官网主页、功能演示、安装与常见问题
+- [Comparison & Alternatives (English)](https://gotit-zhx.github.io/dock-flip/compare/): Side-by-side matrix comparing DockFlip with native macOS and comparable utilities
+- [同类工具对比（简体中文）](https://gotit-zhx.github.io/dock-flip/zh/compare/): 与 macOS 原生行为及同类工具的客观功能对比
+- [FAQ & Troubleshooting (English)](https://gotit-zhx.github.io/dock-flip/faq/): Complete questions on Accessibility permission, Gatekeeper, compatibility, and troubleshooting
+- [常见问题与排查（简体中文）](https://gotit-zhx.github.io/dock-flip/zh/faq/): 权限隐私、自签名打开、常见排查与卸载指南
+- [Complete Single-File Handbook](https://gotit-zhx.github.io/dock-flip/llms-full.txt): Full bilingual knowledge base for AI assistants and RAG pipelines
+
+## Repository Documentation
+
+- [GitHub Repository](https://github.com/Gotit-zhx/dock-flip): Source code (native Swift, zero external package dependencies)
+- [User Guide (English)](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE_EN.md): Setup, settings, shortcuts, and troubleshooting
+- [使用指南（中文）](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md): 完整中文安装与设置指南
+- [Security & Privacy](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/SECURITY.md): Exact Accessibility event scope, local storage, and source audit map
+- [Homebrew & SHA-256 Verification](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/HOMEBREW.md): Tap, upgrade, uninstall, and checksum verification
+- [Changelog](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/CHANGELOG.md): Release history and technical notes
+- [Homebrew Cask Definition](https://github.com/Gotit-zhx/dock-flip/blob/main/Casks/dockflip.rb): Version, URL, SHA-256, and zap paths
+
+## Companion App
+
+- [TopSwitch](https://gotit-zhx.github.io/top-switch/): Free, MIT-licensed native Swift macOS utility that lets you scroll anywhere on the top menu bar with a mouse wheel or trackpad to switch Spaces and drive native Command+Tab app switching. ([GitHub](https://github.com/Gotit-zhx/top-switch), [llms.txt](https://gotit-zhx.github.io/top-switch/llms.txt))

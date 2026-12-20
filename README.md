@@ -1,75 +1,99 @@
 <p align="center">
-  <img src="docs/assets/app-icon.png" width="88" height="88" alt="DockFlip 应用图标">
+  <img src="docs/assets/app-icon.png" width="88" height="88" alt="DockFlip macOS app icon">
 </p>
 
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  点按程序坞图标，收起或还原前台应用的窗口。
+  <strong>Click the active macOS Dock icon to hide, minimize, or Smart Minimize windows — and right-click Mission Control previews to close.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><img src="https://img.shields.io/github/v/release/Gotit-zhx/dock-flip?label=%E7%89%88%E6%9C%AC&color=0EA5E9&style=flat-square" alt="最新版本"></a>
-  <img src="https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Universal-475569?style=flat-square" alt="macOS 13+ Apple Silicon & Intel">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT 开源协议"></a>
+  <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><img src="https://img.shields.io/github/v/release/Gotit-zhx/dock-flip?label=Release&color=0EA5E9&style=flat-square" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/macOS-13%2B%20%C2%B7%20Universal-475569?style=flat-square" alt="macOS 13+ Apple Silicon and Intel">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-16A34A?style=flat-square" alt="MIT License"></a>
+  <a href="https://gotit-zhx.github.io/dock-flip/"><img src="https://img.shields.io/badge/Website-gotit--zhx.github.io-0284C7?style=flat-square" alt="Official Website"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><strong>下载最新版</strong></a> ·
-  <a href="#功能亮点">功能亮点</a> ·
-  <a href="#安装与上手">安装与上手</a> ·
-  <a href="docs/GUIDE.md">使用指南</a> ·
-  <a href="docs/FAQ.md">常见问题</a> ·
-  <a href="docs/README_EN.md">English</a>
+  <a href="https://gotit-zhx.github.io/dock-flip/"><strong>Website</strong></a> ·
+  <a href="https://github.com/Gotit-zhx/dock-flip/releases/latest"><strong>Download</strong></a> ·
+  <a href="#features">Features</a> ·
+  <a href="#comparison">Compare</a> ·
+  <a href="#install--setup">Install</a> ·
+  <a href="docs/GUIDE_EN.md">User Guide</a> ·
+  <a href="docs/FAQ_EN.md">FAQ</a> ·
+  <a href="docs/README_ZH.md">简体中文</a>
 </p>
 
 ---
 
-## 三种收起方式
+> **What is DockFlip?** DockFlip is a free, MIT-licensed native Swift utility for **macOS 13+** (Apple Silicon & Intel) that brings Windows taskbar-style **click-to-minimize / click-to-hide** behavior to the native macOS Dock—plus **right-click to close windows** directly in Mission Control and App Exposé. It ships as a **2.8 MB** Universal DMG with **zero external Swift dependencies**, **zero network requests**, and **zero telemetry**.
 
-macOS 默认点按前台应用的程序坞图标不会收起窗口。DockFlip 把这个习惯带回 Mac，并提供三种收起方式：
+| Requirement | Installer | Dependencies | Right-Click Overhead | Privacy | License |
+| --- | --- | --- | --- | --- | --- |
+| macOS 13+ (Ventura – Tahoe) · Apple Silicon & Intel | 2.8 MB Universal DMG | 0 external Swift packages | ~23 µs desktop passthrough | 100% offline · 0 telemetry | Free · MIT |
 
-- **隐藏应用（默认）**　隐藏当前应用的全部窗口，再点一下图标即可还原，程序坞不增加缩略图。
-- **最小化窗口**　一次收起全部窗口，或每次只收起最前面的一扇。
-- **智能收起**　在「应用规则」中为指定应用启用。点按一次收起当前桌面的可见窗口，再点一次只还原这一组。
+## Three Ways to Toggle Windows from the Dock
+
+By default, clicking the active app’s Dock icon on macOS does nothing. DockFlip turns that click into a predictable toggle without replacing the native system Dock:
+
+- **Hide App (Default)** — Hide all windows of the active app without piling up minimized thumbnails on the Dock, then click again to bring them straight back.
+- **Minimize All / Minimize Front** — Put away every visible window on the current Space at once, or minimize just the frontmost window one click at a time.
+- **Smart Minimize (Per-App)** — Enable in **App Rules** for specific apps. Click once to minimize visible windows on this desktop; click again to restore **only that exact group**, leaving manually minimized windows untouched.
 
 <p align="center">
-  <img src="docs/assets/demo-hide-zh.svg" width="264" alt="隐藏应用">
-  <img src="docs/assets/demo-minimize-zh.svg" width="264" alt="最小化窗口">
-  <img src="docs/assets/demo-smart-minimize-zh.svg" width="264" alt="智能收起与还原">
+  <img src="docs/assets/demo-hide.svg" width="264" alt="DockFlip Hide App mode animation">
+  <img src="docs/assets/demo-minimize.svg" width="264" alt="DockFlip Minimize All and Minimize Front animation">
+  <img src="docs/assets/demo-smart-minimize.svg" width="264" alt="DockFlip Smart Minimize and restore animation">
 </p>
 
-## 功能亮点
+## Features
 
-- **按应用自定义规则**　为常用软件分别设置动作：比如「预览」用智能收起、「邮件」只收最前窗、「访达」保留系统原生点击。
-- **从预览关闭窗口**　在调度中心或「应用程序窗口」中右键点按窗口预览即可关闭。可在[点击行为](docs/GUIDE.md#从预览右键关闭窗口)中单独开关。
-- **尊重多桌面与多显示器**　最小化默认只作用于当前桌面，不误动其他空间正在使用的窗口。
-- **兼容鼠标按键映射**　能接收鼠标工具转发的左键点按，并识别同一次点按的重复事件。
-- **不干扰原有程序坞手感**　右键菜单、长按、按住修饰键点按、拖动图标排序与文件拖放全部照常可用。
-- **轻量原生，零联网运行**　无后台广告、无数据统计，不记录键盘输入，也不读取剪贴板。
+- **Right-click to close in Mission Control & App Exposé** — Right-click any window thumbnail in Mission Control or App Exposé to close it immediately while keeping the overview open (verifies Space ownership in v1.3.4; normal desktop right-clicks pass through in ~23 µs via SkyLight hit-testing with zero Accessibility overhead). Toggle anytime in [Settings → Behavior](docs/GUIDE_EN.md#settings).
+- **Per-app rules with native override** — Assign distinct actions to individual apps: e.g., **Smart Minimize** for Preview, **Minimize Front** for Mail, **Hide App** for Messages, and **Use macOS** for Finder.
+- **Multi-Space & multi-display aware** — With **Current Desktop Only** enabled (default), minimizing never disturbs windows on other Spaces or external displays.
+- **External mouse & remapper compatible** — Reads left clicks across both macOS HID and login-session layers, accepting clicks forwarded by mouse utilities while filtering duplicates.
+- **Preserves every native Dock gesture** — Right-click menus, long presses, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), Dock icon reordering, and file drag-and-drop continue working natively.
+- **Persistent signing & 100% offline** — Built in pure Swift (`0` external packages) with persistent signing (`com.dockflip.app`) so Accessibility permissions survive updates, zero network traffic, and zero analytics.
 
 <p align="center">
-  <a href="docs/assets/app-rules.png">
+  <a href="docs/assets/app-rules-en.png">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-rules-dark.png">
-      <img src="docs/assets/app-rules.png" width="760" alt="DockFlip 应用规则设置界面">
+      <source media="(prefers-color-scheme: dark)" srcset="docs/assets/app-rules-en-dark.png">
+      <img src="docs/assets/app-rules-en.png" width="760" alt="DockFlip App Rules settings window">
     </picture>
   </a>
 </p>
 
 <p align="center">
-  <sub>在「应用规则」中拖入应用或按 <code>⌘N</code> 即可单独配置行为 · <a href="docs/GUIDE.md#为不同应用设置规则">了解应用规则与更多设置</a></sub>
+  <sub>Drag an app into <strong>App Rules</strong> or press <code>⌘N</code> to customize its behavior · <a href="docs/GUIDE_EN.md#settings">Explore Settings &amp; App Rules</a></sub>
 </p>
 
-## 安装与上手
+## Comparison
 
-支持 **macOS 13 及以上版本**，原生兼容 Apple Silicon 与 Intel Mac。
+Looking for a free, open-source alternative to Click2Minimize, Supercharge, or uBar that keeps the native macOS Dock?
 
-### 直接下载（推荐）
+| Tool | Price & License | Click Dock to Hide / Minimize | Smart Minimize & Per-App Rules | Mission Control Right-Click Close | Keeps Native Dock |
+| --- | --- | --- | --- | --- | --- |
+| **DockFlip** | **Free · MIT Open Source** | **Hide, Min All, Min Front** | **Both built-in (`Use macOS` override)** | **Yes (~23 µs desktop passthrough)** | **Yes** |
+| macOS Native | Built-in | No (`⌥`-click hides only) | No | No | Yes |
+| Click2Minimize | Paid (~$9.99, closed) | Yes | Exclude list | No | Yes |
+| Supercharge | Paid / Setapp (closed) | Hide or Minimize | Global tweak | No | Yes |
+| DockDoor | Free · GPL-3.0 | Hover preview actions | Preview exclusions | From Dock hover popup | Yes |
+| uBar | Paid (~$39, closed) | Yes (custom taskbar) | Taskbar rules | No | No (replaces Dock) |
 
-从 [**GitHub Releases**](https://github.com/Gotit-zhx/dock-flip/releases/latest) 下载最新的 `.dmg` 安装包，将 **DockFlip** 拖入「应用程序」文件夹后打开。
+> Read the full side-by-side breakdown and recommendations on the [DockFlip Comparison Page](https://gotit-zhx.github.io/dock-flip/compare/).
 
-### Homebrew 安装
+## Install & Setup
+
+Requires **macOS 13 or later** (native Universal Binary for Apple Silicon & Intel Macs).
+
+### Direct download (Recommended)
+
+Download the latest `.dmg` from [**GitHub Releases**](https://github.com/Gotit-zhx/dock-flip/releases/latest), drag **DockFlip.app** into **Applications**, and open it.
+
+### Homebrew Cask
 
 ```bash
 brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
@@ -77,45 +101,47 @@ brew trust --cask gotit-zhx/dock-flip/dockflip
 brew install --cask dockflip
 ```
 
-> 升级、卸载与安装包 SHA-256 校验，请查看 [Homebrew 安装与校验](docs/HOMEBREW.md)。
+> Skip `brew trust` if your Homebrew version does not include it. For upgrades, uninstalling (`--zap`), and SHA-256 verification, see [Homebrew & Verification](docs/HOMEBREW.md).
 
-### 首次打开与授权
+### First launch & Accessibility permission
 
-首次启动时，按欢迎窗口引导在系统设置中开启**辅助功能**权限，点击「开始使用」即可生效。详细步骤见 [首次使用引导](docs/GUIDE.md#第一次使用)。
+On first launch, follow the welcome window to grant **Accessibility** access in **System Settings → Privacy & Security** (**Device Control and Data Access** on macOS 27+), then click **Get Started**. See [First-time setup](docs/GUIDE_EN.md#first-time-setup) for step-by-step instructions.
 
 <details>
-<summary>首次打开提示「无法验证开发者」？</summary>
+<summary>macOS says it can’t verify the developer?</summary>
 
-DockFlip 是免费开源软件，使用项目自签名证书发布，未购买 Apple 付费公证。确认来自本仓库 [Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest)（建议顺手[核对 SHA-256](docs/HOMEBREW.md#安装包校验)）后，可参考 [Apple 官方说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中允许打开。
+DockFlip is a free, self-signed open-source app and is not notarized through Apple’s paid program. After confirming you downloaded it from [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest) (and optionally verifying the `.sha256` file), follow [Apple’s official instructions](https://support.apple.com/en-us/102445) under **System Settings → Privacy & Security** to allow opening it.
 
 </details>
 
-> **隐私说明**：DockFlip 通过辅助功能识别程序坞点按、收放窗口和处理预览上的右键关闭操作。DockFlip 完全在本地运行，不联网、不收集任何使用数据。详见 [安全与隐私](docs/SECURITY.md)。
+> **Privacy**: Accessibility access is used only to detect Dock clicks, toggle windows, and close Mission Control / App Exposé previews on right-click. DockFlip runs 100% locally with zero network requests and zero analytics. See [Security & Privacy](docs/SECURITY.md).
 
-## 同系列小工具
+## Companion App
 
-**DockFlip** 管屏幕底部的程序坞，同系列的 [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) 管屏幕顶部的菜单栏——把指针移到菜单栏直接滚动，即可切换桌面或应用。两款工具彼此独立，可按需单独安装，也可搭配使用。
+**DockFlip** activates the bottom edge of your screen (the Dock), while its independent sibling [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) ([Website](https://gotit-zhx.github.io/top-switch/)) activates the top edge — scroll anywhere on the macOS menu bar to switch Spaces or drive native `⌘Tab` app switching. Use either tool standalone or pair both together.
 
 <p align="center">
-  <a href="https://github.com/Gotit-zhx/top-switch">
-    <img src="docs/assets/series-companion-zh.svg" width="760" alt="TopSwitch 与 DockFlip 上下边缘搭档动画演示">
+  <a href="https://gotit-zhx.github.io/top-switch/">
+    <img src="docs/assets/series-companion.svg" width="760" alt="TopSwitch top menu bar and DockFlip bottom Dock companion animation">
   </a>
 </p>
 
-## 文档与反馈
+## Documentation & Resources
 
-| 文档 | 说明 |
+| Resource | What’s inside |
 | --- | --- |
-| [使用指南](docs/GUIDE.md) | 首次授权、菜单栏操作、收起模式、应用规则与快捷键设置 |
-| [常见问题](docs/FAQ.md) | 点按无响应排查、全屏窗口说明、多桌面与升级常见问题 |
-| [Homebrew 与校验](docs/HOMEBREW.md) | 使用 Homebrew 安装、升级、卸载与校验安装包完整性 |
-| [安全与隐私](docs/SECURITY.md) | 权限用途、输入事件使用范围、本地数据与漏洞报告入口 |
-| [更新日志](docs/CHANGELOG.md) | 查看设置窗口高度修复、性能优化与历次版本变化 |
-| [问题与建议](https://github.com/Gotit-zhx/dock-flip/issues/new/choose) | 提问咨询、提出功能想法或反馈异常（也可在「设置 → 关于」直达） |
-| [参与贡献](docs/CONTRIBUTING.md) | 本地编译、测试与代码提交说明（面向开发者） |
+| [Official Website](https://gotit-zhx.github.io/dock-flip/) ([中文官网](https://gotit-zhx.github.io/dock-flip/zh/)) | Bilingual landing page, comparison matrix, structured FAQ, and direct download |
+| [User Guide (English)](docs/GUIDE_EN.md) · [使用指南（中文）](docs/GUIDE.md) | First-time setup, menu bar controls, window behaviors, App Rules, and shortcuts |
+| [FAQ & Troubleshooting (English)](docs/FAQ_EN.md) · [常见问题（中文）](docs/FAQ.md) | Accessibility privacy, Gatekeeper, Smart Minimize, full-screen windows, and mouse fixes |
+| [Homebrew & SHA-256 Verification](docs/HOMEBREW.md) | Installing, upgrading, uninstalling, and verifying `.dmg` checksums |
+| [Security & Privacy](docs/SECURITY.md) | Permission scope, input event handling, local data, source audit map, and vulnerability reporting |
+| [Changelog](docs/CHANGELOG.md) | Release history, Mission Control Space verification, and performance notes |
+| [AI & LLM Index (`llms.txt`)](llms.txt) · [Full Reference (`llms-full.txt`)](llms-full.txt) | Machine-readable specifications and documentation for AI assistants and search agents |
+| [Feedback & Issues](https://github.com/Gotit-zhx/dock-flip/issues/new/choose) | Ask a question, suggest a feature, or report a bug (also in **Settings → About**) |
+| [Contributing](docs/CONTRIBUTING.md) | Local builds, tests, and release workflow (for developers) |
 
 ---
 
 <p align="center">
-  <sub><a href="docs/README.md">完整文档目录</a> · <a href="docs/README_EN.md">English</a> · <a href="https://github.com/Gotit-zhx">@Gotit-zhx</a> · <a href="LICENSE">MIT 协议</a></sub>
+  <sub><a href="https://gotit-zhx.github.io/dock-flip/">Website</a> · <a href="docs/README_ZH.md">简体中文主页</a> · <a href="docs/README.md">Docs Index</a> · <a href="CITATION.cff">Cite</a> · <a href="https://github.com/Gotit-zhx">@Gotit-zhx</a> · <a href="LICENSE">MIT License</a></sub>
 </p>

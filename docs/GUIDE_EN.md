@@ -1,6 +1,6 @@
 # DockFlip User Guide
 
-[Overview](README_EN.md) · [Install](#install) · [First-time setup](#first-time-setup) · [Menu bar](#menu-bar-controls) · [Settings](#settings) · [FAQ](#faq--troubleshooting) · [Feedback](#feedback) · [中文指南](GUIDE.md)
+[Overview](../README.md) · [Website](https://gotit-zhx.github.io/dock-flip/) · [Install](#install) · [First-time setup](#first-time-setup) · [Menu bar](#menu-bar-controls) · [Settings](#settings) · [FAQ](FAQ_EN.md) · [Feedback](#feedback) · [中文指南](GUIDE.md)
 
 ---
 

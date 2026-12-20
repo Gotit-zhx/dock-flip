@@ -1,6 +1,6 @@
 # DockFlip 原生界面与外观验收
 
-[项目主页](../README.md) · [使用指南](GUIDE.md) · [贡献指南](CONTRIBUTING.md)
+[中文主页](README_ZH.md) · [English](../README.md) · [使用指南](GUIDE.md) · [贡献指南](CONTRIBUTING.md)
 
 ## 当前界面
 
