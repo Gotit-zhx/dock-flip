@@ -96,12 +96,10 @@ macOS 默认点按前台应用的程序坞图标不会收起窗口。DockFlip �
 ### Homebrew 安装
 
 ```bash
-brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
-brew trust --cask gotit-zhx/dock-flip/dockflip
-brew install --cask dockflip
+brew install --cask gotit-zhx/tap/dockflip
 ```
 
-> 如本机 Homebrew 暂不支持 `brew trust`，可跳过第二行。升级、卸载与安装包 SHA-256 校验，请查看 [Homebrew 安装与校验](HOMEBREW.md)。
+> 通过统一源 [`Gotit-zhx/homebrew-tap`](https://github.com/Gotit-zhx/homebrew-tap) 一行安装（无需手动 `brew tap` 或 `brew trust`）。升级、卸载与安装包 SHA-256 校验，请查看 [Homebrew 安装与校验](HOMEBREW.md)。
 
 ### 首次打开与授权
 

@@ -136,3 +136,23 @@ jobs:
             git commit -m "chore(homebrew): bump dockflip cask to ${{ steps.meta.outputs.version }}"
             git push origin main
           fi
+
+      - name: Sync Cask to Gotit-zhx/homebrew-tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$TAP_TOKEN" ]]; then
+            echo "HOMEBREW_TAP_TOKEN not set; Gotit-zhx/homebrew-tap will sync automatically via sync-casks.yml."
+            exit 0
+          fi
+          TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
+          git clone --depth 1 "https://x-access-token:${TAP_TOKEN}@github.com/Gotit-zhx/homebrew-tap.git" "$TAP_DIR"
+          cp Casks/dockflip.rb "${TAP_DIR}/Casks/dockflip.rb"
+          cd "$TAP_DIR"
+          if ! git diff --quiet Casks/dockflip.rb; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add Casks/dockflip.rb
+            git commit -m "chore(cask): bump dockflip to ${{ steps.meta.outputs.version }}"
+            git push origin main
+          fi

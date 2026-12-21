@@ -59,9 +59,7 @@ Download `DockFlip-1.3.4.dmg` from https://github.com/Gotit-zhx/dock-flip/releas
 ### Homebrew Cask
 
 ```bash
-brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
-brew trust --cask gotit-zhx/dock-flip/dockflip
-brew install --cask dockflip
+brew install --cask gotit-zhx/tap/dockflip
 ```
 
 ### Accessibility Onboarding

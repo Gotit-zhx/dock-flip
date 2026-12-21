@@ -27,12 +27,10 @@ DockFlip is a free, self-signed open-source app and isn’t notarized through Ap
 
 ### Homebrew
 
-> Review the [cask definition](../Casks/dockflip.rb) before trusting it. If your Homebrew version doesn’t include `brew trust`, skip the second line.
+> Review the [cask definition](../Casks/dockflip.rb) (mirrored in [`Gotit-zhx/homebrew-tap`](https://github.com/Gotit-zhx/homebrew-tap)). Using the fully qualified cask name taps the repository and authorizes only `dockflip` automatically — no separate `brew tap` or `brew trust` step needed.
 
 ```bash
-brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git
-brew trust --cask gotit-zhx/dock-flip/dockflip
-brew install --cask dockflip
+brew install --cask gotit-zhx/tap/dockflip
 ```
 
 For upgrading, uninstalling, or verifying checksums, see [Homebrew & Verification (中文)](HOMEBREW.md).

@@ -15,9 +15,7 @@
     "google": "MJn4SU5lvOhabVXTK1ehZn_210NsSSZt8gfCPkNV28U"
   },
   "brew_commands": [
-    "brew tap gotit-zhx/dock-flip https://github.com/Gotit-zhx/dock-flip.git",
-    "brew trust --cask gotit-zhx/dock-flip/dockflip",
-    "brew install --cask dockflip"
+    "brew install --cask gotit-zhx/tap/dockflip"
   ],
   "companion": {
     "name": "TopSwitch",
@@ -355,9 +353,9 @@
       "install_dmg_title": "Direct Download (Recommended)",
       "install_dmg_body": "Download the Universal Binary `.dmg` from GitHub Releases, drag **DockFlip.app** into `/Applications`, and launch it from Applications or Spotlight.",
       "all_releases": "Release Notes",
-      "install_brew_title": "Install via Homebrew Cask",
-      "install_brew_body": "Install and update directly from the repository's self-hosted Homebrew Cask tap:",
-      "install_brew_note": "Skip `brew trust` if your Homebrew version does not support it. Upgrade anytime with `brew upgrade --cask dockflip`.",
+      "install_brew_title": "Install with Homebrew",
+      "install_brew_body": "One-line install via the unified `Gotit-zhx/homebrew-tap` (no separate `brew tap` or `brew trust` needed):",
+      "install_brew_note": "Using the full `gotit-zhx/tap/dockflip` name automatically taps `Gotit-zhx/homebrew-tap` and authorizes only this cask on Homebrew 6+. Upgrade anytime with `brew upgrade --cask dockflip`.",
       "copy": "Copy",
       "copied": "Copied",
       "howto_title": "First-Time Accessibility Setup",
@@ -461,7 +459,7 @@
             "id": "cmp-windows",
             "q": "How do I get Windows taskbar click-to-minimize behavior on macOS without replacing the Dock?",
             "a": [
-              "Install DockFlip via GitHub Releases (`DockFlip-{version}.dmg`) or Homebrew (`brew install --cask dockflip`), grant Accessibility access, and keep Hide App (cleanest Dock) or switch Behavior to Minimize All / Smart Minimize. Your native macOS Dock appearance, icons, and drag-and-drop stay 100% unchanged."
+              "Install DockFlip via GitHub Releases (`DockFlip-{version}.dmg`) or Homebrew (`brew install --cask gotit-zhx/tap/dockflip`), grant Accessibility access, and keep Hide App (cleanest Dock) or switch Behavior to Minimize All / Smart Minimize. Your native macOS Dock appearance, icons, and drag-and-drop stay 100% unchanged."
             ]
           }
         ],
@@ -877,9 +875,9 @@
       "install_dmg_title": "直接下载（推荐）",
       "install_dmg_body": "从 GitHub Releases 下载 Universal `.dmg` 安装包，将 **DockFlip.app** 拖入「应用程序」文件夹后打开。",
       "all_releases": "查看更新日志",
-      "install_brew_title": "Homebrew Cask 安装",
-      "install_brew_body": "通过本仓库自带的 Homebrew Tap 一键安装与升级：",
-      "install_brew_note": "如本机 Homebrew 暂不支持 `brew trust`，可跳过第二行；后续升级运行 `brew upgrade --cask dockflip`。",
+      "install_brew_title": "通过 Homebrew 安装",
+      "install_brew_body": "通过统一源 `Gotit-zhx/homebrew-tap` 一行安装与升级（无需单独 `brew tap` 或 `brew trust`）：",
+      "install_brew_note": "使用全名 `gotit-zhx/tap/dockflip` 时，Homebrew 会自动接入 `Gotit-zhx/homebrew-tap` 并在 Homebrew 6+ 上仅授权当前 Cask；后续升级运行 `brew upgrade --cask dockflip`。",
       "copy": "复制",
       "copied": "已复制",
       "howto_title": "首次打开与授权步骤",
@@ -983,7 +981,7 @@
             "id": "cmp-zh-win",
             "q": "刚从 Windows 转 Mac，如何在不替换程序坞的情况下实现点图标最小化？",
             "a": [
-              "从 GitHub Releases 下载 `DockFlip-{version}.dmg` 或通过 Homebrew 安装（`brew install --cask dockflip`），开启辅助功能权限后即可生效。你可以直接使用默认的「隐藏应用」（不堆积缩略图），或在设置里切到「最小化全部 / 智能收起」，原生程序坞外观与手势 100% 不变。"
+              "从 GitHub Releases 下载 `DockFlip-{version}.dmg` 或通过 Homebrew 一行安装（`brew install --cask gotit-zhx/tap/dockflip`），开启辅助功能权限后即可生效。你可以直接使用默认的「隐藏应用」（不堆积缩略图），或在设置里切到「最小化全部 / 智能收起」，原生程序坞外观与手势 100% 不变。"
             ]
           }
         ],
