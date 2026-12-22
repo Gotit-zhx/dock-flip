@@ -3,7 +3,6 @@
 
 /* App & Common */
 "app.name" = "DockFlip";
-"window.settings.title" = "DockFlip Settings";
 
 /* Menus & Actions */
 "menu.settings" = "Settings…";
@@ -29,16 +28,16 @@
 "menu.pause" = "Pause DockFlip";
 "menu.resume" = "Resume DockFlip";
 "action.quit_app" = "Quit DockFlip";
-"action.quit" = "Quit";
 "action.retry" = "Retry";
 "action.reset_all_defaults" = "Reset Defaults";
-"action.reset_shortcut" = "Use Default";
+"action.reset_all_defaults_ellipsis" = "Reset Defaults…";
 "action.reset_app_help" = "Preferences and the shortcut will reset. Login items and permissions stay unchanged.";
 
 /* Status */
 "status.paused" = "Paused";
 "status.active" = "Active";
 "status.stopped" = "Stopped";
+"status.tooltip" = "%@ — %@";
 
 /* Flip Actions & Scopes */
 "flip_action.hide.title" = "Hide App";
@@ -52,8 +51,6 @@
 "minimize_scope.all.subtitle" = "Minimize all visible windows";
 "minimize_scope.front.title" = "Front Window Only";
 "minimize_scope.front.subtitle" = "Only the frontmost window";
-
-/* Popover */
 
 /* Settings Tabs */
 "tab.behavior" = "Behavior";
@@ -102,14 +99,7 @@
 "rules.reset.confirm" = "Reset and Remove Rules";
 
 /* Behavior Page */
-"behavior.section.action" = "Dock Click Action";
-"behavior.section.action.footer" = "Click the active app’s Dock icon to hide the app or minimize its windows. Click again to restore. Right-clicks and clicks with ⌘, ⌥, ⌃ or ⇧ keep their usual behavior.";
 "behavior.enable.title" = "Enable DockFlip";
-"behavior.enable.subtitle" = "Click an already active Dock icon to hide or minimize the app";
-"behavior.preview.click_active" = "Click Active Icon";
-"behavior.preview.click_again" = "Click Again";
-"behavior.preview.restore" = "Restore";
-
 "behavior.hint.hide" = "Click the active app’s Dock icon to hide it. Click again to bring it back.";
 "behavior.hint.restore" = "Once all windows are minimized, click the Dock icon again to restore.";
 "behavior.minimize_rules" = "Minimize Options · App Rules Only (%@)";
@@ -145,12 +135,20 @@
 "shortcuts.global_settings.title" = "Settings Shortcut";
 "shortcuts.placeholder.not_set" = "Record Shortcut…";
 "shortcuts.recording.combo" = "Press shortcut…";
+"shortcuts.recording.live_preview" = "%@ + ?";
 "shortcuts.recording.label" = "Record settings shortcut";
 "shortcuts.recording.enable" = "Recording a new shortcut enables it.";
 "shortcuts.clear" = "Clear";
-"shortcuts.clear.global_hotkey" = "Clear Shortcut";
 "shortcuts.modifier.none_compact" = "None";
 "shortcuts.modifier.none_display" = "No Modifier";
+"shortcuts.modifier.control" = "⌃ Control";
+"shortcuts.modifier.option" = "⌥ Option";
+"shortcuts.modifier.shift" = "⇧ Shift";
+"shortcuts.modifier.command" = "⌘ Command";
+"shortcuts.modifier.separator" = " + ";
+"shortcuts.key.space" = "Space";
+"shortcuts.key.escape" = "Esc";
+"shortcuts.key.unknown" = "Key %d";
 
 /* Shortcut Conflicts */
 "conflict.global_modifier_only" = "Press another key with the modifier.";
@@ -160,7 +158,6 @@
 "conflict.global_occupied" = "%@ is in use. Choose another shortcut.";
 "conflict.global_unknown_key" = "Choose another key. This key isn’t supported.";
 "conflict.global_unchanged" = "Couldn’t register %@. Your previous shortcut setting was kept.";
-"conflict.saved_ok" = "Shortcut saved";
 
 /* System Keys */
 "syskey.app_switcher" = "App Switcher";
@@ -199,8 +196,6 @@
 "settings.show_menubar" = "Show in Menu Bar";
 "settings.reset.title" = "Restore DockFlip’s default settings?";
 "shortcuts.recording.cancel" = "Press Esc to cancel or Delete to clear the shortcut.";
-"reset.shortcuts.title" = "Reset shortcut?";
-"reset.shortcuts.message" = "This enables %@ to open Settings. Other settings stay unchanged.";
 
 /* About */
 "tab.about" = "About";
@@ -226,6 +221,7 @@
 "onboarding.drag.above" = "Missing? Drag this row down";
 "onboarding.drag.left" = "Missing? Drag right";
 "onboarding.drag.right" = "Missing? Drag left";
+"onboarding.drag.accessibility_hint" = "%@ %@";
 "onboarding.add" = "Or click + below the list to add the app.";
 "onboarding.turn_on_short" = "Turn on DockFlip";
 "onboarding.path" = "Privacy & Security → %@";
@@ -234,6 +230,7 @@
 "onboarding.confirm" = "Check that the switch is on.";
 "onboarding.cancel" = "Close permission guide";
 "onboarding.authorized" = "Access granted";
+"onboarding.authorized.announcement" = "%@ %@";
 "onboarding.paused" = "DockFlip is paused.";
 "onboarding.stopped" = "The input listener could not start. Try again.";
 "onboarding.finish" = "Get Started";

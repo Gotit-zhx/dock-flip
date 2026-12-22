@@ -15,10 +15,6 @@ let package = Package(
         .executable(
             name: "DockFlip",
             targets: ["DockFlip"]
-        ),
-        .executable(
-            name: "DockFlipTests",
-            targets: ["DockFlipTests"]
         )
     ],
     targets: [
@@ -27,17 +23,42 @@ let package = Package(
             path: "Sources/DockFlipCore",
             resources: [
                 .process("Resources")
+            ],
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
+        ),
+        .target(
+            name: "DockFlipApp",
+            dependencies: ["DockFlipCore"],
+            path: "Sources/DockFlipApp",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
             ]
         ),
         .executableTarget(
             name: "DockFlip",
-            dependencies: ["DockFlipCore"],
-            path: "Sources/DockFlip"
+            dependencies: ["DockFlipApp", "DockFlipCore"],
+            path: "Sources/DockFlip",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
         ),
-        .executableTarget(
-            name: "DockFlipTests",
+        .testTarget(
+            name: "DockFlipCoreTests",
             dependencies: ["DockFlipCore"],
-            path: "Sources/DockFlipTests"
+            path: "Tests/DockFlipCoreTests",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
+        ),
+        .testTarget(
+            name: "DockFlipAppTests",
+            dependencies: ["DockFlipApp", "DockFlipCore"],
+            path: "Tests/DockFlipAppTests",
+            swiftSettings: [
+                .enableExperimentalFeature("StrictConcurrency")
+            ]
         )
     ]
 )

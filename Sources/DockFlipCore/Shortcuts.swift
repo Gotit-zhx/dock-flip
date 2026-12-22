@@ -1,22 +1,53 @@
 import CoreGraphics
-import Darwin
 import Foundation
+
+/// Centralized virtual keycode and Carbon modifier bit constants.
+public enum KeyCodeConstants {
+    /// Virtual keycode for `.` (ANSI Period).
+    public static let period: UInt32 = 47
+    /// Virtual keycode for Tab (`⇥`).
+    public static let tab: UInt32 = 48
+    /// Virtual keycode for Space.
+    public static let space: UInt32 = 49
+    /// Virtual keycode for Delete / Backspace (`⌫`).
+    public static let delete: UInt32 = 51
+    /// Virtual keycode for Escape (`⎋`).
+    public static let escape: UInt32 = 53
+    /// Virtual keycode for Forward Delete (`⌦`).
+    public static let forwardDelete: UInt32 = 117
+    /// Exclusive upper bound for valid macOS virtual keycodes.
+    public static let maxValidKeyCode: UInt32 = 128
+
+    package enum CarbonModifier {
+        static let command: UInt32 = 256
+        static let shift: UInt32 = 512
+        static let option: UInt32 = 2048
+        static let control: UInt32 = 4096
+    }
+}
 
 /// 修饰键组合位掩码（纯值类型，线程安全）
 public struct ModifierKeyMask: OptionSet, Equatable, Hashable, Codable, Sendable {
+    /// Bitmask backing the modifier set (masked to supported modifier bits).
     public let rawValue: UInt32
 
+    /// Creates a modifier mask, masking out unsupported bits.
     public init(rawValue: UInt32) {
         self.rawValue = rawValue & Self.supportedRawMask
     }
 
+    /// Control (`⌃`) modifier bit.
     public static let control = ModifierKeyMask(rawValue: 1 << 0)
+    /// Option (`⌥`) modifier bit.
     public static let option = ModifierKeyMask(rawValue: 1 << 1)
+    /// Shift (`⇧`) modifier bit.
     public static let shift = ModifierKeyMask(rawValue: 1 << 2)
+    /// Command (`⌘`) modifier bit.
     public static let command = ModifierKeyMask(rawValue: 1 << 3)
 
     private static let supportedRawMask: UInt32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3)
 
+    /// Equivalent CoreGraphics event modifier flags.
     public var cgEventFlags: CGEventFlags {
         var flags: CGEventFlags = []
         if contains(.control) { flags.insert(.maskControl) }
@@ -29,13 +60,14 @@ public struct ModifierKeyMask: OptionSet, Equatable, Hashable, Codable, Sendable
     /// Carbon `RegisterEventHotKey` 所需的修饰键掩码
     public var carbonModifiers: UInt32 {
         var value: UInt32 = 0
-        if contains(.control) { value |= 4096 } // controlKey
-        if contains(.option) { value |= 2048 }  // optionKey
-        if contains(.shift) { value |= 512 }    // shiftKey
-        if contains(.command) { value |= 256 }  // cmdKey
+        if contains(.control) { value |= KeyCodeConstants.CarbonModifier.control }
+        if contains(.option) { value |= KeyCodeConstants.CarbonModifier.option }
+        if contains(.shift) { value |= KeyCodeConstants.CarbonModifier.shift }
+        if contains(.command) { value |= KeyCodeConstants.CarbonModifier.command }
         return value
     }
 
+    /// Extracts supported modifier flags from CoreGraphics `CGEventFlags`.
     public static func from(cgEventFlags flags: CGEventFlags) -> ModifierKeyMask {
         var mask: ModifierKeyMask = []
         if flags.contains(.maskControl) { mask.insert(.control) }
@@ -55,41 +87,48 @@ public struct ModifierKeyMask: OptionSet, Equatable, Hashable, Codable, Sendable
         return result
     }
 
+    /// Compact joined modifier symbols, or a localized "none" string when empty.
     public var compactSymbols: String {
         isEmpty ? L10n.string("shortcuts.modifier.none_compact") : keycapSymbols.joined()
     }
 
+    /// Localized human-readable modifier names joined with the locale separator.
     public var displayName: String {
         guard !isEmpty else { return L10n.string("shortcuts.modifier.none_display") }
         var parts: [String] = []
-        if contains(.control) { parts.append("⌃ Control") }
-        if contains(.option) { parts.append("⌥ Option") }
-        if contains(.shift) { parts.append("⇧ Shift") }
-        if contains(.command) { parts.append("⌘ Command") }
-        return parts.joined(separator: " + ")
+        if contains(.control) { parts.append(L10n.string("shortcuts.modifier.control")) }
+        if contains(.option) { parts.append(L10n.string("shortcuts.modifier.option")) }
+        if contains(.shift) { parts.append(L10n.string("shortcuts.modifier.shift")) }
+        if contains(.command) { parts.append(L10n.string("shortcuts.modifier.command")) }
+        return parts.joined(separator: L10n.string("shortcuts.modifier.separator"))
     }
 }
 
 /// 组合快捷键定义（主键 Virtual KeyCode + 修饰键掩码）
 public struct KeyCombo: Equatable, Hashable, Codable, Sendable {
+    /// macOS virtual keycode of the primary key.
     public let keyCode: UInt32
+    /// Required keyboard modifier mask.
     public let modifiers: ModifierKeyMask
 
+    /// Creates a keyboard shortcut combination.
     public init(keyCode: UInt32, modifiers: ModifierKeyMask) {
         self.keyCode = keyCode
         self.modifiers = modifiers
     }
 
-    /// 默认全局打开设置窗口快捷键：⌃⌥⌘. （与同系列 TopSwitch 默认的 ⌃⌥⌘, 相邻且不冲突）
+    /// 默认全局打开设置窗口快捷键：⌃⌥⌘.
     public static let defaultSettingsHotKey = KeyCombo(
-        keyCode: 47, // kVK_ANSI_Period
+        keyCode: KeyCodeConstants.period,
         modifiers: [.control, .option, .command]
     )
 
+    /// Ordered modifier glyphs followed by the formatted primary key symbol.
     public var keycapSymbols: [String] {
         modifiers.keycapSymbols + [KeyCodeFormatter.displaySymbol(for: keyCode)]
     }
 
+    /// Joined display string suitable for UI labels and conflict messages.
     public var displayString: String {
         keycapSymbols.joined()
     }
@@ -103,8 +142,8 @@ public enum KeyCodeFormatter {
         18: "1", 19: "2", 20: "3", 21: "4", 22: "6", 23: "5", 24: "=", 25: "9",
         26: "7", 27: "-", 28: "8", 29: "0", 30: "]", 31: "O", 32: "U", 33: "[",
         34: "I", 35: "P", 36: "↩", 37: "L", 38: "J", 39: "'", 40: "K", 41: ";",
-        42: "\\", 43: ",", 44: "/", 45: "N", 46: "M", 47: ".", 48: "⇥", 49: "Space",
-        50: "`", 51: "⌫", 53: "Esc",
+        42: "\\", 43: ",", 44: "/", 45: "N", 46: "M", 47: ".", 48: "⇥",
+        50: "`", 51: "⌫",
         65: ".", 67: "*", 69: "+", 71: "⌧", 75: "/", 76: "⌤", 78: "-", 81: "=",
         82: "0", 83: "1", 84: "2", 85: "3", 86: "4", 87: "5", 88: "6", 89: "7", 91: "8", 92: "9",
         115: "↖", 116: "⇞", 117: "⌦", 119: "↘", 121: "⇟",
@@ -119,6 +158,7 @@ public enum KeyCodeFormatter {
         106: "F16", 64: "F17", 79: "F18", 80: "F19", 90: "F20"
     ]
 
+    /// Virtual keycodes representing standalone modifier keys (Command, Shift, Option, Control, Caps Lock, Fn).
     public static let modifierOnlyKeyCodes: Set<UInt32> = [
         0x36, 0x37,
         0x38, 0x3C,
@@ -128,41 +168,62 @@ public enum KeyCodeFormatter {
         0x3F
     ]
 
+    /// Returns whether `keyCode` is a standalone modifier key.
     public static func isModifierKey(_ keyCode: UInt32) -> Bool {
         modifierOnlyKeyCodes.contains(keyCode)
     }
 
+    /// Returns the localized human-readable glyph or label for `keyCode`.
     public static func displaySymbol(for keyCode: UInt32) -> String {
-        table[keyCode] ?? functionKeys[keyCode] ?? "Key \(keyCode)"
+        if keyCode == KeyCodeConstants.space {
+            return L10n.string("shortcuts.key.space")
+        }
+        if keyCode == KeyCodeConstants.escape {
+            return L10n.string("shortcuts.key.escape")
+        }
+        return table[keyCode]
+            ?? functionKeys[keyCode]
+            ?? L10n.format("shortcuts.key.unknown", Int(keyCode))
     }
 
+    /// Returns whether `keyCode` maps to an F1–F20 function key.
     public static func isFunctionKey(_ keyCode: UInt32) -> Bool {
         functionKeys[keyCode] != nil
     }
 }
 
+/// Validation severity returned when checking a candidate global shortcut.
 public enum ShortcutConflictSeverity: Equatable, Sendable {
     case none
     case warning
     case blocking
 }
 
+/// Result of validating a candidate global shortcut against reserved and active system shortcuts.
 public struct ShortcutConflictResult: Equatable, Sendable {
+    /// Severity of the detected conflict.
     public let severity: ShortcutConflictSeverity
+    /// Optional localized user-facing explanation of the conflict.
     public let message: String?
 
+    /// Creates a shortcut validation result.
     public init(severity: ShortcutConflictSeverity, message: String? = nil) {
         self.severity = severity
         self.message = message
     }
 
+    /// Validation result representing no conflict.
     public static let ok = ShortcutConflictResult(severity: .none, message: nil)
 }
 
+/// Enabled macOS symbolic hot-key entry queried via SkyLight.
 public struct SystemHotKeyEntry: Equatable, Sendable {
+    /// Localized system shortcut name.
     public let name: String
+    /// Registered keyboard combination.
     public let combo: KeyCombo
 
+    /// Creates a system shortcut descriptor.
     public init(name: String, combo: KeyCombo) {
         self.name = name
         self.combo = combo
@@ -172,9 +233,9 @@ public struct SystemHotKeyEntry: Equatable, Sendable {
 /// 全局快捷键冲突检测器
 public enum ShortcutConflictDetector {
     private static let reservedSystemCombos: [KeyCombo: String] = [
-        KeyCombo(keyCode: 48, modifiers: [.command]): "syskey.app_switcher",
-        KeyCombo(keyCode: 48, modifiers: [.command, .shift]): "syskey.app_switcher_rev",
-        KeyCombo(keyCode: 49, modifiers: [.command]): "syskey.spotlight",
+        KeyCombo(keyCode: KeyCodeConstants.tab, modifiers: [.command]): "syskey.app_switcher",
+        KeyCombo(keyCode: KeyCodeConstants.tab, modifiers: [.command, .shift]): "syskey.app_switcher_rev",
+        KeyCombo(keyCode: KeyCodeConstants.space, modifiers: [.command]): "syskey.spotlight",
         KeyCombo(keyCode: 12, modifiers: [.command]): "syskey.quit",
         KeyCombo(keyCode: 13, modifiers: [.command]): "syskey.close",
         KeyCombo(keyCode: 4, modifiers: [.command]): "syskey.hide",
@@ -186,11 +247,11 @@ public enum ShortcutConflictDetector {
         KeyCombo(keyCode: 6, modifiers: [.command]): "syskey.undo",
         KeyCombo(keyCode: 0, modifiers: [.command]): "syskey.select_all",
         KeyCombo(keyCode: 1, modifiers: [.command]): "syskey.save",
-        KeyCombo(keyCode: 53, modifiers: [.command, .option]): "syskey.force_quit",
+        KeyCombo(keyCode: KeyCodeConstants.escape, modifiers: [.command, .option]): "syskey.force_quit",
         KeyCombo(keyCode: 12, modifiers: [.control, .command]): "syskey.lock_screen",
         KeyCombo(keyCode: 20, modifiers: [.command, .shift]): "syskey.screenshot_full",
         KeyCombo(keyCode: 21, modifiers: [.command, .shift]): "syskey.screenshot_area",
-        KeyCombo(keyCode: 23, modifiers: [.command, .shift]): "syskey.screenshot_ui",
+        KeyCombo(keyCode: 23, modifiers: [.command, .shift]): "syskey.screenshot_ui"
     ]
 
     private static var symbolicHotKeyCatalog: [(Int32, String)] {
@@ -209,11 +270,12 @@ public enum ShortcutConflictDetector {
         ]
     }
 
+    /// Validates `candidate` against invalid keys, missing modifiers, reserved shortcuts, and enabled system hotkeys.
     public static func validateGlobalSettingsHotKey(
         _ candidate: KeyCombo,
         systemHotKeys: [SystemHotKeyEntry]? = nil
     ) -> ShortcutConflictResult {
-        guard candidate.keyCode < 128 else {
+        guard candidate.keyCode < KeyCodeConstants.maxValidKeyCode else {
             return ShortcutConflictResult(
                 severity: .blocking,
                 message: L10n.string("conflict.global_unknown_key")
@@ -226,7 +288,8 @@ public enum ShortcutConflictDetector {
             )
         }
 
-        let hasPrimaryModifier = candidate.modifiers.contains(.command)
+        let hasPrimaryModifier =
+            candidate.modifiers.contains(.command)
             || candidate.modifiers.contains(.option)
             || candidate.modifiers.contains(.control)
         if !hasPrimaryModifier && !KeyCodeFormatter.isFunctionKey(candidate.keyCode) {
@@ -254,38 +317,22 @@ public enum ShortcutConflictDetector {
         return .ok
     }
 
-    private typealias GetSymbolicHotKeyFn = @convention(c) (
-        Int32,
-        UnsafeMutablePointer<UInt16>?,
-        UnsafeMutablePointer<UInt16>?,
-        UnsafeMutablePointer<UInt32>?
-    ) -> Int32
-    private typealias IsSymbolicHotKeyEnabledFn = @convention(c) (Int32) -> Bool
-
-    private static let symbolicHotKeySymbols: (get: GetSymbolicHotKeyFn, isEnabled: IsSymbolicHotKeyEnabledFn)? = {
-        guard let handle = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-              let getSym = dlsym(handle, "CGSGetSymbolicHotKeyValue"),
-              let enabledSym = dlsym(handle, "CGSIsSymbolicHotKeyEnabled") else {
-            return nil
-        }
-        return (
-            get: unsafeBitCast(getSym, to: GetSymbolicHotKeyFn.self),
-            isEnabled: unsafeBitCast(enabledSym, to: IsSymbolicHotKeyEnabledFn.self)
-        )
-    }()
-
+    /// Queries currently enabled macOS symbolic shortcuts via SkyLight.
     public static func currentEnabledSystemHotKeys() -> [SystemHotKeyEntry] {
-        guard let symbols = symbolicHotKeySymbols else {
+        let bridge = SkyLightBridge.shared
+        guard let getHotKey = bridge.getSymbolicHotKey,
+            let isEnabled = bridge.isSymbolicHotKeyEnabled
+        else {
             return []
         }
 
         var entries: [SystemHotKeyEntry] = []
         for (hotKeyID, name) in symbolicHotKeyCatalog {
-            guard symbols.isEnabled(hotKeyID) else { continue }
+            guard isEnabled(hotKeyID) else { continue }
             var keyEquivalent: UInt16 = 0
             var virtualKeyCode: UInt16 = 0
             var modifierFlags: UInt32 = 0
-            let status = symbols.get(hotKeyID, &keyEquivalent, &virtualKeyCode, &modifierFlags)
+            let status = getHotKey(hotKeyID, &keyEquivalent, &virtualKeyCode, &modifierFlags)
             guard status == 0, virtualKeyCode != 0xFFFF else { continue }
 
             let cgFlags = CGEventFlags(rawValue: UInt64(modifierFlags))

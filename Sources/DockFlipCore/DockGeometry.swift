@@ -8,9 +8,14 @@ public enum DockOrientation: String, Equatable, Sendable {
     case left
     case right
 
+    /// Reads the user's current Dock edge orientation from `com.apple.dock` preferences.
     public static func current() -> DockOrientation {
-        if let raw = CFPreferencesCopyAppValue("orientation" as CFString, "com.apple.dock" as CFString) as? String,
-           let parsed = DockOrientation(rawValue: raw.lowercased()) {
+        if let raw = CFPreferencesCopyAppValue(
+            "orientation" as CFString,
+            DockFlipConstants.dockBundleIdentifier as CFString
+        ) as? String,
+            let parsed = DockOrientation(rawValue: raw.lowercased())
+        {
             return parsed
         }
         return .bottom
@@ -19,14 +24,18 @@ public enum DockOrientation: String, Equatable, Sendable {
 
 /// 单个显示器上的 Dock 边缘命中预过滤区域（Quartz 坐标系：主屏左上角为原点，Y 向下递增）
 public struct ScreenDockZone: Equatable, Sendable {
+    /// Full display bounds in Quartz coordinates.
     public let screenRect: CGRect
+    /// Pre-filter edge band along the display's Dock edge in Quartz coordinates.
     public let edgeBandRect: CGRect
 
+    /// Creates a Dock hit-test pre-filter zone for a single screen.
     public init(screenRect: CGRect, edgeBandRect: CGRect) {
         self.screenRect = screenRect
         self.edgeBandRect = edgeBandRect
     }
 
+    /// Returns whether `point` lies inside this display's Dock edge pre-filter band.
     public func contains(_ point: CGPoint) -> Bool {
         edgeBandRect.contains(point)
     }
@@ -77,7 +86,8 @@ public enum DockHitZoneTester {
         return false
     }
 
-    /// 读取当前系统多屏布局与 Dock 偏好设置并计算预过滤区域（需在主线程调用）
+    /// 读取当前系统多屏布局与 Dock 偏好设置并计算预过滤区域
+    @MainActor
     public static func currentDockZones() -> [ScreenDockZone] {
         let screens = NSScreen.screens
         guard let primaryHeight = screens.first?.frame.height else {
@@ -101,9 +111,11 @@ public enum DockHitZoneTester {
     }
 
     private static func currentEstimatedBandThickness() -> CGFloat {
-        let tileSize = (CFPreferencesCopyAppValue("tilesize" as CFString, "com.apple.dock" as CFString) as? NSNumber)?.doubleValue ?? 64.0
-        let magnification = (CFPreferencesCopyAppValue("magnification" as CFString, "com.apple.dock" as CFString) as? NSNumber)?.boolValue ?? false
-        let largeSize = (CFPreferencesCopyAppValue("largesize" as CFString, "com.apple.dock" as CFString) as? NSNumber)?.doubleValue ?? 128.0
+        let dockID = DockFlipConstants.dockBundleIdentifier as CFString
+        let tileSize = (CFPreferencesCopyAppValue("tilesize" as CFString, dockID) as? NSNumber)?.doubleValue ?? 64.0
+        let magnification =
+            (CFPreferencesCopyAppValue("magnification" as CFString, dockID) as? NSNumber)?.boolValue ?? false
+        let largeSize = (CFPreferencesCopyAppValue("largesize" as CFString, dockID) as? NSNumber)?.doubleValue ?? 128.0
 
         let maxIconExtent = magnification ? max(tileSize, largeSize) : tileSize
         return max(minimumBandThickness, CGFloat(maxIconExtent) + 84.0)

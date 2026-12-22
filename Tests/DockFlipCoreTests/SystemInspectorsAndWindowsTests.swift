@@ -1,0 +1,887 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import Testing
+import os
+
+@testable import DockFlipCore
+
+// MARK: - Deterministic Test Doubles (Zero Source Patching)
+
+private final class InstantWaitScheduler: ActionWaitScheduling, @unchecked Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: UInt64(1_000_000_000))
+
+    func uptimeNanoseconds() -> UInt64 {
+        state.withLock { $0 }
+    }
+
+    @discardableResult
+    func wait(nanoseconds: UInt64, shouldContinue: () -> Bool) -> Bool {
+        guard shouldContinue() else { return false }
+        state.withLock { $0 &+= nanoseconds }
+        return shouldContinue()
+    }
+}
+
+private func fakeAXHandle(_ id: UInt32) -> AXUIElement {
+    AXUIElementCreateApplication(Int32(id))
+}
+
+private func fakeAXID(_ element: AXUIElement) -> UInt32 {
+    var pid: pid_t = 0
+    AXUIElementGetPid(element, &pid)
+    return UInt32(pid)
+}
+
+@Suite("System Inspectors & Window Actions (DI)")
+struct SystemInspectorsAndWindowsTests {
+    // MARK: - SystemDockItemInspector (B02–B15, R08–R11)
+
+    private final class DockInspectorHarness: AXSystemPort, WorkspacePort, SpaceWindowResolving, @unchecked Sendable {
+        var frontmost: RunningAppDescriptor?
+        var apps: [RunningAppDescriptor] = []
+        var iconURL: Any = NSNull()
+        var canReadWindows = true
+        var hitErrors: [AXError] = []
+        var batchError: AXError = .success
+        var timeoutKey: String?
+        var hitDelay: TimeInterval = 0
+        var onHit: (() -> Void)?
+        var childHit = false
+        var hitCount = 0
+        var batchCount = 0
+        var singleReads: [String] = []
+
+        func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError { .success }
+
+        func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?) {
+            hitCount += 1
+            onHit?()
+            if hitDelay > 0 {
+                let end = MonotonicClock.uptimeSeconds() + hitDelay
+                while MonotonicClock.uptimeSeconds() < end {}
+            }
+            if !hitErrors.isEmpty { return (hitErrors.removeFirst(), nil) }
+            return (.success, application)
+        }
+
+        func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?) {
+            let name = attribute as String
+            singleReads.append(name)
+            if timeoutKey == name { return (.cannotComplete, nil) }
+            switch name {
+            case "AXRole": return (.success, "AXDockItem" as CFString)
+            case "AXSubrole": return (.success, "AXApplicationDockItem" as CFString)
+            case "AXIsApplicationRunning": return (.success, kCFBooleanTrue)
+            case "AXURL": return (.success, iconURL as AnyObject)
+            case "AXParent": return (.success, element)
+            default: return (.attributeUnsupported, nil)
+            }
+        }
+
+        func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?) {
+            batchCount += 1
+            guard batchError == .success else { return (batchError, nil) }
+            let attrs: [String: Any] = [
+                "AXRole": childHit ? "AXImage" : "AXDockItem",
+                "AXSubrole": "AXApplicationDockItem",
+                "AXTitle": "Twins",
+                "AXIsApplicationRunning": true,
+                "AXURL": iconURL
+            ]
+            childHit = false
+            let keys = (attributes as? [String]) ?? []
+            return (.success, keys.map { attrs[$0] ?? NSNull() } as CFArray)
+        }
+
+        func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError {
+            .attributeUnsupported
+        }
+        func performAction(_ element: AXUIElement, action: CFString) -> AXError { .actionUnsupported }
+        func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? {
+            guard canReadWindows else { return nil }
+            return apps.map { app in
+                [
+                    kCGWindowOwnerPID as String: app.processIdentifier,
+                    kCGWindowLayer as String: 0,
+                    kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 500, height: 400).dictionaryRepresentation
+                ] as NSDictionary
+            }
+        }
+
+        func frontmostApplication() -> RunningAppDescriptor? { frontmost }
+        func runningApplications() -> [RunningAppDescriptor] { apps }
+        func runningApplications(withBundleIdentifier bundleID: String) -> [RunningAppDescriptor] {
+            bundleID == DockFlipConstants.dockBundleIdentifier
+                ? [RunningAppDescriptor(processIdentifier: getpid(), bundleURL: nil, bundleIdentifier: bundleID)]
+                : []
+        }
+        func runningApplication(pid: pid_t) -> RunningAppDescriptor? {
+            apps.first { $0.processIdentifier == pid }
+        }
+        func hideApplication(pid: pid_t) -> Bool { true }
+
+        func ownerPID(of window: AXUIElement) -> pid_t? { nil }
+        func activeSpaceIDs() -> Set<UInt64> { [5] }
+        func primaryActiveSpaceID() -> UInt64? { 5 }
+        func windowID(for axWindow: AXUIElement) -> CGWindowID? { nil }
+        func spaces(for windowID: CGWindowID) -> Set<UInt64> { [] }
+        func onScreenWindowIDs(for pid: pid_t) -> Set<CGWindowID> { [] }
+        func allLayerZeroWindowIDs(
+            for pid: pid_t, fallback: Set<CGWindowID>, inspect: (CGWindowID, NSDictionary) -> Void
+        ) -> Set<CGWindowID> { fallback }
+        func scanWindowServerSpaces(for pid: pid_t, precomputedOnScreenIDs: Set<CGWindowID>?) -> WindowServerSpaceScan {
+            WindowServerSpaceScan(
+                activeSpaceIDs: [5], onScreenWindowIDs: precomputedOnScreenIDs ?? [],
+                allLayerZeroWindowIDs: [], hasOffScreenWindowOnActiveSpace: false, hasWindowOnOtherSpace: false
+            )
+        }
+        func ownerPID(forWindowID windowID: CGWindowID) -> pid_t? { nil }
+        func hitTestWindow(at point: CGPoint) -> WindowHitInfo? { nil }
+        func findWindowViaRemoteToken(pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool) -> AXUIElement? {
+            nil
+        }
+        func focusWindowOnCurrentSpace(pid: pid_t, window: AXUIElement, windowID: CGWindowID?, raiseWindow: Bool)
+            -> Bool
+        { true }
+        func observeManagedWindows(
+            pid: pid_t, windows: [AXUIElement], shouldContinue: () -> Bool,
+            handler: @escaping @Sendable (AXUIElement) -> Void
+        ) -> AnyObject? { nil }
+    }
+
+    @Test("SystemDockItemInspector identity, aliases, timeouts, and verifyDockApp (B02–B15, R08–R11)")
+    func dockItemInspectorScenarios() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(
+            "DockFlipInspect-\(UUID().uuidString)", isDirectory: true)
+        let first = dir.appendingPathComponent("A/Twins.app", isDirectory: true)
+        let second = dir.appendingPathComponent("B/Twins.app", isDirectory: true)
+        let link = dir.appendingPathComponent("Alias.app")
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let h = DockInspectorHarness()
+        let inspector = SystemDockItemInspector(spaceResolver: h, axPort: h, workspacePort: h)
+        let a = RunningAppDescriptor(processIdentifier: 301, bundleURL: first)
+        let b = RunningAppDescriptor(processIdentifier: 302, bundleURL: second)
+        h.frontmost = a
+        h.apps = [a, b]
+        h.iconURL = second
+
+        let hideConfig = DockFlipConfig(flipAction: .hide)
+        let minConfig = DockFlipConfig(flipAction: .minimize)
+
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig) == nil)
+        let target = inspector.inspectDockApp(at: .zero, configuration: minConfig)
+        #expect(target?.pid == 302 && target?.isFrontmost == false)
+
+        h.onHit = { h.frontmost = b }
+        #expect(inspector.inspectDockApp(at: .zero, configuration: minConfig)?.isFrontmost == true)
+        h.onHit = nil
+        h.frontmost = a
+
+        let nativeConfig = DockFlipConfig(
+            flipAction: .minimize, applicationRules: [ApplicationRule(path: second.path, behavior: .system)])
+        #expect(inspector.inspectDockApp(at: .zero, configuration: nativeConfig) == nil)
+
+        let overrideConfig = DockFlipConfig(
+            flipAction: .hide, applicationRules: [ApplicationRule(path: second.path, behavior: .minimizeFront)])
+        #expect(
+            inspector.inspectDockApp(at: .zero, configuration: overrideConfig)?.applicationPath
+                == second.resolvingSymlinksInPath().path)
+
+        h.apps.append(RunningAppDescriptor(processIdentifier: 303, bundleURL: second))
+        #expect(inspector.inspectDockApp(at: .zero, configuration: minConfig) == nil)
+
+        let aliasApp = RunningAppDescriptor(
+            processIdentifier: 304, bundleURL: URL(fileURLWithPath: "/private/var/tmp/Example.app", isDirectory: true))
+        h.apps = [a, aliasApp]
+        h.iconURL = URL(fileURLWithPath: "/var/tmp/Example.app", isDirectory: true)
+        #expect(inspector.inspectDockApp(at: .zero, configuration: minConfig)?.pid == 304)
+
+        h.iconURL = URL(string: "file://other.invalid/var/tmp/Example.app")!
+        #expect(inspector.inspectDockApp(at: .zero, configuration: minConfig) == nil)
+
+        h.iconURL = NSNull()
+        #expect(inspector.inspectDockApp(at: .zero, configuration: minConfig) == nil)
+
+        h.iconURL = first.path
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig)?.isFrontmost == true)
+
+        h.canReadWindows = false
+        #expect(inspector.inspectDockApp(at: .zero, configuration: minConfig) == nil)
+        h.canReadWindows = true
+
+        h.hitCount = 0
+        h.hitErrors = [.invalidUIElement]
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig)?.pid == 301 && h.hitCount == 2)
+
+        h.hitCount = 0
+        h.hitErrors = [.cannotComplete]
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig) == nil && h.hitCount == 1)
+
+        h.batchError = .cannotComplete
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig) == nil && h.singleReads.isEmpty)
+
+        h.batchError = .notImplemented
+        h.timeoutKey = "AXIsApplicationRunning"
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig) == nil)
+        #expect(h.singleReads == ["AXRole", "AXSubrole", "AXIsApplicationRunning"])
+
+        h.timeoutKey = nil
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig)?.pid == 301)
+
+        h.batchError = .success
+        h.childHit = true
+        h.singleReads.removeAll()
+        #expect(
+            inspector.inspectDockApp(at: .zero, configuration: hideConfig)?.pid == 301 && h.singleReads == ["AXParent"])
+
+        h.hitDelay = 0.09
+        h.batchCount = 0
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig) == nil && h.batchCount == 0)
+        h.hitDelay = 0
+        #expect(inspector.inspectDockApp(at: .zero, configuration: hideConfig)?.pid == 301)
+
+        h.canReadWindows = false
+        #expect(inspector.verifyDockApp(at: .zero, expectedPID: 301) == .sameApp)
+        h.iconURL = second
+        h.apps = [a, b]
+        #expect(inspector.verifyDockApp(at: .zero, expectedPID: 302) == .sameApp)
+        #expect(inspector.verifyDockApp(at: .zero, expectedPID: 301) == .leftTarget)
+        h.hitErrors = [.cannotComplete]
+        #expect(inspector.verifyDockApp(at: .zero, expectedPID: 302) == .unavailable)
+        h.batchError = .cannotComplete
+        #expect(inspector.verifyDockApp(at: .zero, expectedPID: 302) == .unavailable)
+
+        #expect(SystemDockItemInspector.matchesApplication(bundleURL: first, dockURL: first))
+        #expect(!SystemDockItemInspector.matchesApplication(bundleURL: first, dockURL: second))
+        #expect(SystemDockItemInspector.matchesApplication(bundleURL: first, dockURL: link))
+        #expect(!SystemDockItemInspector.matchesApplication(bundleURL: first, dockURL: nil))
+        #expect(!SystemDockItemInspector.matchesApplication(bundleURL: nil, dockURL: second))
+    }
+
+    // MARK: - SystemExposeWindowInspector (E08–E11)
+
+    private final class ExposeInspectorHarness: AXSystemPort, WorkspacePort, SpaceWindowResolving, @unchecked Sendable {
+        let display = fakeAXHandle(7100)
+        let a = fakeAXHandle(7101)
+        let b = fakeAXHandle(7102)
+        lazy var hit: AXUIElement = b
+        var container = "mc.display"
+        var active: Set<UInt64> = [2]
+        var bSpaces: Set<UInt64> = [1]
+        var bIdentifier = "app.space.1"
+
+        func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError { .success }
+        func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?) {
+            (.success, hit)
+        }
+        func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?) {
+            switch attribute as String {
+            case "AXParent": return (.success, display)
+            case "AXChildren": return (.success, (CFEqual(element, display) ? [b, a] : [display]) as CFArray)
+            case "AXIdentifier": return (.success, container as CFString)
+            default: return (.attributeUnsupported, nil)
+            }
+        }
+        func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?) {
+            var origin = CGPoint(x: CFEqual(element, a) ? 100 : 0, y: 0)
+            var size = CGSize(width: 300, height: 200)
+            var values: [String: Any] = [
+                "AXRole": "AXButton",
+                "AXIdentifier": CFEqual(element, a) ? "app.space.2" : bIdentifier,
+                "wid": CFEqual(element, a) ? 501 : 502,
+                "AXPosition": AXValueCreate(.cgPoint, &origin)!,
+                "AXSize": AXValueCreate(.cgSize, &size)!
+            ]
+            if CFEqual(element, display) {
+                values = ["AXRole": "AXGroup", "AXIdentifier": container]
+            }
+            let keys = (attributes as? [String]) ?? []
+            return (.success, keys.map { values[$0] ?? NSNull() } as CFArray)
+        }
+        func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError {
+            .attributeUnsupported
+        }
+        func performAction(_ element: AXUIElement, action: CFString) -> AXError { .actionUnsupported }
+        func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? { nil }
+
+        func frontmostApplication() -> RunningAppDescriptor? { nil }
+        func runningApplications() -> [RunningAppDescriptor] { [] }
+        func runningApplications(withBundleIdentifier bundleID: String) -> [RunningAppDescriptor] {
+            bundleID == DockFlipConstants.windowManagerBundleIdentifier
+                ? [RunningAppDescriptor(processIdentifier: getpid(), bundleURL: nil, bundleIdentifier: bundleID)]
+                : []
+        }
+        func runningApplication(pid: pid_t) -> RunningAppDescriptor? { nil }
+        func hideApplication(pid: pid_t) -> Bool { false }
+
+        func ownerPID(of window: AXUIElement) -> pid_t? { nil }
+        func activeSpaceIDs() -> Set<UInt64> { active }
+        func primaryActiveSpaceID() -> UInt64? { active.first }
+        func windowID(for axWindow: AXUIElement) -> CGWindowID? { nil }
+        func spaces(for windowID: CGWindowID) -> Set<UInt64> { windowID == 501 ? [2] : bSpaces }
+        func onScreenWindowIDs(for pid: pid_t) -> Set<CGWindowID> { [] }
+        func allLayerZeroWindowIDs(
+            for pid: pid_t, fallback: Set<CGWindowID>, inspect: (CGWindowID, NSDictionary) -> Void
+        ) -> Set<CGWindowID> { fallback }
+        func scanWindowServerSpaces(for pid: pid_t, precomputedOnScreenIDs: Set<CGWindowID>?) -> WindowServerSpaceScan {
+            WindowServerSpaceScan(
+                activeSpaceIDs: active, onScreenWindowIDs: [], allLayerZeroWindowIDs: [],
+                hasOffScreenWindowOnActiveSpace: false, hasWindowOnOtherSpace: false
+            )
+        }
+        func ownerPID(forWindowID windowID: CGWindowID) -> pid_t? { 777 }
+        func hitTestWindow(at point: CGPoint) -> WindowHitInfo? {
+            WindowHitInfo(windowID: 7000, ownerPID: getpid(), level: 19)
+        }
+        func findWindowViaRemoteToken(pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool) -> AXUIElement? {
+            nil
+        }
+        func focusWindowOnCurrentSpace(pid: pid_t, window: AXUIElement, windowID: CGWindowID?, raiseWindow: Bool)
+            -> Bool
+        { true }
+        func observeManagedWindows(
+            pid: pid_t, windows: [AXUIElement], shouldContinue: () -> Bool,
+            handler: @escaping @Sendable (AXUIElement) -> Void
+        ) -> AnyObject? { nil }
+    }
+
+    @Test("SystemExposeWindowInspector active-Space filtering and App Exposé fallback (E08–E11)")
+    func exposeInspectorActiveSpaceScenarios() {
+        let h = ExposeInspectorHarness()
+        let inspector = SystemExposeWindowInspector(spaceResolver: h, axPort: h, workspacePort: h)
+        func window(_ x: CGFloat = 150) -> CGWindowID? {
+            inspector.inspectExposeWindow(at: CGPoint(x: x, y: 100))?.windowID
+        }
+
+        #expect(window() == 501)
+        #expect(inspector.enumerateVisibleExposeTargets().map(\.windowID) == [501])
+        #expect(window(50) == nil)
+        h.hit = h.display
+        #expect(window() == 501)
+        h.bSpaces = [1, 2]
+        #expect(window() == 501)
+        h.bIdentifier = "app.space.2"
+        #expect(window() == nil)
+        h.hit = h.b
+        #expect(window() == 502)
+        h.bSpaces = [1]
+        #expect(window() == 501)
+        h.bSpaces = []
+        #expect(window(50) == nil)
+        h.bSpaces = [1]
+        h.active = [1, 2]
+        h.bIdentifier = "app.space.1"
+        #expect(window() == 502)
+        h.active = []
+        #expect(window() == nil)
+        h.container = "appexpose.display"
+        #expect(window() == 502)
+    }
+
+    // MARK: - SystemAppFlipper Window Actions & Managed Batches (W-A through W-U)
+
+    private final class WindowActionHarness: AXSystemPort, WorkspacePort, SpaceWindowResolving, @unchecked Sendable {
+        let targetPID: pid_t = 999_999
+        var active: Set<UInt64> = [5]
+        var windows: [UInt32] = [501, 502, 503, 801, 802]
+        var axWindows: [UInt32]?
+        var spaces: [UInt32: Set<UInt64>] = [501: [5], 502: [5], 503: [5], 801: [8], 802: [8]]
+        var focused: UInt32 = 503
+        var focusedSheet: UInt32?
+        var owners: [UInt32: pid_t] = [:]
+        var windowIDs: [UInt32: UInt32] = [:]
+        var stillAnimating = Set<UInt32>()
+        var animationFrames = [Set<UInt32>]()
+        var animationPolls = 0
+        var windowLists = 0
+        var spaceScans = 0
+        var interruptedEligibility: UInt32?
+        var interruptedReads = 0
+        var notificationsAvailable = true
+        var observers: [UUID: @Sendable (AXUIElement) -> Void] = [:]
+        var terminated = false
+        var missing = Set<UInt32>()
+        var unavailableIDReads = [UInt32: Int]()
+        var full = Set<UInt32>()
+        var roles = [UInt32: String]()
+        var modal = Set<UInt32>()
+        var minimized = Set<UInt32>()
+        var failures = [UInt32: AXError]()
+        var appliedBeforeTimeout = Set<UInt32>()
+        var messageTimeouts = [UInt32: Float]()
+        var shortReads = [UInt32]()
+        var animationReadbacks = [UInt32]()
+        var failShortReads = false
+        var calls: [String] = []
+        var focus: [UInt32] = []
+        var hidden = false
+        var menuTimeout = false
+        var eligibilityTimeout = Set<UInt32>()
+        var minimizedReadTimeout = Set<UInt32>()
+        var menuPressResult: AXError?
+        var frontPID: pid_t = 999_999
+        var loseFocusWhenReading: String?
+        var windowListTimeout = false
+        var reads: [String] = []
+        var batchUnsupported = false
+
+        private final class ObserverToken: @unchecked Sendable {
+            let id = UUID()
+            weak var harness: WindowActionHarness?
+            init(_ harness: WindowActionHarness) { self.harness = harness }
+            deinit { harness?.observers.removeValue(forKey: id) }
+        }
+
+        func signalRestoredOrClosed(_ window: UInt32) {
+            for handler in Array(observers.values) {
+                handler(fakeAXHandle(window))
+            }
+        }
+
+        func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError {
+            messageTimeouts[fakeAXID(element)] = seconds
+            return .success
+        }
+        func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?) {
+            (.cannotComplete, nil)
+        }
+        func performAction(_ element: AXUIElement, action: CFString) -> AXError {
+            if fakeAXID(element) == 904, let result = menuPressResult {
+                calls.append("menu_press")
+                return result
+            }
+            return .actionUnsupported
+        }
+        func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?) {
+            let w = fakeAXID(element)
+            reads.append("batch")
+            if batchUnsupported { return (.attributeUnsupported, nil) }
+            if w == interruptedEligibility, calls.count >= 2 {
+                interruptedReads += 1
+                if interruptedReads == 1 { return (.cannotComplete, nil) }
+            }
+            if let timeout = messageTimeouts[w], timeout > 0, timeout <= 0.08 {
+                shortReads.append(w)
+                if failShortReads { return (.cannotComplete, nil) }
+            } else if let timeout = messageTimeouts[w], timeout > 0.08, timeout <= 0.35 {
+                animationReadbacks.append(w)
+            }
+            if eligibilityTimeout.contains(w) { return (.cannotComplete, nil) }
+            let vals: [Any] = [
+                NSNumber(value: minimized.contains(w)),
+                roles[w] ?? kAXWindowRole,
+                NSNumber(value: full.contains(w)),
+                NSNumber(value: modal.contains(w))
+            ]
+            return (.success, vals as CFArray)
+        }
+        func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?) {
+            let w = fakeAXID(element)
+            let name = attribute as String
+            reads.append(name)
+            if name == loseFocusWhenReading { frontPID = targetPID - 1 }
+            switch name {
+            case kAXWindowsAttribute where windowListTimeout: return (.cannotComplete, nil)
+            case kAXMinimizedAttribute where minimizedReadTimeout.contains(w): return (.cannotComplete, nil)
+            case kAXWindowsAttribute:
+                return (.success, (axWindows ?? windows).map(fakeAXHandle) as CFArray)
+            case kAXMainWindowAttribute, kAXFocusedWindowAttribute:
+                return (.success, fakeAXHandle(focused))
+            case kAXFocusedUIElementAttribute where focusedSheet != nil:
+                return (.success, fakeAXHandle(919))
+            case kAXTopLevelUIElementAttribute where w == 919:
+                return focusedSheet.map { (.success, fakeAXHandle($0)) } ?? (.attributeUnsupported, nil)
+            case kAXMinimizedAttribute: return (.success, NSNumber(value: minimized.contains(w)))
+            case kAXRoleAttribute: return (.success, (roles[w] ?? kAXWindowRole) as CFString)
+            case kAXModalAttribute: return (.success, NSNumber(value: modal.contains(w)))
+            case kAXMenuBarAttribute where menuTimeout:
+                calls.append("menu_timeout")
+                return (.cannotComplete, nil)
+            case kAXMenuBarAttribute where menuPressResult != nil:
+                return (.success, fakeAXHandle(901))
+            case kAXChildrenAttribute where (901...903).contains(w):
+                return (.success, [fakeAXHandle(w + 1)] as CFArray)
+            case kAXMenuItemCmdCharAttribute where w == 904:
+                return (.success, "M" as CFString)
+            case kAXMenuItemCmdModifiersAttribute where w == 904:
+                return (.success, NSNumber(value: 0))
+            case kAXEnabledAttribute where w == 904:
+                return (.success, NSNumber(value: true))
+            default:
+                return (.attributeUnsupported, nil)
+            }
+        }
+        func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError {
+            let w = fakeAXID(element)
+            guard attribute as String == kAXMinimizedAttribute else { return .attributeUnsupported }
+            let minimize = (value as? NSNumber)?.boolValue ?? false
+            if let error = failures[w] {
+                if error == .cannotComplete, appliedBeforeTimeout.contains(w) {
+                    if minimize { minimized.insert(w) } else { minimized.remove(w) }
+                    calls.append("timeout(\(w))")
+                    return error
+                }
+                calls.append("failed(\(w))")
+                return error
+            }
+            if minimize {
+                minimized.insert(w)
+                calls.append("min(\(w))")
+            } else {
+                minimized.remove(w)
+                calls.append("res(\(w))")
+            }
+            return .success
+        }
+        func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? { nil }
+
+        func frontmostApplication() -> RunningAppDescriptor? {
+            RunningAppDescriptor(
+                processIdentifier: frontPID, bundleURL: nil, isHidden: hidden, isTerminated: terminated)
+        }
+        func runningApplications() -> [RunningAppDescriptor] { [] }
+        func runningApplications(withBundleIdentifier bundleID: String) -> [RunningAppDescriptor] { [] }
+        func runningApplication(pid: pid_t) -> RunningAppDescriptor? {
+            RunningAppDescriptor(processIdentifier: pid, bundleURL: nil, isHidden: hidden, isTerminated: terminated)
+        }
+        func hideApplication(pid: pid_t) -> Bool {
+            hidden = true
+            return true
+        }
+
+        func ownerPID(of window: AXUIElement) -> pid_t? {
+            owners[fakeAXID(window)] ?? targetPID
+        }
+        func activeSpaceIDs() -> Set<UInt64> { active }
+        func primaryActiveSpaceID() -> UInt64? { active.first }
+        func windowID(for axWindow: AXUIElement) -> CGWindowID? {
+            let w = fakeAXID(axWindow)
+            if let left = unavailableIDReads[w], left > 0 {
+                unavailableIDReads[w] = left - 1
+                return nil
+            }
+            guard !missing.contains(w) else { return nil }
+            return windowIDs[w] ?? w
+        }
+        func spaces(for windowID: CGWindowID) -> Set<UInt64> {
+            spaces[windowID] ?? []
+        }
+        func onScreenWindowIDs(for pid: pid_t) -> Set<CGWindowID> {
+            if calls.count >= 2, !animationFrames.isEmpty {
+                let index = min(animationPolls, animationFrames.count - 1)
+                animationPolls += 1
+                return animationFrames[index]
+            }
+            return Set(
+                windows.compactMap { token in
+                    let number = windowIDs[token] ?? token
+                    return (!minimized.contains(token) || stillAnimating.contains(token))
+                        && !(spaces[number] ?? []).isDisjoint(with: active) ? number : nil
+                })
+        }
+        func allLayerZeroWindowIDs(
+            for pid: pid_t, fallback: Set<CGWindowID>, inspect: (CGWindowID, NSDictionary) -> Void
+        ) -> Set<CGWindowID> {
+            windowLists += 1
+            return Set(windows.map { windowIDs[$0] ?? $0 })
+        }
+        func scanWindowServerSpaces(for pid: pid_t, precomputedOnScreenIDs: Set<CGWindowID>?) -> WindowServerSpaceScan {
+            spaceScans += 1
+            let onScreen = precomputedOnScreenIDs ?? onScreenWindowIDs(for: pid)
+            let ids = allLayerZeroWindowIDs(for: pid, fallback: onScreen)
+            let offscreen = ids.subtracting(onScreen)
+            let offscreenSpaces = offscreen.compactMap { spaces[$0] }.filter { !$0.isEmpty && !active.isEmpty }
+            return WindowServerSpaceScan(
+                activeSpaceIDs: active,
+                onScreenWindowIDs: onScreen,
+                allLayerZeroWindowIDs: ids,
+                hasOffScreenWindowOnActiveSpace: offscreenSpaces.contains { !$0.isDisjoint(with: active) },
+                hasWindowOnOtherSpace: offscreenSpaces.contains { $0.isDisjoint(with: active) }
+            )
+        }
+        func ownerPID(forWindowID windowID: CGWindowID) -> pid_t? {
+            owners[windowID] ?? targetPID
+        }
+        func hitTestWindow(at point: CGPoint) -> WindowHitInfo? { nil }
+        func findWindowViaRemoteToken(pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool) -> AXUIElement? {
+            nil
+        }
+        func focusWindowOnCurrentSpace(pid: pid_t, window: AXUIElement, windowID: CGWindowID?, raiseWindow: Bool)
+            -> Bool
+        {
+            focus.append(fakeAXID(window))
+            return true
+        }
+        func observeManagedWindows(
+            pid: pid_t,
+            windows: [AXUIElement],
+            shouldContinue: () -> Bool,
+            handler: @escaping @Sendable (AXUIElement) -> Void
+        ) -> AnyObject? {
+            guard notificationsAvailable, shouldContinue() else { return nil }
+            let token = ObserverToken(self)
+            observers[token.id] = handler
+            return token
+        }
+    }
+
+    private func makeFlipper() -> (WindowActionHarness, MinimizedWindowSpaceRegistry, SystemAppFlipper) {
+        let h = WindowActionHarness()
+        let registry = MinimizedWindowSpaceRegistry()
+        let flipper = SystemAppFlipper(
+            spaceResolver: h,
+            minimizedRegistry: registry,
+            axPort: h,
+            workspacePort: h,
+            waitScheduler: InstantWaitScheduler()
+        )
+        return (h, registry, flipper)
+    }
+
+    @Test("Ordinary minimize/restore, cross-Space MRU, multi-display, fullscreen & cancellation (W-A..W-J)")
+    func ordinaryWindowActions() {
+        do {
+            let (h, _, f) = makeFlipper()
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.calls == ["min(502)", "min(501)", "min(503)"])
+            h.calls.removeAll()
+            _ = f.restoreMinimizedWindowsDetailed(
+                pid: h.targetPID, prefetchedWindows: nil, restoreAll: true, currentSpaceOnly: true,
+                shouldContinue: { true })
+            #expect(h.calls == ["res(502)", "res(501)", "res(503)"] && h.focus == [503])
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .frontWindowOnly, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.minimized == [503])
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: false, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.minimized == Set(h.windows))
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            h.minimized = Set(h.windows)
+            _ = f.restoreMinimizedWindowsDetailed(
+                pid: h.targetPID, prefetchedWindows: nil, restoreAll: false, currentSpaceOnly: true,
+                shouldContinue: { true })
+            #expect(h.minimized == [502, 503, 801, 802] && h.focus == [501])
+        }
+
+        // W-C01..W-C04
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = [801, 802]
+            h.minimized = [801, 802]
+            let selected = f.prefetchOtherSpaceMRUMinimizedWindows(pid: h.targetPID, shouldContinue: { true })
+            _ = f.restoreOtherSpaceMRUMinimizedWindows(pid: h.targetPID, prefetched: selected, shouldContinue: { true })
+            #expect(selected?.targetSpaceID == 8 && h.calls == ["res(802)", "res(801)"])
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = [801, 802]
+            h.minimized = [802]
+            #expect(f.prefetchOtherSpaceMRUMinimizedWindows(pid: h.targetPID, shouldContinue: { true }) == nil)
+            h.missing = [801]
+            #expect(f.prefetchOtherSpaceMRUMinimizedWindows(pid: h.targetPID, shouldContinue: { true }) == nil)
+        }
+        do {
+            let (h, registry, f) = makeFlipper()
+            h.active = [9]
+            h.minimized = Set(h.windows)
+            registry.recordMinimizedWindowIDs(
+                pid: h.targetPID, spaceID: 5, frontToBackWindowIDs: [501, 502, 503], timestamp: 1)
+            registry.recordMinimizedWindowIDs(
+                pid: h.targetPID, spaceID: 8, frontToBackWindowIDs: [801, 802], timestamp: 2)
+            _ = f.restoreOtherSpaceMRUMinimizedWindows(pid: h.targetPID, prefetched: nil, shouldContinue: { true })
+            #expect(h.minimized == [501, 502, 503])
+        }
+
+        // W-D01..W-D03
+        do {
+            let (h, _, f) = makeFlipper()
+            h.active = [5, 8]
+            h.focused = 802
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.minimized == Set(h.windows) && h.calls.last == "min(802)")
+            h.calls.removeAll()
+            _ = f.restoreMinimizedWindowsDetailed(
+                pid: h.targetPID, prefetchedWindows: nil, restoreAll: false, currentSpaceOnly: true,
+                shouldContinue: { true })
+            #expect(h.calls == ["res(802)"] && h.focus == [802])
+        }
+
+        // W-E01..W-J03
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = [501, 801]
+            h.full = [501]
+            h.focused = 501
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.minimized.isEmpty && !h.hidden)
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = [501]
+            h.full = [501]
+            h.focused = 501
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.hidden)
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = [501]
+            h.focused = 501
+            h.failures = [501: .attributeUnsupported]
+            h.menuPressResult = .success
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.calls == ["failed(501)", "menu_press"] && !h.hidden)
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = [501, 502, 503]
+            h.modal = [503]
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.calls.isEmpty && !h.hidden)
+        }
+        do {
+            let (h, _, f) = makeFlipper()
+            h.windows = []
+            let empty = f.prefetchMinimizedWindowsForRestore(
+                pid: h.targetPID, currentSpaceOnly: true, shouldContinue: { true })
+            let confirmed = f.restoreMinimizedWindowsDetailed(
+                pid: h.targetPID, prefetchedWindows: empty, restoreAll: true, currentSpaceOnly: true,
+                shouldContinue: { true })
+            #expect(empty?.isEmpty == true && confirmed.shouldReplayClick)
+        }
+    }
+
+    @Test("Managed batch minimize/restore, ownership, timeouts, animations & cancellation (W-K..W-U)")
+    func managedBatchesTimeoutsAndAnimations() {
+        do {
+            let (h, registry, f) = makeFlipper()
+            h.minimized = [501, 801]
+            let receipt = f.minimizeManagedWindows(pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(receipt?.minimizedAXWindows.map(fakeAXID) == [503, 502])
+            #expect(h.calls == ["min(502)", "min(503)"])
+            #expect(registry.hasManagedWindows(pid: h.targetPID) && h.observers.count == 1)
+            h.calls.removeAll()
+            let res = f.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+            #expect(res.restoredAny && !res.shouldReplayClick && res.expectedFrontWindow.map(fakeAXID) == 503)
+            #expect(h.calls == ["res(502)", "res(503)"] && h.focus == [503] && h.minimized == [501, 801])
+            #expect(!registry.hasManagedWindows(pid: h.targetPID) && h.observers.isEmpty)
+        }
+
+        do {
+            let (h, _, f) = makeFlipper()
+            h.minimized = [501, 801]
+            _ = f.minimizeManagedWindows(pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
+            h.calls.removeAll()
+            h.minimized.remove(502)
+            h.signalRestoredOrClosed(502)
+            h.minimized.insert(502)
+            _ = f.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+            #expect(h.calls == ["res(503)"] && h.minimized == [501, 502, 801])
+        }
+
+        do {
+            let (h, _, f) = makeFlipper()
+            h.minimized = [501, 801]
+            _ = f.minimizeManagedWindows(pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
+            h.calls.removeAll()
+            h.windows.removeAll { $0 == 502 }
+            h.windows.append(902)
+            h.windowIDs[902] = 502
+            h.minimized.insert(902)
+            _ = f.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+            #expect(h.calls == ["res(503)"] && h.minimized.contains(902))
+        }
+
+        do {
+            let (h, registry, f) = makeFlipper()
+            h.minimized = [501, 801]
+            _ = f.minimizeManagedWindows(pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
+            h.calls.removeAll()
+            h.focusedSheet = 906
+            h.roles[906] = kAXSheetRole
+            let blocked = f.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+            #expect(h.calls.isEmpty && !blocked.shouldReplayClick && registry.hasManagedWindows(pid: h.targetPID))
+            h.focusedSheet = nil
+            _ = f.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+            #expect(h.calls == ["res(502)", "res(503)"])
+        }
+
+        do {
+            let (h, registry, f) = makeFlipper()
+            h.failures[501] = .cannotComplete
+            h.appliedBeforeTimeout = [501]
+            let recMin = f.minimizeManagedWindows(pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.calls == ["min(502)", "timeout(501)", "min(503)"])
+            #expect(h.shortReads == [501] && recMin?.minimizedAXWindows.map(fakeAXID) == [503, 501, 502])
+            h.calls.removeAll()
+            h.shortReads.removeAll()
+            let recRes = f.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+            #expect(h.calls == ["res(502)", "timeout(501)", "res(503)"] && h.shortReads == [501])
+            #expect(recRes.expectedFrontWindow.map(fakeAXID) == 503 && !registry.hasManagedWindows(pid: h.targetPID))
+        }
+
+        do {
+            let (h, _, f) = makeFlipper()
+            h.minimized = [801]
+            h.interruptedEligibility = 503
+            h.animationFrames = [[501, 503], [503]]
+            let completed = f.minimizeManagedWindows(
+                pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.calls == ["min(502)", "min(501)", "min(503)"] && h.interruptedReads == 2 && h.animationPolls == 2)
+            #expect(completed?.minimizedAXWindows.map(fakeAXID) == [503, 501, 502])
+        }
+
+        do {
+            let (h, registry, f) = makeFlipper()
+            h.windows = Array(501...520)
+            h.focused = 501
+            for w in h.windows { h.spaces[w] = [5] }
+            h.failures[501] = .cannotComplete
+            h.appliedBeforeTimeout = [501]
+            h.failShortReads = true
+            _ = f.flipWithReceipt(
+                pid: h.targetPID, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: true, prefetchedMinimize: nil, shouldContinue: { true })
+            #expect(h.shortReads == [501] && h.calls.count == 20 && h.calls.last == "timeout(501)")
+            #expect(registry.recordedWindowIDs(for: h.targetPID, in: [5]) == Array(h.windows.dropFirst()))
+
+            h.failures = [:]
+            h.failShortReads = false
+            h.calls.removeAll()
+            let expectedOrder = h.windows.reversed().map { "res(\($0))" }
+            h.windows.reverse()
+            let recovered = f.restoreMinimizedWindowsDetailed(
+                pid: h.targetPID, prefetchedWindows: nil, restoreAll: true, currentSpaceOnly: true,
+                shouldContinue: { true })
+            #expect(h.calls == expectedOrder && h.focus == [501] && recovered.expectedFrontWindow.map(fakeAXID) == 501)
+        }
+    }
+}

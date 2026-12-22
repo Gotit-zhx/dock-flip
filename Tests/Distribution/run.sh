@@ -1,19 +1,24 @@
-#!/bin/bash
+#!/usr/bin/env bash
 # Verify a signed release and optionally replace an earlier version in a private directory.
 set -euo pipefail
 if (( $# < 1 || $# > 2 )); then
     echo "Usage: bash Tests/Distribution/run.sh NEW.dmg [PREVIOUS.dmg]" >&2
     exit 2
 fi
-root="$(cd "$(dirname "$0")/../.." && pwd)"
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
+min_system="$(plutil -extract LSMinimumSystemVersion raw "$root/Resources/Info.plist")"
 work="$(mktemp -d "${TMPDIR:-/tmp}/DockFlipInstall.XXXXXXXX")"
 mount="$work/image"
 apps="$work/Test Applications"
 app="$apps/DockFlip.app"
 mounted=false
 cleanup() {
-    if [[ "$mounted" == true ]]; then hdiutil detach "$mount" -quiet || return 1; fi
+    local detach_status=0
+    if [[ "$mounted" == true ]]; then
+        hdiutil detach "$mount" -quiet || hdiutil detach "$mount" -force -quiet || detach_status=$?
+    fi
     rm -rf "$work"
+    return "$detach_status"
 }
 trap cleanup EXIT
 mkdir -p "$apps"
@@ -63,11 +68,11 @@ fi
 codesign -dr - "$app" 2>&1 | grep 'designated => .*certificate leaf' >/dev/null
 for arch in arm64 x86_64; do
     lipo "$binary" -verify_arch "$arch"
-    xcrun otool -arch "$arch" -l "$binary" | awk -v arch="$arch" '
+    xcrun otool -arch "$arch" -l "$binary" | awk -v arch="$arch" -v min_system="$min_system" '
         $1 == "minos" { minos=$2 }
         $1 == "sdk" { sdk=$2 }
         END {
-            if (minos != "13.0" || sdk+0 < 26) exit 1
+            if (minos != min_system || sdk+0 < 26) exit 1
             print "PASS", arch, "minimum", minos, "SDK", sdk
         }'
 done
@@ -75,6 +80,10 @@ iconutil -c iconset -o "$work/Test.iconset" "$app/Contents/Resources/AppIcon.icn
 test "$(find "$work/Test.iconset" -name 'icon_*.png' | wc -l)" -eq 10
 for language in en zh-Hans; do
     file="$(find "$app/Contents/Resources" -ipath "*/$language.lproj/Localizable.strings" -print -quit)"
+    if [[ -z "$file" || ! -f "$file" ]]; then
+        echo "Missing $language.lproj/Localizable.strings inside $app" >&2
+        exit 1
+    fi
     plutil -lint "$file" >/dev/null
     plutil -convert json -o "$work/$language.json" "$file"
     plutil -convert json -o "$work/$language.source.json" "$root/Sources/DockFlipCore/Resources/$language.lproj/Localizable.strings"

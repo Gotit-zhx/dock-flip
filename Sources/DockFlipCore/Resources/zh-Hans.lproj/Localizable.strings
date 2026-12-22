@@ -3,7 +3,6 @@
 
 /* 应用与通用 */
 "app.name" = "DockFlip";
-"window.settings.title" = "DockFlip 设置";
 
 /* 菜单与操作 */
 "menu.settings" = "设置…";
@@ -29,16 +28,16 @@
 "menu.pause" = "暂停 DockFlip";
 "menu.resume" = "恢复 DockFlip";
 "action.quit_app" = "退出 DockFlip";
-"action.quit" = "退出";
 "action.retry" = "重试";
 "action.reset_all_defaults" = "恢复默认设置";
-"action.reset_shortcut" = "恢复默认";
+"action.reset_all_defaults_ellipsis" = "恢复默认设置…";
 "action.reset_app_help" = "将重置偏好设置和快捷键。登录项与系统权限不变。";
 
 /* 运行状态 */
 "status.paused" = "已暂停";
 "status.active" = "运行中";
 "status.stopped" = "未运行";
+"status.tooltip" = "%@ — %@";
 
 /* 行为模式与范围 */
 "flip_action.hide.title" = "隐藏应用";
@@ -52,8 +51,6 @@
 "minimize_scope.all.subtitle" = "收起该应用全部可见窗口";
 "minimize_scope.front.title" = "仅最前面的窗口";
 "minimize_scope.front.subtitle" = "仅收起最前面的窗口";
-
-/* 菜单栏弹窗 */
 
 /* 设置工具栏 */
 "tab.behavior" = "点击行为";
@@ -102,14 +99,7 @@
 "rules.reset.confirm" = "恢复默认并移除规则";
 
 /* 行为设置页 */
-"behavior.section.action" = "程序坞点击行为";
-"behavior.section.action.footer" = "点击前台应用的程序坞图标即可隐藏应用或最小化窗口，再次点击可还原。按住修饰键（⌘、⌥、⌃、⇧）或右键点击时保留系统原有操作。";
 "behavior.enable.title" = "启用 DockFlip";
-"behavior.enable.subtitle" = "点击程序坞中已激活的应用图标时收起应用";
-"behavior.preview.click_active" = "点击已显示图标";
-"behavior.preview.click_again" = "再次点击";
-"behavior.preview.restore" = "还原窗口";
-
 "behavior.hint.hide" = "点按前台应用的程序坞图标隐藏它，再点一下还原。";
 "behavior.hint.restore" = "窗口全部收起后，再点程序坞图标可还原。";
 "behavior.minimize_rules" = "最小化选项 · 仅用于 %@ 条单独规则";
@@ -145,12 +135,20 @@
 "shortcuts.global_settings.title" = "打开设置的快捷键";
 "shortcuts.placeholder.not_set" = "录制快捷键…";
 "shortcuts.recording.combo" = "按下组合键…";
+"shortcuts.recording.live_preview" = "%@ + ?";
 "shortcuts.recording.label" = "录制打开设置的快捷键";
 "shortcuts.recording.enable" = "录制成功后将启用新快捷键";
 "shortcuts.clear" = "清除";
-"shortcuts.clear.global_hotkey" = "清除快捷键";
 "shortcuts.modifier.none_compact" = "无";
 "shortcuts.modifier.none_display" = "无需修饰键";
+"shortcuts.modifier.control" = "⌃ Control";
+"shortcuts.modifier.option" = "⌥ Option";
+"shortcuts.modifier.shift" = "⇧ Shift";
+"shortcuts.modifier.command" = "⌘ Command";
+"shortcuts.modifier.separator" = " + ";
+"shortcuts.key.space" = "空格";
+"shortcuts.key.escape" = "Esc";
+"shortcuts.key.unknown" = "按键 %d";
 
 /* 快捷键冲突提示 */
 "conflict.global_modifier_only" = "请同时按下修饰键和其他按键。";
@@ -160,7 +158,6 @@
 "conflict.global_occupied" = "%@ 已被占用，请换一个快捷键。";
 "conflict.global_unknown_key" = "不支持该按键，请选择其他按键。";
 "conflict.global_unchanged" = "无法注册 %@，已保留原快捷键设置。";
-"conflict.saved_ok" = "快捷键已保存";
 
 /* 系统快捷键名称 */
 "syskey.app_switcher" = "应用切换器";
@@ -199,10 +196,8 @@
 "settings.show_menubar" = "在菜单栏中显示图标";
 "settings.reset.title" = "恢复 DockFlip 的默认设置？";
 "shortcuts.recording.cancel" = "按 Esc 取消，按 Delete 清除快捷键。";
-"reset.shortcuts.title" = "重置快捷键？";
-"reset.shortcuts.message" = "将启用默认快捷键 %@ 来打开设置。其他设置不变。";
 
-/* About */
+/* 关于 */
 "tab.about" = "关于";
 "about.summary" = "点按程序坞图标，隐藏应用或最小化窗口。";
 "about.developer" = "开发者";
@@ -226,6 +221,7 @@
 "onboarding.drag.above" = "没看到？拖这一行到下方列表";
 "onboarding.drag.left" = "没看到？向右拖入列表";
 "onboarding.drag.right" = "没看到？向左拖入列表";
+"onboarding.drag.accessibility_hint" = "%@%@";
 "onboarding.add" = "也可以点列表下方的「+」添加应用。";
 "onboarding.turn_on_short" = "打开 DockFlip 的开关";
 "onboarding.path" = "隐私与安全性 → %@";
@@ -234,6 +230,7 @@
 "onboarding.confirm" = "请确认列表中的开关已打开。";
 "onboarding.cancel" = "关闭授权指引";
 "onboarding.authorized" = "权限已开启";
+"onboarding.authorized.announcement" = "%@，%@";
 "onboarding.paused" = "DockFlip 已暂停。";
 "onboarding.stopped" = "监听未能启动，请重试。";
 "onboarding.finish" = "开始使用";

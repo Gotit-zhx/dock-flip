@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// 多语言资源加载与系统语言解析器（标准 Apple `.lproj/Localizable.strings` 架构）
 ///
@@ -6,22 +7,35 @@ import Foundation
 /// 运行时会自动发现并匹配系统首选语言（同时自动出现在设置页的“界面语言”选择器中），
 /// 未收录语言自动回退至英文（`en.lproj`），无需修改任何业务 Swift 代码。
 public enum L10n {
+    /// Canonical fallback language code (`"en"`).
     public static let defaultLanguageCode = "en"
+    /// Sentinel setting value indicating that DockFlip follows the macOS system language.
     public static let systemLanguageOption = "system"
 
+    /// A bundled localization choice presented in the interface language picker.
     public struct LanguageOption: Identifiable, Equatable, Sendable {
+        /// Canonical BCP-47 localization code (e.g. `"en"`, `"zh-Hans"`).
         public let code: String
+        /// Autonym shown to the user (e.g. `"English"`, `"简体中文"`).
         public let displayName: String
 
+        /// Stable `Identifiable` key backed by `code`.
         public var id: String { code }
 
+        /// Creates a language picker option for `code` and `displayName`.
         public init(code: String, displayName: String) {
             self.code = code
             self.displayName = displayName
         }
     }
 
-    private struct ResourceCatalog {
+    private struct State: @unchecked Sendable {
+        var overrideLanguageCodeForTesting: String?
+        var preferredLanguageOverride: String?
+        var cachedBundles: [String: Bundle] = [:]
+    }
+
+    private struct ResourceCatalog: Sendable {
         let availableLocalizations: [String]
         let normalizedAvailable: [(lower: String, original: String)]
         let canonicalByLowerCode: [String: String]
@@ -71,36 +85,22 @@ public enum L10n {
         }
     }
 
-    private static let lock = NSLock()
-    private static var _overrideLanguageCodeForTesting: String?
-    private static var _preferredLanguageOverride: String?
-    private static var cachedBundles: [String: Bundle] = [:]
+    private static let stateLock = OSAllocatedUnfairLock(initialState: State())
     private static let resourceCatalog = ResourceCatalog.load()
-    private static let cachedBundledLanguageOptions: [LanguageOption] = resourceCatalog.availableLocalizations.map { code in
+    private static let cachedBundledLanguageOptions: [LanguageOption] = resourceCatalog.availableLocalizations.map {
+        code in
         LanguageOption(code: code, displayName: nativeDisplayName(forLocalization: code))
     }
 
     /// 供单元测试或离线截图临时覆盖语言代码（如 `"en"` / `"zh-Hans"`），优先级高于用户手动设置
-    public static var overrideLanguageCodeForTesting: String? {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return _overrideLanguageCodeForTesting
-        }
-        set {
-            lock.lock()
-            _overrideLanguageCodeForTesting = newValue
-            lock.unlock()
-        }
+    package static var overrideLanguageCodeForTesting: String? {
+        get { stateLock.withLock { $0.overrideLanguageCodeForTesting } }
+        set { stateLock.withLock { $0.overrideLanguageCodeForTesting = newValue } }
     }
 
     /// 用户在应用设置中手动选择的语言代码；`nil` 或 `"system"` 表示跟随系统语言
     public static var preferredLanguageOverride: String? {
-        get {
-            lock.lock()
-            defer { lock.unlock() }
-            return _preferredLanguageOverride
-        }
+        get { stateLock.withLock { $0.preferredLanguageOverride } }
         set {
             let trimmed = newValue?.trimmingCharacters(in: .whitespacesAndNewlines)
             let normalized: String?
@@ -109,9 +109,7 @@ public enum L10n {
             } else {
                 normalized = nil
             }
-            lock.lock()
-            _preferredLanguageOverride = normalized
-            lock.unlock()
+            stateLock.withLock { $0.preferredLanguageOverride = normalized }
         }
     }
 
@@ -122,7 +120,8 @@ public enum L10n {
 
     /// 规范化 BCP-47 语言代码大小写（例如 `zh-hans` -> `zh-Hans`，`pt-br` -> `pt-BR`，`en` -> `en`）
     public static func canonicalCode(_ raw: String) -> String {
-        let trimmed = raw
+        let trimmed =
+            raw
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "_", with: "-")
         guard !trimmed.isEmpty else { return "" }
@@ -146,8 +145,9 @@ public enum L10n {
     public static func nativeDisplayName(forLocalization code: String) -> String {
         let canonical = canonicalCode(code)
         if let dict = stringsDictionary(forLocalization: canonical),
-           let custom = dict["language.native_name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !custom.isEmpty {
+            let custom = dict["language.native_name"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+            !custom.isEmpty
+        {
             return custom
         }
         let locale = Locale(identifier: canonical)
@@ -171,14 +171,19 @@ public enum L10n {
     }
 
     /// 规范化存储的语言选项（无效或未安装的语言代码自动回退为 `"system"`）
-    public static func normalizedAppLanguageSetting(_ raw: String?, availableLocalizations: [String] = L10n.availableLocalizations) -> String {
+    public static func normalizedAppLanguageSetting(
+        _ raw: String?,
+        availableLocalizations: [String] = L10n.availableLocalizations
+    ) -> String {
         guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty,
-              trimmed.caseInsensitiveCompare(systemLanguageOption) != .orderedSame else {
+            !trimmed.isEmpty,
+            trimmed.caseInsensitiveCompare(systemLanguageOption) != .orderedSame
+        else {
             return systemLanguageOption
         }
         let canonical = canonicalCode(trimmed)
-        if let installed = availableLocalizations.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
+        if let installed = availableLocalizations.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame })
+        {
             return installed
         }
         return systemLanguageOption
@@ -186,10 +191,9 @@ public enum L10n {
 
     /// 当前生效的目标语言代码
     public static var currentLanguageCode: String {
-        lock.lock()
-        let forced = _overrideLanguageCodeForTesting
-        let manual = _preferredLanguageOverride
-        lock.unlock()
+        let (forced, manual) = stateLock.withLock {
+            ($0.overrideLanguageCodeForTesting, $0.preferredLanguageOverride)
+        }
 
         if let forced {
             return forced
@@ -244,7 +248,8 @@ public enum L10n {
         }
         if let baseLang = components.first {
             if baseLang == "zh" {
-                let prefersTraditional = components.contains("hant")
+                let prefersTraditional =
+                    components.contains("hant")
                     || components.contains("tw")
                     || components.contains("hk")
                     || components.contains("mo")
@@ -303,12 +308,14 @@ public enum L10n {
                 return dict
             }
         }
-        guard let url = Bundle.module.url(
-            forResource: "Localizable",
-            withExtension: "strings",
-            subdirectory: nil,
-            localization: code
-        ) else {
+        guard
+            let url = Bundle.module.url(
+                forResource: "Localizable",
+                withExtension: "strings",
+                subdirectory: nil,
+                localization: code
+            )
+        else {
             return nil
         }
         return NSDictionary(contentsOf: url) as? [String: String]
@@ -332,11 +339,19 @@ public enum L10n {
         var urls: [URL] = []
         var seenPaths: Set<String> = []
         for root in candidateRoots {
-            guard let items = try? fm.contentsOfDirectory(
-                at: root,
-                includingPropertiesForKeys: nil,
-                options: [.skipsHiddenFiles]
-            ) else { continue }
+            let items: [URL]
+            do {
+                items = try fm.contentsOfDirectory(
+                    at: root,
+                    includingPropertiesForKeys: nil,
+                    options: [.skipsHiddenFiles]
+                )
+            } catch {
+                Log.l10n.warning(
+                    "Failed to enumerate localization directory \(root.path, privacy: .public): \(error.localizedDescription, privacy: .public)"
+                )
+                continue
+            }
             for item in items where item.pathExtension.lowercased() == "lproj" {
                 let path = item.standardizedFileURL.path
                 if seenPaths.insert(path).inserted {
@@ -363,21 +378,17 @@ public enum L10n {
 
     private static func bundle(forLocalization code: String) -> Bundle? {
         let cacheKey = code.lowercased()
-        lock.lock()
-        if let cached = cachedBundles[cacheKey] {
-            lock.unlock()
+        if let cached = stateLock.withLock({ $0.cachedBundles[cacheKey] }) {
             return cached
         }
-        lock.unlock()
 
         guard let url = lprojURL(forLocalization: code),
-              let lprojBundle = Bundle(url: url) else {
+            let lprojBundle = Bundle(url: url)
+        else {
             return nil
         }
 
-        lock.lock()
-        cachedBundles[cacheKey] = lprojBundle
-        lock.unlock()
+        stateLock.withLock { $0.cachedBundles[cacheKey] = lprojBundle }
         return lprojBundle
     }
 }

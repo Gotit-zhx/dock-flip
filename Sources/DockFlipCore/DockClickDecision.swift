@@ -3,10 +3,14 @@ import Foundation
 
 /// 点击事件快照（纯值类型，便于单元测试）
 public struct DockClickEventSnapshot: Equatable, Sendable {
+    /// Active keyboard modifier keys at the time of the click.
     public let modifiers: ModifierKeyMask
+    /// macOS event click count (`mouseEventClickState`).
     public let clickCount: Int64
+    /// Monotonic event timestamp in seconds.
     public let timestamp: TimeInterval
 
+    /// Creates a click event snapshot.
     public init(modifiers: ModifierKeyMask = [], clickCount: Int64 = 1, timestamp: TimeInterval = 0) {
         self.modifiers = modifiers
         self.clickCount = clickCount
@@ -16,15 +20,24 @@ public struct DockClickEventSnapshot: Equatable, Sendable {
 
 /// 被点击的 Dock 应用图标对应的目标应用状态快照（纯值类型，便于单元测试）
 public struct DockClickedAppSnapshot: Equatable, Sendable {
+    /// Process identifier of the clicked application.
     public let pid: pid_t
+    /// Whether the application process is currently running.
     public let isRunning: Bool
+    /// Whether the application is currently frontmost.
     public let isFrontmost: Bool
+    /// Whether the application is currently hidden (`⌘H`).
     public let isHidden: Bool
+    /// Whether the application has at least one visible window on an active Space.
     public let hasVisibleWindowOnCurrentSpace: Bool
+    /// Whether the application has at least one minimized window on an active Space.
     public let hasMinimizedWindowOnCurrentSpace: Bool
+    /// Whether the application has windows on a non-active Space.
     public let hasWindowOnOtherSpace: Bool
+    /// Normalized application bundle path used to resolve per-app rules.
     public let applicationPath: String?
 
+    /// Creates a clicked-application state snapshot.
     public init(
         pid: pid_t,
         isRunning: Bool,
@@ -71,28 +84,41 @@ public enum PendingDockClickIntent: Equatable, Sendable {
 
 /// 按下阶段记录的待确认 Dock 点击（等待鼠标抬起且确认未拖动/未长按后才执行收起或批量还原）
 public struct PendingDockClick: Equatable, Sendable {
+    /// Mouse-down screen location in Quartz coordinates.
     public let downLocation: CGPoint
+    /// Monotonic mouse-down timestamp in seconds.
     public let downTime: TimeInterval
+    /// Target application process identifier.
     public let pid: pid_t
+    /// Planned action intent evaluated at mouse-down.
     public let intent: PendingDockClickIntent
+    /// Whether the action is restricted to active Spaces.
     public let currentSpaceOnly: Bool
-    var applicationPath: String?
-    var effectiveConfig: DockFlipConfig?
+    /// Resolved application bundle path captured at mouse-down.
+    public let applicationPath: String?
+    /// Resolved per-app configuration captured at mouse-down.
+    public let effectiveConfig: DockFlipConfig?
 
+    /// Creates a pending Dock click with an explicit `PendingDockClickIntent`.
     public init(
         downLocation: CGPoint,
         downTime: TimeInterval,
         pid: pid_t,
         intent: PendingDockClickIntent,
-        currentSpaceOnly: Bool = false
+        currentSpaceOnly: Bool = false,
+        applicationPath: String? = nil,
+        effectiveConfig: DockFlipConfig? = nil
     ) {
         self.downLocation = downLocation
         self.downTime = downTime
         self.pid = pid
         self.intent = intent
         self.currentSpaceOnly = currentSpaceOnly
+        self.applicationPath = applicationPath
+        self.effectiveConfig = effectiveConfig
     }
 
+    /// Creates a pending Dock click configured with a `.flip` intent.
     public init(
         downLocation: CGPoint,
         downTime: TimeInterval,
@@ -100,13 +126,40 @@ public struct PendingDockClick: Equatable, Sendable {
         action: FlipAction,
         minimizeScope: MinimizeScope,
         fallbackToHide: Bool,
-        currentSpaceOnly: Bool = false
+        currentSpaceOnly: Bool = false,
+        applicationPath: String? = nil,
+        effectiveConfig: DockFlipConfig? = nil
     ) {
         self.downLocation = downLocation
         self.downTime = downTime
         self.pid = pid
         self.intent = .flip(action: action, minimizeScope: minimizeScope, fallbackToHide: fallbackToHide)
         self.currentSpaceOnly = currentSpaceOnly
+        self.applicationPath = applicationPath
+        self.effectiveConfig = effectiveConfig
+    }
+
+    func withResolvedContext(applicationPath: String?, effectiveConfig: DockFlipConfig?) -> Self {
+        Self(
+            downLocation: downLocation,
+            downTime: downTime,
+            pid: pid,
+            intent: intent,
+            currentSpaceOnly: currentSpaceOnly,
+            applicationPath: applicationPath,
+            effectiveConfig: effectiveConfig
+        )
+    }
+
+    /// Value equality comparing geometry, intent, Space scope, and resolved rule context.
+    public static func == (lhs: PendingDockClick, rhs: PendingDockClick) -> Bool {
+        lhs.downLocation == rhs.downLocation
+            && lhs.downTime == rhs.downTime
+            && lhs.pid == rhs.pid
+            && lhs.intent == rhs.intent
+            && lhs.currentSpaceOnly == rhs.currentSpaceOnly
+            && lhs.applicationPath == rhs.applicationPath
+            && lhs.effectiveConfig == rhs.effectiveConfig
     }
 }
 
@@ -130,6 +183,7 @@ public final class DockClickDecisionEngine {
     private var lastActionTimestamps: [pid_t: TimeInterval] = [:]
     private var lastActivationOrRestoreTimestamps: [pid_t: TimeInterval] = [:]
 
+    /// Creates a decision engine with configurable debounce, activation grace, drag, and hold thresholds.
     public init(
         debounceInterval: TimeInterval = DockClickDecisionEngine.defaultDebounceIntervalSeconds,
         activationGraceInterval: TimeInterval = DockClickDecisionEngine.defaultActivationGraceIntervalSeconds,
@@ -165,7 +219,9 @@ public final class DockClickDecisionEngine {
         1.0 / 24_000_000 + 2 * max(start.ulp, end.ulp)
     }
 
-    private static func isProtected(at time: TimeInterval, since start: TimeInterval?, for interval: TimeInterval) -> Bool {
+    private static func isProtected(at time: TimeInterval, since start: TimeInterval?, for interval: TimeInterval)
+        -> Bool
+    {
         guard let start, time >= start else { return false }
         return interval - (time - start) > clockTolerance(start, time)
     }
@@ -196,53 +252,22 @@ public final class DockClickDecisionEngine {
             return nil
         }
 
-        // 若目标应用当前未在前台、已隐藏或无可见窗口（如窗口已最小化）：
-        // - 在「最小化」模式下，若应用未隐藏且当前桌面无可见窗口：
-        //   1. 开启「仅操作当前桌面窗口」时：仅当当前桌面确实存在最小化窗口才接管还原（按开关决定还原全部或仅顶窗，
-        //      阻止系统 Dock 跳去其他桌面）；若当前桌面既无可见窗口也无最小化窗口，则放行给系统 Dock 正常切去其他桌面；
-        //   2. 关闭「仅操作当前桌面窗口」且开启「一键还原全部最小化窗口」时：维持原有全桌面一键还原；
-        // - 其余场景放行给 Dock 激活/还原并记录保护时间窗。
-        // WindowServer 可能已撤销最小化标记，第一扇窗口却还没显示。
-        // 只允许本服务正在还原的前台应用沿用收起路径，仍执行下面的防误触检查。
-        let appearing = restoringCurrentSpace && config.currentSpaceOnly && config.flipAction == .minimize
+        let appearing =
+            restoringCurrentSpace && config.currentSpaceOnly && config.flipAction == .minimize
             && (app.hasMinimizedWindowOnCurrentSpace || !app.hasWindowOnOtherSpace)
         guard app.isFrontmost,
-              !app.isHidden,
-              app.hasVisibleWindowOnCurrentSpace || appearing else {
-            if config.flipAction == .minimize,
-               app.pid > 0,
-               !app.isHidden,
-               !app.hasVisibleWindowOnCurrentSpace {
-                let restoreIntent: PendingDockClickIntent?
-                if config.currentSpaceOnly {
-                    if app.hasMinimizedWindowOnCurrentSpace {
-                        restoreIntent = config.restoreAllMinimizedOnClick
-                            ? .restoreAllMinimized
-                            : .restoreFrontMinimized
-                    } else if !config.managedOnly && config.restoreAllMinimizedOnClick && app.hasWindowOnOtherSpace {
-                        // 优先级 3/4 候选：当前桌面无窗口但其他桌面有窗口 -> 不拦截系统点击，由后台预取区分：
-                        // - 优先级 3（其他桌面有可见窗口）：预取返回空，100% 交由系统跳去 MRU 可见桌面；
-                        // - 优先级 4（其他桌面全是最小化窗口）：仅展开 MRU 最小化桌面的全部窗口，不动其余桌面。
-                        restoreIntent = .restoreOtherSpaceMRUMinimized
-                    } else {
-                        restoreIntent = nil
-                    }
-                } else if config.restoreAllMinimizedOnClick {
-                    restoreIntent = .restoreAllMinimized
-                } else {
-                    restoreIntent = nil
-                }
-
-                if let intent = restoreIntent {
-                    guard !pressIsProtected(pid: app.pid, at: event.timestamp) else { return nil }
-                    return PendingDockClick(
-                        downLocation: downLocation,
-                        downTime: event.timestamp,
-                        pid: app.pid,
-                        intent: intent,
-                        currentSpaceOnly: config.currentSpaceOnly
-                    )
-                }
+            !app.isHidden,
+            app.hasVisibleWindowOnCurrentSpace || appearing
+        else {
+            if let intent = resolveMinimizedRestoreIntent(for: app, config: config) {
+                guard !pressIsProtected(pid: app.pid, at: event.timestamp) else { return nil }
+                return PendingDockClick(
+                    downLocation: downLocation,
+                    downTime: event.timestamp,
+                    pid: app.pid,
+                    intent: intent,
+                    currentSpaceOnly: config.currentSpaceOnly
+                )
             }
             if app.pid > 0 {
                 recordApplicationActivated(pid: app.pid, at: event.timestamp)
@@ -263,6 +288,29 @@ public final class DockClickDecisionEngine {
             ),
             currentSpaceOnly: config.currentSpaceOnly
         )
+    }
+
+    private func resolveMinimizedRestoreIntent(
+        for app: DockClickedAppSnapshot,
+        config: DockFlipConfig
+    ) -> PendingDockClickIntent? {
+        guard config.flipAction == .minimize,
+            app.pid > 0,
+            !app.isHidden,
+            !app.hasVisibleWindowOnCurrentSpace
+        else {
+            return nil
+        }
+        if config.currentSpaceOnly {
+            if app.hasMinimizedWindowOnCurrentSpace {
+                return config.restoreAllMinimizedOnClick ? .restoreAllMinimized : .restoreFrontMinimized
+            }
+            if !config.managedOnly && config.restoreAllMinimizedOnClick && app.hasWindowOnOtherSpace {
+                return .restoreOtherSpaceMRUMinimized
+            }
+            return nil
+        }
+        return config.restoreAllMinimizedOnClick ? .restoreAllMinimized : nil
     }
 
     /// 拖动检测：若鼠标移动距离超过阈值则判定为拖拽图标
@@ -293,7 +341,7 @@ public final class DockClickDecisionEngine {
 
         let decision: DockClickDecision
         switch pending.intent {
-        case let .flip(action, minimizeScope, fallbackToHide):
+        case .flip(let action, let minimizeScope, let fallbackToHide):
             decision = .flip(
                 pid: pending.pid,
                 action: action,
@@ -301,15 +349,19 @@ public final class DockClickDecisionEngine {
                 fallbackToHide: fallbackToHide
             )
         case .restoreAllMinimized, .restoreFrontMinimized, .restoreOtherSpaceMRUMinimized:
-            if Self.isProtected(at: upTime, since: lastActivationOrRestoreTimestamps[pending.pid], for: activationGraceInterval) {
+            if Self.isProtected(
+                at: upTime,
+                since: lastActivationOrRestoreTimestamps[pending.pid],
+                for: activationGraceInterval
+            ) {
                 return .passThrough
             }
             recordApplicationActivated(pid: pending.pid, at: upTime)
             if pending.intent == .restoreOtherSpaceMRUMinimized {
-                // 此处只确定由 Dock 切桌面，未必会有还原动画。
                 return .restoreOtherSpaceMRUMinimized(pid: pending.pid)
             }
-            decision = pending.intent == .restoreAllMinimized
+            decision =
+                pending.intent == .restoreAllMinimized
                 ? .restoreAllMinimized(pid: pending.pid) : .restoreFrontMinimized(pid: pending.pid)
         }
 
@@ -332,17 +384,20 @@ public final class DockClickDecisionEngine {
         clickedApp: DockClickedAppSnapshot?,
         config: DockFlipConfig
     ) -> DockClickDecision {
-        guard let pending = evaluatePress(
-            event: event,
-            downLocation: .zero,
-            clickedApp: clickedApp,
-            config: config
-        ) else {
+        guard
+            let pending = evaluatePress(
+                event: event,
+                downLocation: .zero,
+                clickedApp: clickedApp,
+                config: config
+            )
+        else {
             return .passThrough
         }
         return evaluateRelease(pending: pending, upLocation: .zero, upTime: event.timestamp)
     }
 
+    /// Resets per-PID debounce and activation-grace timestamp caches.
     public func reset() {
         lastActionTimestamps.removeAll()
         lastActivationOrRestoreTimestamps.removeAll()
