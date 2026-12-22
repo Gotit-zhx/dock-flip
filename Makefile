@@ -1,8 +1,13 @@
-.PHONY: build test lint-hot-path bench-core test-interactions test-first-launch test-rules-ui test-appearance test-native-windows run install release clean
+.PHONY: build test lint-hot-path lint format-check bench-core test-interactions test-first-launch test-rules-ui test-appearance run install release clean
 
 SWIFT_MODULE_CACHE := $(CURDIR)/.build/swift-module-cache
 CLANG_MODULE_CACHE := $(CURDIR)/.build/clang-cache
 LSREGISTER := /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+
+SWIFT_TEST_CMD = mkdir -p "$(SWIFT_MODULE_CACHE)" "$(CLANG_MODULE_CACHE)" && \
+	CLANG_MODULE_CACHE_PATH="$(CLANG_MODULE_CACHE)" \
+	swift test --disable-sandbox --enable-swift-testing --disable-xctest --scratch-path .build \
+		-Xswiftc -module-cache-path -Xswiftc "$(SWIFT_MODULE_CACHE)"
 
 build:
 	@./scripts/build_app.sh
@@ -10,39 +15,36 @@ build:
 lint-hot-path:
 	@./scripts/lint_hot_path.sh
 
+lint:
+	@xcrun swift-format lint --configuration .swift-format -s -r Sources Tests
+
+format-check:
+	@xcrun swift-format lint --configuration .swift-format -r Sources Tests
+
 bench-core:
 	@./scripts/bench_core.sh
 
 test: lint-hot-path
-	@mkdir -p "$(SWIFT_MODULE_CACHE)" "$(CLANG_MODULE_CACHE)"
-	@CLANG_MODULE_CACHE_PATH="$(CLANG_MODULE_CACHE)" \
-	swift run --disable-sandbox --scratch-path .build \
-		-Xswiftc -module-cache-path -Xswiftc "$(SWIFT_MODULE_CACHE)" \
-		DockFlipTests
+	@$(SWIFT_TEST_CMD)
 
-test-interactions:
-	@set -e; for group in events windows settings lifecycle tap-lifecycle; do \
-		bash Tests/Interaction/run.sh "$$group"; \
-	done
-
-test-rules-ui:
-	@bash Tests/RulesUI/run.sh
+test-interactions: lint-hot-path
+	@$(SWIFT_TEST_CMD) --filter "EventTapServiceInteractionTests|SystemInspectorsAndWindowsTests|AppLifecycleAndFirstLaunchTests|SettingsAndControlsTests"
 
 test-first-launch:
-	@bash Tests/FirstLaunch/run.sh
+	@$(SWIFT_TEST_CMD) --filter "firstLaunchAndGuidePlacement"
+
+test-rules-ui:
+	@$(SWIFT_TEST_CMD) --filter "RulesEditorTests"
 
 test-appearance:
-	@bash Tests/Appearance/run.sh "$(CURDIR)/build/appearance"
-
-test-native-windows:
-	@bash Tests/NativeWindows/run.sh
+	@$(SWIFT_TEST_CMD) --filter "appearanceProfilesAndBilingualLabels|settingsNavigationAndWindowAutoResize|statusItemIconsAndAboutLinks"
 
 run: build
 	@open build/DockFlip.app
 
 install: build
 	@rm -rf /Applications/DockFlip.app
-	@cp -R build/DockFlip.app /Applications/DockFlip.app
+	@ditto build/DockFlip.app /Applications/DockFlip.app
 	@if [ -x "$(LSREGISTER)" ]; then "$(LSREGISTER)" -u "$(CURDIR)/build/DockFlip.app" >/dev/null 2>&1 || true; fi
 	@rm -rf build/DockFlip.app
 	@echo "✅ 已安装到 /Applications/DockFlip.app"

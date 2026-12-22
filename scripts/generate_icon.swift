@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -26,6 +25,11 @@ guard let sourceDataProvider = CGDataProvider(url: sourceURL as CFURL),
     exit(1)
 }
 
+guard let sRGBColorSpace = CGColorSpace(name: CGColorSpace.sRGB) else {
+    fputs("Failed to initialize sRGB color space\n", stderr)
+    exit(1)
+}
+
 let parentDir = outputURL.deletingLastPathComponent()
 try FileManager.default.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
@@ -33,28 +37,21 @@ func renderScaledImage(from master: CGImage, pixels: Int) -> CGImage? {
     if master.width == pixels && master.height == pixels {
         return master
     }
-    guard let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: pixels,
-        pixelsHigh: pixels,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+    guard let ctx = CGContext(
+        data: nil,
+        width: pixels,
+        height: pixels,
+        bitsPerComponent: 8,
         bytesPerRow: 0,
-        bitsPerPixel: 0
-    ), let nsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+        space: sRGBColorSpace,
+        bitmapInfo: bitmapInfo
+    ) else {
         return nil
     }
-
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = nsCtx
-    let ctx = nsCtx.cgContext
     ctx.interpolationQuality = .high
     ctx.draw(master, in: CGRect(x: 0, y: 0, width: CGFloat(pixels), height: CGFloat(pixels)))
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.cgImage
+    return ctx.makeImage()
 }
 
 // The 32 px representation belongs to two different slots, 16pt @2x and 32pt @1x.

@@ -6,18 +6,28 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build-and-test:
     runs-on: macos-26
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Run unit tests
+      - name: Run hot-path and architecture boundary lint
+        run: make lint-hot-path
+
+      - name: Run strict swift-format lint
+        run: make lint
+
+      - name: Run Swift Testing suites
         run: make test
 
-      - name: Build and verify DockFlip.app bundle
+      - name: Build and verify Universal DockFlip.app bundle
         env:
           DOCKFLIP_UNIVERSAL: "1"
         run: make build

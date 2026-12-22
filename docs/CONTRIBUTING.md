@@ -28,7 +28,8 @@ make build
 [`make build`](../scripts/build_app.sh) 会生成并校验 `build/DockFlip.app`（本地未配置签名身份时默认使用临时签名；本地签名与正式发布版不同，首次运行可能需要重新授权）。
 
 常用命令速查：
-- `make lint-hot-path`：检查事件监听热路径边界（`make test` 会自动先执行）。
+- `make lint-hot-path`：检查事件监听热路径、锁安全与零调试泄露边界（`make test` 会自动先执行）。
+- `make lint`：使用 `.swift-format` 对 `Sources` 和 `Tests` 执行严格代码规范检查。
 - `make bench-core`：在优化编译下运行核心热路径微基准测试。
 - `DOCKFLIP_UNIVERSAL=1 make build`：检查双架构（arm64 + x86_64）通用构建。
 - `make run`：构建并直接打开本地应用。
@@ -39,15 +40,15 @@ make build
 
 ## 按改动范围选择测试
 
-界面相关测试需要在已登录的 macOS 图形桌面会话中运行：
+`make test` 会通过 Swift Testing 运行全部核心与应用层测试；界面相关测试需要在已登录的 macOS 图形桌面会话中运行：
 
 | 命令 | 覆盖内容 |
 | --- | --- |
-| `make test-interactions` | 事件判断、窗口收放、设置、生命周期以及菜单栏的常规菜单、快捷菜单和诊断菜单（在临时源码副本中替换系统监听） |
+| `make test` | `lint-hot-path` + 全量 [`DockFlipCoreTests`](../Tests/DockFlipCoreTests/) 与 [`DockFlipAppTests`](../Tests/DockFlipAppTests/) |
+| `make test-interactions` | 事件判断、窗口收放、设置、生命周期以及菜单栏常规/快捷/诊断菜单（经协议 DI 注入测试替身） |
 | `make test-first-launch` | 在隔离偏好域中模拟首次授权、未授权时关闭退出、撤权、重开与升级流程 |
 | `make test-rules-ui` | 应用规则列表、搜索、空状态与行为选择 |
-| `make test-appearance` | 在 `build/appearance/` 生成中英文、浅深色与辅助功能偏好的离屏截图 |
-| `make test-native-windows` | 借助已有辅助功能权限对测试子进程的真实窗口执行最小化与还原（运行前请先看[测试边界](../Tests/NativeWindows/README.md)） |
+| `make test-appearance` | 中英文、浅深色与辅助功能显示偏好下的外观与自适应窗口高度校验 |
 
 界面改动可对照 [原生界面外观记录](NATIVE_UI.md)。离屏渲染无法覆盖真实程序坞命中、跨桌面焦点、系统授权弹窗和菜单栏背景合成，涉及这些部分时请在 PR 中注明需要实机复核。
 
@@ -55,12 +56,14 @@ make build
 
 ## 代码结构与提交约定
 
-- **[DockFlipCore](../Sources/DockFlipCore/)**：偏好与应用规则模型、快捷键、程序坞命中、事件判断、桌面归属与窗口操作。改动收放/还原逻辑时，请同步在 [DockFlipTests](../Sources/DockFlipTests/) 补充用例（覆盖普通最小化与智能收起）。
-- **[DockFlip](../Sources/DockFlip/)**：管理应用生命周期、菜单栏原生菜单、权限引导、设置与热键。右键菜单切换默认动作，单独规则在「应用规则」中编辑。
-- **测试替身同步**：[交互测试](../Tests/Interaction/run.sh)与[首次启动测试](../Tests/FirstLaunch/run.sh)会临时替换部分系统调用；改动监听、热键或窗口接口后请确认测试替身仍然生效。
+详细工程与代码规范见根目录 [`AGENTS.md`](../AGENTS.md)：
+
+- **[DockFlipCore](../Sources/DockFlipCore/)**：偏好与应用规则模型、快捷键、程序坞命中、事件判断、桌面归属与窗口操作。改动收放/还原逻辑时，请同步在 [`DockFlipCoreTests`](../Tests/DockFlipCoreTests/) 补充用例（覆盖普通最小化与智能收起）。
+- **[DockFlipApp](../Sources/DockFlipApp/)** 与 **[DockFlip](../Sources/DockFlip/main.swift)**：`DockFlipApp` 管理应用生命周期、菜单栏原生菜单、权限引导、设置与热键，`DockFlip` 为薄入口。界面与交互回归补充在 [`DockFlipAppTests`](../Tests/DockFlipAppTests/)。
+- **依赖注入与测试隔离**：系统边界通过协议端口注入，禁止新增 `sed` 源码改写或探针拼接脚本；测试必须使用隔离的 `UserDefaults(suiteName:)`。
 - **中英文文案同步**：界面文案集中在 [语言资源](../Sources/DockFlipCore/Resources/)，修改时请同步维护 `en.lproj` 和 `zh-Hans.lproj` 的键名与占位符，并检查浅深色模式、键盘导航和辅助功能标签。
-- **兼容性与生命周期**：使用新 API 时通过 `@available` 检查版本并兼容 macOS 13；避免在事件回调中同步等待主线程；关闭窗口后释放授权指引和设置窗口。
-- **提交 PR 前**：至少运行 `make test` 和 `make build`，按需补充测试；如果改动影响了用户可见行为，请同步更新中英文 README、[使用指南](GUIDE.md)、[常见问题](FAQ.md)和[更新日志](CHANGELOG.md)，并按 [PR 模板](../.github/PULL_REQUEST_TEMPLATE.md) 说明验证情况。
+- **兼容性与生命周期**：使用新 API 时通过 `@available` 检查版本并兼容 macOS 13；统一使用 `OSAllocatedUnfairLock`，避免在 `DockFlipCore` 中同步阻塞或等待主线程；关闭窗口后释放授权指引和设置窗口。
+- **提交 PR 前**：运行 `make lint-hot-path`、`make lint`、`make test` 和 `make build`，按需补充测试；如果改动影响了用户可见行为，请同步更新中英文 README、[使用指南](GUIDE.md)、[常见问题](FAQ.md)和[更新日志](CHANGELOG.md)，并按 [PR 模板](../.github/PULL_REQUEST_TEMPLATE.md) 说明验证情况。
 
 ---
 

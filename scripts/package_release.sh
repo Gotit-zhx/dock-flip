@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 RAW_VERSION="${1:-}"
 if [[ -z "$RAW_VERSION" ]]; then
     RAW_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$ROOT_DIR/Resources/Info.plist")"
@@ -14,9 +14,22 @@ fi
 
 RELEASE_DIR="$ROOT_DIR/build/release"
 STAGING_DIR="$RELEASE_DIR/dmg-staging"
+APP_BUNDLE="$ROOT_DIR/build/DockFlip.app"
 DMG_NAME="DockFlip-${VERSION}.dmg"
 DMG_PATH="$RELEASE_DIR/$DMG_NAME"
 SHA_PATH="$DMG_PATH.sha256"
+LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+
+cleanup() {
+    rm -rf "$STAGING_DIR"
+    if [[ -d "$APP_BUNDLE" ]]; then
+        if [[ -x "$LSREGISTER" ]]; then
+            "$LSREGISTER" -u "$APP_BUNDLE" >/dev/null 2>&1 || true
+        fi
+        rm -rf "$APP_BUNDLE"
+    fi
+}
+trap cleanup EXIT
 
 mkdir -p "$RELEASE_DIR"
 rm -rf "$STAGING_DIR" "$DMG_PATH" "$SHA_PATH"
@@ -26,7 +39,7 @@ DOCKFLIP_UNIVERSAL=1 DOCKFLIP_VERSION="$VERSION" "$ROOT_DIR/scripts/build_app.sh
 
 echo "==> 准备 DMG 镜像目录（包含 DockFlip.app 与 Applications 快捷方式）..."
 mkdir -p "$STAGING_DIR"
-cp -R "$ROOT_DIR/build/DockFlip.app" "$STAGING_DIR/DockFlip.app"
+ditto "$APP_BUNDLE" "$STAGING_DIR/DockFlip.app"
 ln -s /Applications "$STAGING_DIR/Applications"
 
 echo "==> 使用 hdiutil 生成压缩镜像 $DMG_PATH..."
@@ -37,14 +50,6 @@ echo "==> 使用 hdiutil 生成压缩镜像 $DMG_PATH..."
     -format UDZO \
     -imagekey zlib-level=9 \
     "$DMG_PATH"
-
-rm -rf "$STAGING_DIR"
-
-LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
-if [[ -x "$LSREGISTER" ]]; then
-    "$LSREGISTER" -u "$ROOT_DIR/build/DockFlip.app" >/dev/null 2>&1 || true
-fi
-rm -rf "$ROOT_DIR/build/DockFlip.app"
 
 echo "==> 计算 SHA-256 校验值..."
 (

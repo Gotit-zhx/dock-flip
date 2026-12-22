@@ -28,7 +28,7 @@ struct DockFlipCoreBench {
         let zones = DockHitZoneTester.computeDockZones(
             screenQuartzRects: [
                 CGRect(x: 0, y: 0, width: 1728, height: 1117),
-                CGRect(x: 1728, y: 0, width: 2560, height: 1440)
+                CGRect(x: 1728, y: 0, width: 2560, height: 1440),
             ],
             orientation: .bottom,
             bandThickness: 180
@@ -80,6 +80,10 @@ struct DockFlipCoreBench {
 SWIFT
 
 swiftc -O -whole-module-optimization -parse-as-library \
+    -package-name dock_flip \
+    "$ROOT_DIR/Sources/DockFlipCore/CoreConstants.swift" \
+    "$ROOT_DIR/Sources/DockFlipCore/Log.swift" \
+    "$ROOT_DIR/Sources/DockFlipCore/SkyLightBridge.swift" \
     "$ROOT_DIR/Sources/DockFlipCore/Localization.swift" \
     "$ROOT_DIR/Sources/DockFlipCore/Shortcuts.swift" \
     "$ROOT_DIR/Sources/DockFlipCore/Models.swift" \
