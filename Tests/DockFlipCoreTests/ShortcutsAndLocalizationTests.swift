@@ -7,7 +7,7 @@ import Testing
 struct ShortcutsAndLocalizationTests {
     @Test("ShortcutConflictDetector validation, modifier-only, and function keys")
     @MainActor
-    func shortcutValidationAndFunctionKeys() {
+    func shortcutValidationAndFunctionKeys() throws {
         let defaultKey = KeyCombo.defaultSettingsHotKey
         #expect(defaultKey.displayString == "⌃⌥⌘.")
         #expect(ShortcutConflictDetector.validateGlobalSettingsHotKey(defaultKey, systemHotKeys: []).severity == .none)
@@ -37,7 +37,7 @@ struct ShortcutsAndLocalizationTests {
         }
 
         let suite = "com.dockflip.shortcuts.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
 
@@ -69,7 +69,7 @@ struct ShortcutsAndLocalizationTests {
     }
 
     @Test("L10n bilingual key parity, format specifier parity, localized key names, and language resolution")
-    func localizationParityAndResolution() {
+    func localizationParityAndResolution() throws {
         let available = L10n.availableLocalizations
         #expect(available.contains("en"))
         #expect(available.contains("zh-Hans"))
@@ -95,7 +95,7 @@ struct ShortcutsAndLocalizationTests {
         #expect(zhDict.values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
 
         // Format specifier parity between en and zh-Hans
-        let regex = try! NSRegularExpression(pattern: "%[@dfi]")
+        let regex = try NSRegularExpression(pattern: "%[@dfi]")
         for key in enKeys {
             let enVal = enDict[key] ?? ""
             let zhVal = zhDict[key] ?? ""

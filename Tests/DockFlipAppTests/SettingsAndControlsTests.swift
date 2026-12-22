@@ -51,10 +51,10 @@ private final class MockHotKeyRegistrar: HotKeyRegistering {
 @MainActor
 struct SettingsAndControlsTests {
     @Test("ShortcutRecorderController key handling, conflict rollback, and disabled-to-enabled recording (E01)")
-    func shortcutRecorderLifecycle() {
+    func shortcutRecorderLifecycle() throws {
         _ = NSApplication.shared
         let suite = "com.dockflip.apptests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
@@ -69,11 +69,13 @@ struct SettingsAndControlsTests {
         ] {
             recorder.startRecording()
             if disable { settings.enableSettingsHotKey = false }
-            let key = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: mask, timestamp: 0,
-                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
-                isARepeat: false, keyCode: UInt16(code)
-            )!
+            let key = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: mask, timestamp: 0,
+                    windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                    isARepeat: false, keyCode: UInt16(code)
+                )
+            )
             let consumed = recorder.handleLocalEvent(key) == nil
             let severity = recorder.feedbackResult.severity
             #expect(consumed != disable)
@@ -87,11 +89,13 @@ struct SettingsAndControlsTests {
         for code in [KeyCodeConstants.tab, KeyCodeConstants.delete, KeyCodeConstants.forwardDelete] {
             settings.settingsHotKey = .defaultSettingsHotKey
             recorder.startRecording()
-            let key = NSEvent.keyEvent(
-                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
-                isARepeat: false, keyCode: UInt16(code)
-            )!
+            let key = try #require(
+                NSEvent.keyEvent(
+                    with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                    windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                    isARepeat: false, keyCode: UInt16(code)
+                )
+            )
             let forwarded = recorder.handleLocalEvent(key) != nil
             #expect(forwarded == (code == KeyCodeConstants.tab))
             #expect(!recorder.isRecordingGlobalHotKey)
@@ -117,11 +121,13 @@ struct SettingsAndControlsTests {
         registrar.start(hotKey: prior)
         registrar.rejectedKeyCode = KeyCombo.defaultSettingsHotKey.keyCode
         recorder.startRecording()
-        let conflict = NSEvent.keyEvent(
-            with: .keyDown, location: .zero, modifierFlags: [.control, .option, .command], timestamp: 0,
-            windowNumber: 0, context: nil, characters: ".", charactersIgnoringModifiers: ".",
-            isARepeat: false, keyCode: UInt16(KeyCombo.defaultSettingsHotKey.keyCode)
-        )!
+        let conflict = try #require(
+            NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [.control, .option, .command], timestamp: 0,
+                windowNumber: 0, context: nil, characters: ".", charactersIgnoringModifiers: ".",
+                isARepeat: false, keyCode: UInt16(KeyCombo.defaultSettingsHotKey.keyCode)
+            )
+        )
         _ = recorder.handleLocalEvent(conflict)
         #expect(settings.settingsHotKey == prior)
         #expect(DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false).settingsHotKey == prior)
@@ -177,10 +183,10 @@ struct SettingsAndControlsTests {
     }
 
     @Test("SettingsNavigationState migration and SettingsWindowController manual-resize & shrink behavior")
-    func settingsNavigationAndWindowAutoResize() {
+    func settingsNavigationAndWindowAutoResize() throws {
         _ = NSApplication.shared
         let suite = "com.dockflip.win.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         defaults.set("shortcuts", forKey: "dockflip.selectedSettingsPane")
@@ -373,13 +379,13 @@ struct SettingsAndControlsTests {
     }
 
     @Test("Appearance profiles, InterfaceDisplay, bilingual toolbar/About labels, and PermissionSheet sizing")
-    func appearanceProfilesAndBilingualLabels() {
+    func appearanceProfilesAndBilingualLabels() throws {
         _ = NSApplication.shared
         let savedOverride = L10n.overrideLanguageCodeForTesting
         defer { L10n.overrideLanguageCodeForTesting = savedOverride }
 
         let suite = "com.dockflip.appearance.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)

@@ -9,7 +9,9 @@ import Testing
 struct SettingsAndApplicationRulesTests {
     private func makeIsolatedDefaults() -> (UserDefaults, String) {
         let suite = "com.dockflip.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("Unable to create isolated UserDefaults suite \(suite)")
+        }
         return (defaults, suite)
     }
 
@@ -265,7 +267,10 @@ struct SettingsAndApplicationRulesTests {
         ]
         for (codeStr, maskStr) in invalidInputs {
             let caseSuite = "com.dockflip.e03.\(UUID().uuidString)"
-            let caseDefaults = UserDefaults(suiteName: caseSuite)!
+            guard let caseDefaults = UserDefaults(suiteName: caseSuite) else {
+                Issue.record("Unable to create isolated UserDefaults suite \(caseSuite)")
+                continue
+            }
             defer { caseDefaults.removePersistentDomain(forName: caseSuite) }
             let code = Int(codeStr)
             if let code { caseDefaults.set(code, forKey: "dockflip.settingsHotKeyKeyCode") }

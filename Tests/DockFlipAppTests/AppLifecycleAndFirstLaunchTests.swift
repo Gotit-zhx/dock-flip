@@ -207,9 +207,9 @@ struct AppLifecycleAndFirstLaunchTests {
     }
 
     @Test("Main menu and dynamic status bar context/diagnostics menus (M01–M14)")
-    func menusAndStatusMenuModes() {
+    func menusAndStatusMenuModes() throws {
         let suite = "com.dockflip.menus.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let (delegate, settings, ports, _, _) = makeDelegate(trusted: false, defaults: defaults)
@@ -280,9 +280,9 @@ struct AppLifecycleAndFirstLaunchTests {
     }
 
     @Test("Lifecycle pause/resume, backoff recovery, overlapping suspensions, and clean shutdown (L01–L26)")
-    func lifecycleRecoveryAndSuspensions() {
+    func lifecycleRecoveryAndSuspensions() throws {
         let suite = "com.dockflip.lifecycle.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let (delegate, settings, ports, tap, _) = makeDelegate(trusted: true, defaults: defaults)
@@ -337,7 +337,7 @@ struct AppLifecycleAndFirstLaunchTests {
     }
 
     @Test("First-launch onboarding, grant/revoke, locked launch, duplicate instance, conflict & GuidePlacement")
-    func firstLaunchAndGuidePlacement() {
+    func firstLaunchAndGuidePlacement() throws {
         // 1. GuidePlacement.beside geometry across displays
         let primary = CGRect(x: 0, y: 0, width: 1440, height: 900)
         let second = CGRect(x: -1280, y: 100, width: 1280, height: 800)
@@ -359,7 +359,7 @@ struct AppLifecycleAndFirstLaunchTests {
 
         // 2. Denied launch with --open-settings waits for consent, handles revoke & confirm
         let suite = "com.dockflip.firstlaunch.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let (delegate, settings, ports, _, hotKey) = makeDelegate(
@@ -405,7 +405,7 @@ struct AppLifecycleAndFirstLaunchTests {
 
         // 3. Locked launch defers presentation until active session reconciles
         let lockedSuite = "com.dockflip.locked.\(UUID().uuidString)"
-        let lockedDefaults = UserDefaults(suiteName: lockedSuite)!
+        let lockedDefaults = try #require(UserDefaults(suiteName: lockedSuite))
         defer { lockedDefaults.removePersistentDomain(forName: lockedSuite) }
         let (lockedDelegate, _, lockedPorts, _, _) = makeDelegate(
             trusted: false, locked: true, defaults: lockedDefaults)
@@ -422,7 +422,7 @@ struct AppLifecycleAndFirstLaunchTests {
 
         // 4. Duplicate instance terminates immediately and posts reopen notification
         let dupSuite = "com.dockflip.dup.\(UUID().uuidString)"
-        let dupDefaults = UserDefaults(suiteName: dupSuite)!
+        let dupDefaults = try #require(UserDefaults(suiteName: dupSuite))
         defer { dupDefaults.removePersistentDomain(forName: dupSuite) }
         let (dupDelegate, _, dupPorts, dupTap, _) = makeDelegate(trusted: true, defaults: dupDefaults)
         dupPorts.duplicateInstance = true
@@ -432,7 +432,7 @@ struct AppLifecycleAndFirstLaunchTests {
 
         // 5. Occupied shortcut conflict surfaces error on RuntimeStatusStore & recovers on re-enable
         let conflictSuite = "com.dockflip.conflict.\(UUID().uuidString)"
-        let conflictDefaults = UserDefaults(suiteName: conflictSuite)!
+        let conflictDefaults = try #require(UserDefaults(suiteName: conflictSuite))
         defer { conflictDefaults.removePersistentDomain(forName: conflictSuite) }
         let (cDelegate, cSettings, _, _, cHotKey) = makeDelegate(trusted: true, defaults: conflictDefaults)
         cHotKey.rejectedCode = KeyCombo.defaultSettingsHotKey.keyCode
@@ -446,7 +446,7 @@ struct AppLifecycleAndFirstLaunchTests {
 
         // 6. Floating guide card placement, background pause & paused-grant resume flow
         let cardSuite = "com.dockflip.card.\(UUID().uuidString)"
-        let cardDefaults = UserDefaults(suiteName: cardSuite)!
+        let cardDefaults = try #require(UserDefaults(suiteName: cardSuite))
         defer { cardDefaults.removePersistentDomain(forName: cardSuite) }
         let (cardDelegate, cardSettings, cardPorts, _, _) = makeDelegate(trusted: false, defaults: cardDefaults)
         cardPorts.acceptsDeepLink = true

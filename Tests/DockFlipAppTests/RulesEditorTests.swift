@@ -12,7 +12,7 @@ struct RulesEditorTests {
     @Test("RuleEditorViewModel drop validation, deduplication, inheritance, reveal, and search")
     func ruleEditorDropAndSearchWorkflow() async throws {
         let suite = "com.dockflip.rulesui.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)

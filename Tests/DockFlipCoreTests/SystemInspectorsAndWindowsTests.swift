@@ -294,10 +294,14 @@ struct SystemInspectorsAndWindowsTests {
             var values: [String: Any] = [
                 "AXRole": "AXButton",
                 "AXIdentifier": CFEqual(element, a) ? "app.space.2" : bIdentifier,
-                "wid": CFEqual(element, a) ? 501 : 502,
-                "AXPosition": AXValueCreate(.cgPoint, &origin)!,
-                "AXSize": AXValueCreate(.cgSize, &size)!
+                "wid": CFEqual(element, a) ? 501 : 502
             ]
+            if let positionValue = AXValueCreate(.cgPoint, &origin) {
+                values["AXPosition"] = positionValue
+            }
+            if let sizeValue = AXValueCreate(.cgSize, &size) {
+                values["AXSize"] = sizeValue
+            }
             if CFEqual(element, display) {
                 values = ["AXRole": "AXGroup", "AXIdentifier": container]
             }

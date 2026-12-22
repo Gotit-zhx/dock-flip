@@ -353,8 +353,13 @@ private func makeMouseEvent(
     clicks: Int64 = 1
 ) -> CGEvent {
     let button: CGMouseButton = (type == .rightMouseDown || type == .rightMouseUp) ? .right : .left
-    let event = CGEvent(
-        mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: button)!
+    guard
+        let event = CGEvent(
+            mouseEventSource: nil, mouseType: type, mouseCursorPosition: CGPoint(x: x, y: y), mouseButton: button
+        )
+    else {
+        preconditionFailure("Unable to create synthetic mouse CGEvent")
+    }
     event.flags = flags
     event.timestamp = timestamp
     event.setIntegerValueField(.mouseEventNumber, value: number)
@@ -375,7 +380,9 @@ struct EventTapServiceInteractionTests {
     @MainActor
     private func makeSettings() -> (DockFlipSettings, UserDefaults, String) {
         let suite = "com.dockflip.taptests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        guard let defaults = UserDefaults(suiteName: suite) else {
+            preconditionFailure("Unable to create isolated UserDefaults suite \(suite)")
+        }
         let settings = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
         settings.isEnabled = true
         settings.flipAction = .minimize
@@ -693,7 +700,10 @@ struct EventTapServiceInteractionTests {
                 Issue.record("Expected both primary and session taps")
                 return
             }
-            let ev = CGEvent(source: nil)!
+            guard let ev = CGEvent(source: nil) else {
+                Issue.record("Unable to create CGEvent")
+                return
+            }
             service.seedPendingClickForTesting(
                 PendingDockClick(downLocation: .zero, downTime: 0, pid: 1, intent: .restoreFrontMinimized))
             service.setDragTrackingForTesting(true)
