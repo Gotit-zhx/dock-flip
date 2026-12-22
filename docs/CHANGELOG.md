@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.5
+
+- 拆分核心模块与界面模块，热路径状态统一迁移至 `OSAllocatedUnfairLock` 并启用全目标严格并发检查（`StrictConcurrency`），提升事件处理稳定性与并发安全。
+- 重构设置窗口与首次权限引导窗口管理，采用基于 `PreferenceKey` 的分组表单内容高度自适应，完善高对比度、降低透明度、减弱动态效果及辅助功能标识支持。
+- 统一本地化资源加载与测试依赖注入，全面迁移至 Swift Testing 并强化构建、签名与打包脚本校验。
+
+Splits core and UI modules, unifies hot-path synchronization on `OSAllocatedUnfairLock` with `StrictConcurrency` enabled across all targets, refactors Settings and onboarding windows with `PreferenceKey`-driven grouped-form auto-sizing and improved accessibility/display-contrast support, and migrates tests to Swift Testing with hardened build and packaging verification.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.3.4
 
 修复调度中心跨桌面拖动窗口后，右键点按当前桌面的预览可能误关已移走窗口的问题。DockFlip 现在会核对窗口所属的桌面。若多个预览重叠且无法确定点中了哪个窗口，DockFlip 会取消本次关闭。
