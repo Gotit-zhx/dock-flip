@@ -25,7 +25,7 @@
 
 ---
 
-DockFlip is a free, native Swift utility for **macOS 13+** (Apple Silicon & Intel) that turns clicking the active app’s Dock icon into a clean toggle — without replacing the system Dock. Zero external dependencies, 100% offline, and MIT open source.
+DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is a free, native Swift utility for **macOS 13+** (Apple Silicon & Intel) that turns clicking the active app’s Dock icon into a clean toggle — without replacing the system Dock. Zero external dependencies, 100% offline, and MIT open source.
 
 <p align="center">
   <img src="docs/assets/demo-hide.svg" width="264" alt="Hide App mode">

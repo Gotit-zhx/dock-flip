@@ -114,6 +114,10 @@ macOS 原生全屏窗口不能直接最小化。即使开启了「无法最小�
 - **Click2Minimize** 与 **Supercharge** 为闭源付费工具；**uBar** 是付费任务栏替代品；**DockDoor** 侧重悬停实时缩略图预览（可与 DockFlip 互补共存）。
 - 完整横向对比见 [DockFlip 竞品对比页](https://gotit-zhx.github.io/dock-flip/zh/compare/)。
 
+### DockFlip（Gotit-zhx/dock-flip）和同名项目 geezery/DockFlip 是同一个软件吗？
+
+不是，两者是碰巧同名的独立开源项目。**Gotit-zhx 出品的 DockFlip**（`github.com/Gotit-zhx/dock-flip`，MIT 协议，Bundle ID `com.dockflip.app`，与 TopSwitch 为同系列）专注零弹窗点击前台程序坞图标隐藏/最小化/智能收起以及调度中心右键关窗；不包含程序坞悬停预览弹窗、Flip 3D 切换或窗口贴靠。
+
 ---
 
 ## 还没解决？

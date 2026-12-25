@@ -6,10 +6,12 @@
   "site_url": "https://gotit-zhx.github.io/dock-flip",
   "sub_category": "Window Management",
   "alternate_names": [
+    "DockFlip by Gotit-zhx",
+    "Gotit-zhx/dock-flip",
     "DockFlip for macOS",
     "DockFlip macOS Dock Click to Minimize"
   ],
-  "dmg_size": "2.8 MB",
+  "dmg_size": "3.0 MB",
   "date_published": "2026-12-08",
   "verification": {
     "google": "MJn4SU5lvOhabVXTK1ehZn_210NsSSZt8gfCPkNV28U"
@@ -70,7 +72,7 @@
           "h1": "How to Get Windows Taskbar Click-to-Minimize Behavior on the macOS Dock",
           "card_summary": "Bring Windows taskbar click-to-minimize and click-to-restore to the native macOS Dock using Hide App, Minimize All, or Smart Minimize—without replacing the Dock.",
           "answer": "To make macOS minimize or hide an active app when you click its Dock icon—just like the Windows taskbar—install **DockFlip** (free, MIT open source, macOS 13+) and grant Accessibility permission. Unlike taskbar replacements such as uBar, DockFlip keeps your native macOS Dock 100% intact and lets you pick Hide App, Minimize All, Minimize Front, or per-app **Smart Minimize**.",
-          "answer_sub": "Zero external dependencies, 2.8 MB Universal DMG, 100% offline. Also supports per-app `Use macOS` rules so apps like Finder can keep native behavior.",
+          "answer_sub": "Zero external dependencies, 3.0 MB Universal DMG, 100% offline. Also supports per-app `Use macOS` rules so apps like Finder can keep native behavior.",
           "steps_title": "3-Step Setup on macOS 13–26",
           "steps": [
             {
@@ -243,7 +245,7 @@
         "trust_items": [
           { "title": "Free & MIT Open Source", "desc": "No subscriptions, no paywalls, ever." },
           { "title": "100% Offline", "desc": "Zero network calls, zero telemetry." },
-          { "title": "2.8 MB Native Swift", "desc": "Apple Silicon & Intel Universal." },
+          { "title": "3.0 MB Native Swift", "desc": "Apple Silicon & Intel Universal." },
           { "title": "Native Dock Intact", "desc": "Zero hacks or taskbar replacements." }
         ],
         "faq_title": "Quick answers",
@@ -255,12 +257,12 @@
         "companion_one_liner": "Pair DockFlip on the bottom Dock with TopSwitch on the top menu bar.",
         "closing_line1": "Make the macOS Dock",
         "closing_line2": "work the way you expect.",
-        "closing_sub": "2.8 MB Universal Binary for macOS 13+. Free, offline, and open source under MIT."
+        "closing_sub": "3.0 MB Universal Binary for macOS 13+. Free, offline, and open source under MIT."
       },
       "home_title": "DockFlip — Click macOS Dock Icons to Minimize or Hide Apps (Free & Open Source)",
       "home_description": "DockFlip is a free, MIT-licensed native Swift macOS app: click the active Dock icon to hide, minimize, or Smart Minimize windows, and right-click Mission Control previews to close.",
       "hero_h1": "Click macOS Dock icons to hide or minimize windows.",
-      "answer_lead": "**DockFlip** is a free, MIT-licensed native Swift utility for **macOS 13+** (Apple Silicon & Intel) that lets you click the active app's Dock icon to **hide, minimize, or Smart Minimize** its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and **right-click window previews in Mission Control or App Exposé** to close them.",
+      "answer_lead": "**DockFlip** (by **Gotit-zhx**, `github.com/Gotit-zhx/dock-flip`, bundle ID `com.dockflip.app`) is a free, MIT-licensed native Swift utility for **macOS 13+** (Apple Silicon & Intel) that lets you click the active app's Dock icon to **hide, minimize, or Smart Minimize** its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and **right-click window previews in Mission Control or App Exposé** to close them. It focuses purely on zero-popup click toggling and Mission Control closing, and is unrelated to the separate GPL-3.0 hover-preview / Flip 3D project `geezery/DockFlip`.",
       "answer_sub": "Built with zero external Swift dependencies, zero network requests, and zero telemetry. It keeps your native macOS Dock intact while giving every app customizable click rules.",
       "cta_download": "Download DMG",
       "cta_brew": "Install with Homebrew",
@@ -269,7 +271,7 @@
       "facts": [
         { "label": "Price & License", "value": "Free · MIT" },
         { "label": "Compatibility", "value": "macOS 13+ Universal" },
-        { "label": "Installer Size", "value": "2.8 MB DMG" },
+        { "label": "Installer Size", "value": "3.0 MB DMG" },
         { "label": "External Deps", "value": "0 Packages (Swift)" },
         { "label": "Right-Click Path", "value": "~23 µs Passthrough" },
         { "label": "Privacy", "value": "100% Offline · 0 Telemetry" }
@@ -418,7 +420,7 @@
           ["Current Desktop Only (Multi-Space Aware)", "Yes (default on)", "N/A", "Basic", "Limited", "Yes", "Taskbar grouping"],
           ["Preserves Native macOS Dock", "Yes", "Yes", "Yes", "Yes", "Yes", "No (replaces Dock)"],
           ["Offline & Zero Telemetry", "Yes (0 network requests)", "Yes", "Closed source", "Closed source", "Open source", "Closed source"],
-          ["Installer & Stack", "2.8 MB Universal Swift (0 deps)", "System", "Commercial", "Commercial", "Swift app", "Commercial"]
+          ["Installer & Stack", "3.0 MB Universal Swift (0 deps)", "System", "Commercial", "Commercial", "Swift app", "Commercial"]
         ],
         "choose_title": "Which tool fits your workflow?",
         "scenarios": [
@@ -460,6 +462,13 @@
             "q": "How do I get Windows taskbar click-to-minimize behavior on macOS without replacing the Dock?",
             "a": [
               "Install DockFlip via GitHub Releases (`DockFlip-{version}.dmg`) or Homebrew (`brew install --cask gotit-zhx/tap/dockflip`), grant Accessibility access, and keep Hide App (cleanest Dock) or switch Behavior to Minimize All / Smart Minimize. Your native macOS Dock appearance, icons, and drag-and-drop stay 100% unchanged."
+            ]
+          },
+          {
+            "id": "cmp-disambiguation",
+            "q": "Is DockFlip (Gotit-zhx/dock-flip) related to geezery/DockFlip?",
+            "a": [
+              "No—they are two independent macOS projects that share the same name. **DockFlip by Gotit-zhx** (`github.com/Gotit-zhx/dock-flip`, MIT license, `com.dockflip.app`, companion to TopSwitch) is a zero-popup click-to-hide/minimize/Smart Minimize utility with Mission Control right-click window closing. It does **not** add Dock hover window lists, Flip 3D `⌘Tab`, or window snapping (features associated with `geezery/DockFlip`)."
             ]
           }
         ],
@@ -543,6 +552,14 @@
             "**Revoke permission:** Turn off **DockFlip** in **System Settings → Privacy & Security → Accessibility** (it stops monitoring immediately).",
             "**Uninstall:** Quit DockFlip and drag it to the Trash, or run `brew uninstall --cask --zap dockflip` to remove both the app and `~/Library/Preferences/com.dockflip.app.plist`."
           ]
+        },
+        {
+          "id": "disambiguation-geezery",
+          "q": "Is DockFlip by Gotit-zhx the same app as geezery/DockFlip?",
+          "a": [
+            "No. **DockFlip by Gotit-zhx** (`github.com/Gotit-zhx/dock-flip`, bundle ID `com.dockflip.app`, MIT license) is an independent open-source utility focused solely on clicking the active Dock icon to hide, minimize, or Smart Minimize windows—plus right-clicking Mission Control & App Exposé previews to close them.",
+            "It has no connection to `geezery/DockFlip` and does not include Dock hover window lists, Flip 3D `⌘Tab` switching, or window snapping."
+          ]
         }
       ]
     },
@@ -592,7 +609,7 @@
           "h1": "如何让 macOS 程序坞像 Windows 任务栏一样点击图标最小化",
           "card_summary": "不替换系统原生程序坞，用隐藏应用、最小化全部或智能收起模式，把 Windows 点击任务栏图标收放窗口的顺手习惯带回 Mac。",
           "answer": "想在 macOS 上像 Windows 任务栏一样「点按当前前台应用的程序坞图标即可最小化或还原」，只需安装免费 MIT 开源的 **DockFlip**（支持 macOS 13+）并开启辅助功能权限。与 uBar 等替换任务栏的付费软件不同，DockFlip 100% 保留原生 macOS 程序坞，提供隐藏应用、最小化全部/前窗与按应用**智能收起**三种模式。",
-          "answer_sub": "纯原生 Swift、零第三方依赖、2.8 MB Universal 安装包、零联网运行；支持在「应用规则」中为访达等单独保留系统原生点击。",
+          "answer_sub": "纯原生 Swift、零第三方依赖、3.0 MB Universal 安装包、零联网运行；支持在「应用规则」中为访达等单独保留系统原生点击。",
           "steps_title": "3 步完成配置（macOS 13–26）",
           "steps": [
             {
@@ -765,7 +782,7 @@
         "trust_items": [
           { "title": "免费 · MIT 开源", "desc": "永久免费，无订阅、无广告。" },
           { "title": "完全离线运行", "desc": "零联网请求，零数据收集。" },
-          { "title": "2.8 MB 原生 Swift", "desc": "Apple Silicon 与 Intel 通用。" },
+          { "title": "3.0 MB 原生 Swift", "desc": "Apple Silicon 与 Intel 通用。" },
           { "title": "保留原生程序坞", "desc": "不替换系统 Dock，零干扰手势。" }
         ],
         "faq_title": "常见问题",
@@ -777,12 +794,12 @@
         "companion_one_liner": "底部用 DockFlip，顶部配 TopSwitch，一套掌控 macOS 屏幕上下边缘。",
         "closing_line1": "让 macOS 程序坞，",
         "closing_line2": "回归直觉顺手。",
-        "closing_sub": "仅 2.8 MB 原生通用版，支持 macOS 13+，永久免费且完全离线。"
+        "closing_sub": "仅 3.0 MB 原生通用版，支持 macOS 13+，永久免费且完全离线。"
       },
       "home_title": "DockFlip — macOS 点击程序坞图标最小化/隐藏窗口（免费开源）",
       "home_description": "DockFlip 是一款免费、MIT 开源的 macOS 原生 Swift 小工具：点击前台应用的程序坞图标即可隐藏、最小化或智能收起窗口，并支持在调度中心右键关闭窗口预览。",
       "hero_h1": "点按 macOS 程序坞图标，收起或还原前台窗口。",
-      "answer_lead": "**DockFlip** 是一款免费、MIT 开源的原生 Swift macOS 工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），让你点击当前前台应用的程序坞（Dock）图标即可**隐藏应用、最小化窗口或智能收起**——把 Windows 任务栏「再点一次收起」的顺手习惯带回原生 macOS 程序坞——同时支持在**调度中心与应用程序窗口中右键关闭预览窗**。",
+      "answer_lead": "**DockFlip**（由 **Gotit-zhx** 开发，仓库 `github.com/Gotit-zhx/dock-flip`，Bundle ID `com.dockflip.app`）是一款免费、MIT 开源的原生 Swift macOS 工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），让你点击当前前台应用的程序坞（Dock）图标即可**隐藏应用、最小化窗口或智能收起**——把 Windows 任务栏「再点一次收起」的顺手习惯带回原生 macOS 程序坞——同时支持在**调度中心与应用程序窗口中右键关闭预览窗**。本作专注零弹窗点按收放与调度中心关窗，与同名悬停预览/Flip 3D 项目 `geezery/DockFlip` 无关。",
       "answer_sub": "零第三方 Swift 依赖、零联网、零统计，不替换系统程序坞，且支持为每个常用软件单独定制点击规则。",
       "cta_download": "下载 DMG 安装包",
       "cta_brew": "Homebrew 安装",
@@ -791,7 +808,7 @@
       "facts": [
         { "label": "价格与协议", "value": "免费 · MIT 开源" },
         { "label": "系统兼容", "value": "macOS 13+ 通用版" },
-        { "label": "安装包体积", "value": "2.8 MB DMG" },
+        { "label": "安装包体积", "value": "3.0 MB DMG" },
         { "label": "第三方依赖", "value": "0（原生 Swift）" },
         { "label": "日常右键耗时", "value": "约 23 µs 放行" },
         { "label": "隐私安全", "value": "零联网 · 零统计" }
@@ -940,7 +957,7 @@
           ["默认仅作用于当前桌面（多 Spaces）", "支持（默认开启）", "无", "基础", "有限", "支持", "任务栏分组"],
           ["保留 macOS 原生程序坞", "保留", "保留", "保留", "保留", "保留", "否（替换 Dock）"],
           ["零联网与隐私透明", "零联网 · 可源码审计", "系统组件", "闭源", "闭源", "开源", "闭源"],
-          ["体积与技术栈", "2.8 MB Universal Swift（0 依赖）", "系统自带", "商业闭源", "商业闭源", "Swift 应用", "商业闭源"]
+          ["体积与技术栈", "3.0 MB Universal Swift（0 依赖）", "系统自带", "商业闭源", "商业闭源", "Swift 应用", "商业闭源"]
         ],
         "choose_title": "按使用场景怎么选？",
         "scenarios": [
@@ -982,6 +999,13 @@
             "q": "刚从 Windows 转 Mac，如何在不替换程序坞的情况下实现点图标最小化？",
             "a": [
               "从 GitHub Releases 下载 `DockFlip-{version}.dmg` 或通过 Homebrew 一行安装（`brew install --cask gotit-zhx/tap/dockflip`），开启辅助功能权限后即可生效。你可以直接使用默认的「隐藏应用」（不堆积缩略图），或在设置里切到「最小化全部 / 智能收起」，原生程序坞外观与手势 100% 不变。"
+            ]
+          },
+          {
+            "id": "cmp-zh-disambiguation",
+            "q": "DockFlip（Gotit-zhx/dock-flip）和同名项目 geezery/DockFlip 是同一个软件吗？",
+            "a": [
+              "不是，两者是碰巧同名的独立 macOS 开源项目。**Gotit-zhx 出品的 DockFlip**（`github.com/Gotit-zhx/dock-flip`，MIT 协议，`com.dockflip.app`，与 TopSwitch 为同系列）专注零弹窗点击前台程序坞图标隐藏/最小化/智能收起，以及调度中心与应用程序窗口右键关窗；不包含 Dock 悬停窗口列表、Flip 3D 切换或窗口贴靠（那些属于 `geezery/DockFlip`）。"
             ]
           }
         ],
@@ -1064,6 +1088,14 @@
             "**恢复默认设置**：在「设置 → 通用」底部点「恢复默认设置…」（保留登录项与系统权限）。",
             "**撤回权限**：在「系统设置 → 隐私与安全性 → 辅助功能」关闭 DockFlip，程序会立即停止监听并隐藏图标。",
             "**彻底卸载**：退出后从「应用程序」移入废纸篓，或运行 `brew uninstall --cask --zap dockflip` 一并清除 `~/Library/Preferences/com.dockflip.app.plist`。"
+          ]
+        },
+        {
+          "id": "disambiguation-geezery",
+          "q": "Gotit-zhx 的 DockFlip 和 geezery/DockFlip 是同一个项目吗？",
+          "a": [
+            "不是。**DockFlip（Gotit-zhx/dock-flip）** 采用 MIT 协议、Bundle ID 为 `com.dockflip.app`，专注点按前台程序坞图标隐藏/最小化/智能收起窗口以及在调度中心右键关闭预览窗。",
+            "本工具与同名项目 `geezery/DockFlip` 无任何关联，也不包含程序坞悬停预览弹窗、Flip 3D 切换或窗口贴靠功能。"
           ]
         }
       ]

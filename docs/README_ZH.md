@@ -25,7 +25,7 @@
 
 ---
 
-DockFlip 是一款免费、开源的原生 Swift 小工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），在不替换原生程序坞的前提下，为 macOS 补上顺手的「再点一下图标收放窗口」体验。零第三方依赖、完全离线运行。
+DockFlip（**Gotit-zhx** 出品，`Gotit-zhx/dock-flip`）是一款免费、开源的原生 Swift 小工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），在不替换原生程序坞的前提下，为 macOS 补上顺手的「再点一下图标收放窗口」体验。零第三方依赖、完全离线运行。
 
 <p align="center">
   <img src="assets/demo-hide-zh.svg" width="264" alt="隐藏应用">

@@ -104,6 +104,10 @@ Go to **System Settings → Desktop & Dock** and enable **Minimize windows into 
 - **Click2Minimize** and **Supercharge** are paid closed-source utilities; **uBar** is a paid Dock replacement; **DockDoor** focuses on live hover thumbnail previews (and pairs smoothly alongside DockFlip).
 - See the full comparison table at [gotit-zhx.github.io/dock-flip/compare/](https://gotit-zhx.github.io/dock-flip/compare/).
 
+### Is DockFlip (Gotit-zhx/dock-flip) the same project as geezery/DockFlip?
+
+No. **DockFlip by Gotit-zhx** (`github.com/Gotit-zhx/dock-flip`, MIT license, bundle ID `com.dockflip.app`, companion to TopSwitch) is an independent project focused purely on zero-popup click-to-hide/minimize/Smart Minimize on active Dock icons and right-clicking Mission Control & App Exposé previews to close them. It is unrelated to `geezery/DockFlip` and does not include Dock hover window lists, Flip 3D `⌘Tab`, or window snapping.
+
 ---
 
 ## Still need help?

@@ -1,19 +1,19 @@
 # DockFlip
 
-> DockFlip is a free, MIT-licensed native Swift utility for macOS 13+ (Apple Silicon & Intel) that lets you click the active app's Dock icon to hide, minimize, or Smart Minimize its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and right-click window previews in Mission Control or App Exposé to close them.
+> DockFlip (by Gotit-zhx, github.com/Gotit-zhx/dock-flip, bundle ID com.dockflip.app) is a free, MIT-licensed native Swift utility for macOS 13+ (Apple Silicon & Intel) that lets you click the active app's Dock icon to hide, minimize, or Smart Minimize its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and right-click window previews in Mission Control or App Exposé to close them. It focuses purely on zero-popup click toggling and Mission Control closing, and is unrelated to the separate GPL-3.0 hover-preview / Flip 3D project geezery/DockFlip.
 
 ## Verified Specifications
 
 - **Price & License**: Free · MIT
 - **Compatibility**: macOS 13+ Universal
-- **Installer Size**: 2.8 MB DMG
+- **Installer Size**: 3.0 MB DMG
 - **External Deps**: 0 Packages (Swift)
 - **Right-Click Path**: ~23 µs Passthrough
 - **Privacy**: 100% Offline · 0 Telemetry
 - **Bundle Identifier**: `com.dockflip.app`
-- **Latest Release**: `v1.3.4` (2026-12-19)
-- **Direct Download**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.4/DockFlip-1.3.4.dmg
-- **DMG SHA-256**: `3585416e85034d53bc5d175b7290563eb2e0a40f71f748f0eec103d4999daadb`
+- **Latest Release**: `v1.3.5` (2026-12-23)
+- **Direct Download**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.5/DockFlip-1.3.5.dmg
+- **DMG SHA-256**: `ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e`
 
 ## Quick Install (Homebrew Cask)
 
