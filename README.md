@@ -5,7 +5,7 @@
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  Click the active app’s Dock icon to hide, minimize, or cycle through windows. Right-click Mission Control previews to close them.
+  Click the active app’s Dock icon to hide, minimize, or cycle windows. Right-click Mission Control previews to close them.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 
 ---
 
-DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is a free, native Swift utility for **macOS 13+** (Apple Silicon & Intel) that turns clicking the active app’s Dock icon into a clean toggle — without replacing the system Dock. Zero external dependencies, 100% offline, and MIT open source.
+DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is an open-source Swift utility for **macOS 13+** (Apple Silicon and Intel). It adds click-to-toggle actions to the active app’s Dock icon without replacing the system Dock, with no third-party dependencies, no network requests, and an MIT license.
 
 <p align="center">
   <img src="docs/assets/demo-hide.svg" width="264" alt="Hide App mode">
@@ -34,14 +34,14 @@ DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is a free, native Swift utili
   <img src="docs/assets/demo-smart-minimize.svg" width="264" alt="Smart Minimize and restore">
 </p>
 
-## Highlights
+## Features
 
-- **Cycle Windows** — Click to switch between visible windows on this desktop. With one left, click to minimize it and click again to restore just that window.
-- **Hide or minimize** — Choose **Hide App** (default), **Minimize All / Front**, or per-app **Smart Minimize** to restore only the windows it minimized.
-- **Right-click to close previews** — Close windows directly from Mission Control or App Exposé with Space verification (`~23 µs` desktop right-click passthrough).
-- **Per-app rules & multi-Space aware** — Assign distinct actions per app (including **Use macOS** for Finder) while keeping other desktops and external displays untouched.
-- **Native feel, zero clutter** — Preserves right-click menus, long presses, modifier-clicks, drag-and-drop, and mouse remappers.
-- **Private & offline** — Uses Accessibility only for Dock clicks and window actions; persistent signing preserves permissions across updates.
+- **Cycle Windows** — Switch between visible windows on the current desktop while skipping minimized ones. When one visible window remains, click to minimize it and click again to restore only that window.
+- **Hide or minimize** — Choose **Hide App** (default), **Minimize All**, **Minimize Front**, or per-app **Smart Minimize**, which restores only the window group minimized by DockFlip.
+- **Right-click to close previews** — Close windows directly from Mission Control or App Exposé after verifying Space ownership (`~23 µs` passthrough for regular desktop right-clicks).
+- **Per-app rules and Spaces** — Assign separate actions per app (including **Use macOS** for apps such as Finder) and keep actions scoped to the current desktop by default.
+- **Native Dock behavior preserved** — Right-click menus, long presses, modifier-clicks, icon reordering, file drag-and-drop, and standard mouse button mappings continue to work as usual.
+- **Offline and local** — Uses Accessibility only for Dock clicks and window actions, sends no telemetry, and uses a persistent signing certificate to keep permissions across updates.
 
 <p align="center">
   <a href="docs/assets/app-rules-en.png">
@@ -54,7 +54,7 @@ DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is a free, native Swift utili
 
 ## Install
 
-Requires **macOS 13+** (Apple Silicon & Intel Universal).
+Requires **macOS 13+** (Apple Silicon and Intel Universal).
 
 **Homebrew**
 
@@ -62,18 +62,18 @@ Requires **macOS 13+** (Apple Silicon & Intel Universal).
 brew install --cask gotit-zhx/tap/dockflip
 ```
 
-**Direct download** — Grab the latest `.dmg` from [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest), drag **DockFlip.app** to **Applications**, and grant **Accessibility** when prompted.
+**Direct download** — Download the latest `.dmg` from [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest), drag **DockFlip.app** to **Applications**, and grant **Accessibility** permission when prompted.
 
 <details>
 <summary>First launch shows “unidentified developer”?</summary>
 
-DockFlip is a free, self-signed open-source app without paid Apple notarization. After confirming the release source (or checking the `.sha256` file in [Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest)), allow it under **System Settings → Privacy & Security** per [Apple’s instructions](https://support.apple.com/en-us/102445).
+DockFlip is distributed with a self-signed certificate and is not notarized by Apple. After confirming the release source (or verifying the `.sha256` file in [Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest)), allow it under **System Settings → Privacy & Security** per [Apple’s instructions](https://support.apple.com/en-us/102445).
 
 </details>
 
 ## Companion
 
-**DockFlip** activates the bottom edge (the Dock). Its independent sibling [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) ([Website](https://gotit-zhx.github.io/top-switch/)) activates the top edge — scroll anywhere on the menu bar to switch Spaces or native `⌘Tab` apps.
+**DockFlip** handles the bottom edge (the Dock). Its independent sibling [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) ([Website](https://gotit-zhx.github.io/top-switch/)) handles the top edge, allowing you to scroll anywhere on the menu bar to switch Spaces or native `⌘Tab` apps.
 
 <p align="center">
   <a href="https://gotit-zhx.github.io/top-switch/">

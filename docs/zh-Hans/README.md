@@ -5,7 +5,7 @@
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  点按前台应用的程序坞图标，隐藏应用、最小化或切换窗口。在调度中心右键点按预览即可关窗。
+  点按前台应用的程序坞图标以隐藏、最小化或循环切换窗口；在调度中心右键预览图即可关闭窗口。
 </p>
 
 <p align="center">
@@ -26,22 +26,22 @@
 
 ---
 
-DockFlip（**Gotit-zhx** 出品，`Gotit-zhx/dock-flip`）是一款免费、开源的原生 Swift 小工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），在不替换原生程序坞的前提下，为 macOS 补上顺手的「再点一下图标收放窗口」体验。零第三方依赖、完全离线运行。
+DockFlip（**Gotit-zhx** 开发，`Gotit-zhx/dock-flip`）是一款面向 **macOS 13+**（Apple Silicon 与 Intel 通用）的开源 Swift 工具。它在不替换原生程序坞的前提下，为当前前台应用的程序坞图标增加点按收放与切换功能；无第三方依赖，不发起网络请求，采用 MIT 协议开源。
 
 <p align="center">
   <img src="../assets/demo-hide-zh.svg" width="264" alt="隐藏应用">
-  <img src="../assets/demo-minimize-zh.svg" width="264" alt="最小化窗口">
+  <img src="../assets/demo-minimize-zh.svg" width="264" alt="最小化全部与前窗">
   <img src="../assets/demo-smart-minimize-zh.svg" width="264" alt="智能收起与还原">
 </p>
 
-## 核心特性
+## 功能
 
-- **循环切换** — 在当前桌面的可见窗口间轮流切换，跳过已最小化的窗口。只剩一个时，点按将它最小化，再点只还原它。
-- **三种收起方式** — 默认**隐藏应用**（程序坞不堆积缩略图），也支持**最小化全部 / 前窗**，或按应用开启**智能收起**，再点只还原刚才收起的那一组窗口。
-- **调度中心右键关窗** — 在调度中心或「应用程序窗口」中右键预览图即可关闭窗口，核对桌面归属防误关（日常桌面右键约 `23 µs` 无感放行）。
-- **按应用规则与多桌面感知** — 为不同软件分别指定行为（如「访达」保留系统原生），默认仅作用于当前桌面，不误动其他空间或显示器。
-- **不破坏原生手感** — 右键菜单、长按、修饰键点击、图标排序、拖放文件与外接鼠标改键全部照常可用。
-- **轻量、私密、零联网** — 辅助功能仅用于识别程序坞点按与窗口操作；持久签名保留升级后的权限，无统计、无联网。
+- **循环切换** — 在当前桌面的可见窗口间轮流切换，跳过已最小化的窗口。只剩一扇可见窗口时，点按将其最小化，再次点按只还原该窗口。
+- **隐藏与最小化** — 可选**隐藏应用**（默认）、**最小化全部**、**最小化前窗**，或按应用开启**智能收起**，再次点按时只还原上次由 DockFlip 收起的那一组窗口。
+- **调度中心右键关窗** — 在调度中心或「应用程序窗口」中核对桌面归属后右键预览图直接关闭窗口（日常桌面右键约 `23 µs` 直接放行）。
+- **按应用规则与多桌面** — 可为不同软件单独指定行为（例如为「访达」保留**系统原生**），默认仅作用于当前桌面。
+- **保留程序坞原生操作** — 右键菜单、长按、修饰键点按、图标排序、文件拖放与标准鼠标按键映射均保持原样。
+- **离线本地运行** — 辅助功能权限仅用于识别程序坞点按与窗口操作，不收集数据；采用持久签名证书以便升级后保留权限。
 
 <p align="center">
   <a href="../assets/app-rules.png">
@@ -54,7 +54,7 @@ DockFlip（**Gotit-zhx** 出品，`Gotit-zhx/dock-flip`）是一款免费、开�
 
 ## 安装
 
-支持 **macOS 13 及以上版本**（Apple Silicon 与 Intel 通用）。
+支持 **macOS 13+**（Apple Silicon 与 Intel 通用）。
 
 **Homebrew**
 
@@ -62,18 +62,18 @@ DockFlip（**Gotit-zhx** 出品，`Gotit-zhx/dock-flip`）是一款免费、开�
 brew install --cask gotit-zhx/tap/dockflip
 ```
 
-**直接下载** — 从 [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest) 获取最新 `.dmg`，将 **DockFlip.app** 拖入「应用程序」打开，并按引导开启**辅助功能**权限。
+**直接下载** — 从 [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest) 下载最新 `.dmg`，将 **DockFlip.app** 拖入「应用程序」，打开后按提示授予**辅助功能**权限。
 
 <details>
 <summary>首次打开提示「无法验证开发者」？</summary>
 
-DockFlip 是免费开源软件，采用项目自签名证书发布、未购买 Apple 付费公证。确认来自本仓库 [Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest)（建议顺手核对 `.sha256`）后，可参考 [Apple 官方说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中允许打开。
+DockFlip 使用自签名证书发布，未经 Apple 公证。确认来自本仓库 [Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest)（可核对同版本 `.sha256` 文件）后，可参考 [Apple 官方说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中允许打开。
 
 </details>
 
-## 同系列搭档
+## 同系列应用
 
-**DockFlip** 管屏幕底部的程序坞，同系列的 [**TopSwitch**](https://github.com/Gotit-zhx/top-switch)（[中文官网](https://gotit-zhx.github.io/top-switch/zh/)）管屏幕顶部的菜单栏——移到顶栏直接滚动，即可切换桌面与原生 `⌘Tab` 应用。两者独立运行，按需搭配。
+**DockFlip** 负责屏幕底部的程序坞。同系列独立工具 [**TopSwitch**](https://github.com/Gotit-zhx/top-switch)（[中文官网](https://gotit-zhx.github.io/top-switch/zh/)）负责顶部菜单栏，可在菜单栏任意位置滚动切换桌面或原生 `⌘Tab` 应用。
 
 <p align="center">
   <a href="https://gotit-zhx.github.io/top-switch/zh/">
