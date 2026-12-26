@@ -1,27 +1,22 @@
-name: "💬 Ask a Question / 使用提问"
-description: "Questions about setup, Accessibility permissions, App Rules, or compatibility / 安装、权限开启、应用规则或兼容性疑问"
+name: "Question"
+description: "Ask about setup, permissions, App Rules, or compatibility (EN / 中文)"
 title: "[Question] "
 labels: ["question"]
 body:
   - type: markdown
     attributes:
       value: |
-        Feel free to ask in **English or Chinese (中英文均可)**. You may find a quick answer in the [User Guide](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md) ([中文指南](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md)) or [FAQ](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/FAQ.md) ([中文 FAQ](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/FAQ.md)).
+        Write in **English or 简体中文**. Quick answers are often in the [User Guide](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md) ([中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md)) or [FAQ](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/FAQ.md) ([中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/FAQ.md)).
 
   - type: textarea
     id: question
     attributes:
-      label: "What would you like to know? / 想问什么？"
+      label: "Question"
     validations:
       required: true
 
   - type: textarea
-    id: tried
+    id: context
     attributes:
-      label: "What have you tried so far? (optional) / 目前试过哪些办法？（可选）"
-
-  - type: input
-    id: environment
-    attributes:
-      label: "DockFlip & macOS version (optional) / 版本与系统（可选）"
-      placeholder: "e.g. DockFlip 1.3.6 · macOS 15.x"
+      label: "Context (optional)"
+      description: "DockFlip/macOS version and anything you already tried."
