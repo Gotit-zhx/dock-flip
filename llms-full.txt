@@ -1,17 +1,17 @@
 # DockFlip — Complete Reference (English & 简体中文)
 
-> DockFlip (by Gotit-zhx, github.com/Gotit-zhx/dock-flip, bundle ID com.dockflip.app) is a free, MIT-licensed native Swift utility for macOS 13+ (Apple Silicon & Intel) that lets you click the active app's Dock icon to hide, minimize, or Smart Minimize its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and right-click window previews in Mission Control or App Exposé to close them. It focuses purely on zero-popup click toggling and Mission Control closing, and is unrelated to the separate GPL-3.0 hover-preview / Flip 3D project geezery/DockFlip.
+> DockFlip (by Gotit-zhx, github.com/Gotit-zhx/dock-flip, bundle ID com.dockflip.app) is a free, MIT-licensed native Swift utility for macOS 13+ (Apple Silicon & Intel) that lets you click the active app's Dock icon to hide, minimize, Smart Minimize, or cycle through visible windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and right-click window previews in Mission Control or App Exposé to close them. It focuses purely on zero-popup click toggling and Mission Control closing, and is unrelated to the separate GPL-3.0 hover-preview / Flip 3D project geezery/DockFlip.
 >
-> 中文简介：DockFlip（由 Gotit-zhx 开发，仓库 github.com/Gotit-zhx/dock-flip，Bundle ID com.dockflip.app）是一款免费、MIT 开源的原生 Swift macOS 工具（支持 macOS 13+，Apple Silicon 与 Intel 通用），让你点击当前前台应用的程序坞（Dock）图标即可隐藏应用、最小化窗口或智能收起——把 Windows 任务栏「再点一次收起」的顺手习惯带回原生 macOS 程序坞——同时支持在调度中心与应用程序窗口中右键关闭预览窗。本作专注零弹窗点按收放与调度中心关窗，与同名悬停预览/Flip 3D 项目 geezery/DockFlip 无关。
+> 中文简介：DockFlip（由 Gotit-zhx 开发，仓库 github.com/Gotit-zhx/dock-flip，Bundle ID com.dockflip.app）是一款免费、MIT 开源的原生 Swift macOS 工具（支持 macOS 13+，Apple Silicon 与 Intel 通用），让你点击当前前台应用的程序坞（Dock）图标即可隐藏应用、最小化窗口、智能收起或循环切换可见窗口——把 Windows 任务栏「再点一次收起」的顺手习惯带回原生 macOS 程序坞——同时支持在调度中心与应用程序窗口中右键关闭预览窗。本作专注零弹窗点按收放与调度中心关窗，与同名悬停预览/Flip 3D 项目 geezery/DockFlip 无关。
 
 - **Official Website**: https://gotit-zhx.github.io/dock-flip/ (EN) | https://gotit-zhx.github.io/dock-flip/zh/ (中文)
 - **GitHub Repository**: https://github.com/Gotit-zhx/dock-flip
 - **Author**: Gotit-zhx (https://github.com/Gotit-zhx)
 - **License**: MIT License (Free & Open Source, $0)
-- **Current Version**: v1.3.5 (Updated 2026-12-23)
+- **Current Version**: v1.3.6 (Updated 2026-12-27)
 - **Bundle ID**: `com.dockflip.app`
 - **System Requirements**: macOS 13.0+ (Ventura, Sonoma, Sequoia, Tahoe), Universal Binary (Apple Silicon & Intel)
-- **Installer**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.5/DockFlip-1.3.5.dmg (3.0 MB)
+- **Installer**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.6/DockFlip-1.3.6.dmg (3.0 MB)
 - **SHA-256**: `ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e`
 - **Atom Feed**: https://gotit-zhx.github.io/dock-flip/feed.xml
 - **External Dependencies**: 0 (pure Swift / AppKit / SwiftUI)
@@ -38,7 +38,7 @@
 
 To make macOS minimize or hide an active app when you click its Dock icon—just like the Windows taskbar—install DockFlip (free, MIT open source, macOS 13+) and grant Accessibility permission. Unlike taskbar replacements such as uBar, DockFlip keeps your native macOS Dock 100% intact and lets you pick Hide App, Minimize All, Minimize Front, or per-app Smart Minimize.
 
-- **Install DockFlip (DMG or Homebrew)**: Download DockFlip-1.3.5.dmg from GitHub Releases or run the Homebrew Cask command below, then open DockFlip from /Applications.
+- **Install DockFlip (DMG or Homebrew)**: Download DockFlip-1.3.6.dmg from GitHub Releases or run the Homebrew Cask command below, then open DockFlip from /Applications.
 - **Grant Accessibility permission once**: Click Allow in System Settings in the welcome window and enable DockFlip under Privacy & Security → Accessibility (Device Control and Data Access on macOS 27+).
 - **Pick your preferred Windows-style toggle mode**: Use Hide App (default, zero Dock thumbnails) for the cleanest toggle, switch to Minimize All (with macOS's Minimize windows into application icon enabled) for classic minimize animations, or turn on Smart Minimize per app in App Rules.
 
@@ -46,7 +46,7 @@ To make macOS minimize or hide an active app when you click its Dock icon—just
 
 macOS does not provide a native way to close windows directly inside Mission Control or App Exposé. With DockFlip (free, MIT open source, macOS 13+), right-clicking any window thumbnail in Mission Control or App Exposé closes that window immediately while keeping the overview open for rapid cleanup—while normal desktop right-clicks pass through in ~23 µs with zero Accessibility overhead.
 
-- **Install DockFlip and grant Accessibility**: Install DockFlip-1.3.5.dmg (or via Homebrew Cask) and enable Accessibility access in System Settings → Privacy & Security.
+- **Install DockFlip and grant Accessibility**: Install DockFlip-1.3.6.dmg (or via Homebrew Cask) and enable Accessibility access in System Settings → Privacy & Security.
 - **Open Mission Control or App Exposé**: Enter Mission Control (⌃↑ or swipe up) or App Exposé (⌃↓). Right-Click to Close Windows is enabled by default.
 - **Right-click any window thumbnail to close**: Right-click a preview to trigger its native close button immediately while staying inside Mission Control. Toggle the feature anytime under Settings → Behavior → Mission Control & App Exposé or from the menu bar right-click menu.
 
@@ -54,7 +54,7 @@ macOS does not provide a native way to close windows directly inside Mission Con
 
 ### Direct Download
 
-Download `DockFlip-1.3.5.dmg` from https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.5/DockFlip-1.3.5.dmg, drag `DockFlip.app` to `/Applications`, and launch.
+Download `DockFlip-1.3.6.dmg` from https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.6/DockFlip-1.3.6.dmg, drag `DockFlip.app` to `/Applications`, and launch.
 
 ### Homebrew Cask
 
@@ -103,11 +103,11 @@ Bottom line: If you want a free, MIT-licensed, 100% offline app that keeps the n
 
 ## Recent Releases
 
+- **v1.3.6 (2026-12-19)**: Adds a new Cycle Windows mode: clicking the active app’s Dock icon cycles through visible windows on the current desktop while skipping manually minimized windows; when only one visible window remains, clicking minimizes it and clicking again restores just that window. Available globally and per app in App Rules, with localized settings-row auto-sizing and expanded test coverage for window ownership and rapid clicks.
 - **v1.3.5 (2026-12-23)**: Splits core and UI modules, unifies hot-path synchronization on OSAllocatedUnfairLock with StrictConcurrency enabled across all targets, refactors Settings and onboarding windows with PreferenceKey-driven grouped-form auto-sizing and improved accessibility/display-contrast support, and migrates tests to Swift Testing with hardened build and packaging verification.
 - **v1.3.4 (2026-12-19)**: Fixed a Mission Control issue where right-clicking a preview could close a window you had moved to another Space. DockFlip now checks which Space the window belongs to and skips the close request if it cannot tell which overlapping preview you clicked.
 - **v1.3.3 (2026-12-19)**: Settings preserves your chosen window height when a hidden page changes size and resumes resizing when the page returns. The menu bar and Settings share the default action, and Dock clicks always use a complete configuration. DockFlip also reuses localization resources and system shortcut lookups, consolidates Accessibility hit testing, and keeps the previous window-closing API available. The legacy mouse-up gesture check is deprecated.
 - **v1.3.2 (2026-12-19)**: Fixes the root cause of missed or delayed first right-clicks after switching Spaces in Mission Control (especially on single-window desktops): when macOS kAXWindowsAttribute still returns an empty list before Space activation commits, DockFlip now resolves the off-Space window directly via _AXUIElementCreateWithRemoteToken, avoids recording duplicate-click cooldown on failed attempts, falls back to direct thumbnail rect matching during transition frames, and pre-warms the WindowManager AX handle on startup. Also refines the Behavior toggle icon (xmark.circle) and removes inline subtext to match sibling rows.
-- **v1.3.1 (2026-12-19)**: Improves the Mission Control / App Exposé right-click close toggle discoverability (dedicated Behavior section with subtitle plus a quick toggle in the menu bar right-click menu), switches closing to fire immediately on right-mouse-down while removing unnecessary EventTap-thread AX parent walks and window-list scans for smoother single-window closing, and pre-warms close buttons in parallel after switching Spaces with non-blocking transition retries so the first close on a new desktop is instant.
 
 ## Frequently Asked Questions (English)
 
@@ -121,7 +121,7 @@ DockFlip runs 100% locally on your Mac with zero network requests, zero analytic
 
 DockFlip is a free, MIT-licensed open-source app signed with a persistent project self-signing certificate rather than Apple's paid notarization program. That keeps it free while preserving Accessibility permissions across updates.
 
-Confirm you downloaded DockFlip-1.3.5.dmg from official GitHub Releases and verify its SHA-256 (ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e), then allow it once in System Settings → Privacy & Security following Apple's guide (support.apple.com/en-us/102445).
+Confirm you downloaded DockFlip-1.3.6.dmg from official GitHub Releases and verify its SHA-256 (ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e), then allow it once in System Settings → Privacy & Security following Apple's guide (support.apple.com/en-us/102445).
 
 ### What is the difference between Smart Minimize and Minimize All?
 
@@ -148,6 +148,12 @@ No. DockFlip only acts on plain left-clicks of the currently frontmost app's Doc
 ### Why does my trackpad work, while a remapped button on an external mouse doesn't?
 
 DockFlip listens for standard left-click press and release events across both the macOS HID and login-session layers (and deduplicates events forwarded by mouse utilities). If a mouse driver remaps a button to a keyboard shortcut, modifier-click, or sends a down event without an up event, DockFlip treats it as non-standard and leaves it alone. Map that button to a standard left click to trigger DockFlip.
+
+### Will Cycle Windows bring back windows I minimized manually?
+
+No. Clicking the active app's Dock icon cycles only through visible windows on the current desktop (including windows covered by others) while skipping minimized windows.
+
+When only one visible window remains, clicking minimizes it and clicking again restores just that window. If you manually minimized every window, macOS handles the click.
 
 ### Too many minimized thumbnails are piling up on the right side of the Dock — how do I keep it clean?
 
@@ -233,6 +239,12 @@ macOS 原生全屏窗口不能直接最小化。即使开启了「无法最小�
 ### 为什么触控板点按正常，换成外接鼠标就不生效？
 
 DockFlip 会在 HID 与登录会话两层监听标准左键按下与松开，并过滤鼠标工具转发的重复点击。若外接鼠标驱动把该键映射成了快捷键、修饰键点击或只发送按下不发送松开，DockFlip 无法确认普通单击。将该键改回标准左键即可正常触发。
+
+### 「循环切换」会带回我手动最小化的窗口吗？
+
+不会。点按前台应用的程序坞图标时，DockFlip 只在当前桌面的可见窗口间轮流切换（被其他窗口挡住的也算），自动跳过已最小化的窗口。
+
+只剩一扇可见窗口时，点按会将它最小化，再点只还原这一扇；如果所有窗口都是你手动最小化的，点按交由 macOS 原生处理。
 
 ### 最小化窗口太多，程序坞右侧缩略图越积越多怎么办？
 

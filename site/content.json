@@ -36,7 +36,8 @@
         "general-en.png"
       ],
       "schema_features": [
-        "Click the active app's macOS Dock icon to Hide App, Minimize All, Minimize Front, or Smart Minimize",
+        "Click the active app's macOS Dock icon to Hide App, Minimize All, Minimize Front, Cycle Windows, or Smart Minimize",
+        "Cycle Windows switches through visible windows on the current desktop, minimizing the last visible window and restoring only that window on the next click",
         "Per-app rules via drag-and-drop or Cmd+N, including Use macOS native passthrough",
         "Right-click window previews in Mission Control and App Exposé to close windows immediately",
         "Multi-Space and multi-display aware minimization restricted to the current desktop by default",
@@ -212,7 +213,7 @@
         "hero_line2_pre": "Windows, ",
         "hero_line2_accent": "out of your way.",
         "hero_line2_post": "",
-        "hero_lead": "Click the active Dock icon to hide or minimize its windows — and right-click Mission Control previews to close them.",
+        "hero_lead": "Click the active Dock icon to hide, minimize, or cycle through its windows — and right-click Mission Control previews to close them.",
         "cta_primary": "Download DockFlip",
         "hero_meta": "Latest {tag} · Apple Silicon & Intel · 100% Offline",
         "bento_badge": "MACOS CRAFT",
@@ -260,9 +261,9 @@
         "closing_sub": "3.0 MB Universal Binary for macOS 13+. Free, offline, and open source under MIT."
       },
       "home_title": "DockFlip — Click macOS Dock Icons to Minimize or Hide Apps (Free & Open Source)",
-      "home_description": "DockFlip is a free, MIT-licensed native Swift macOS app: click the active Dock icon to hide, minimize, or Smart Minimize windows, and right-click Mission Control previews to close.",
-      "hero_h1": "Click macOS Dock icons to hide or minimize windows.",
-      "answer_lead": "**DockFlip** (by **Gotit-zhx**, `github.com/Gotit-zhx/dock-flip`, bundle ID `com.dockflip.app`) is a free, MIT-licensed native Swift utility for **macOS 13+** (Apple Silicon & Intel) that lets you click the active app's Dock icon to **hide, minimize, or Smart Minimize** its windows—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and **right-click window previews in Mission Control or App Exposé** to close them. It focuses purely on zero-popup click toggling and Mission Control closing, and is unrelated to the separate GPL-3.0 hover-preview / Flip 3D project `geezery/DockFlip`.",
+      "home_description": "DockFlip is a free, MIT-licensed native Swift macOS app: click the active Dock icon to hide, minimize, Smart Minimize, or cycle windows, and right-click Mission Control previews to close.",
+      "hero_h1": "Click macOS Dock icons to hide, minimize, or cycle windows.",
+      "answer_lead": "**DockFlip** (by **Gotit-zhx**, `github.com/Gotit-zhx/dock-flip`, bundle ID `com.dockflip.app`) is a free, MIT-licensed native Swift utility for **macOS 13+** (Apple Silicon & Intel) that lets you click the active app's Dock icon to **hide, minimize, Smart Minimize, or cycle through visible windows**—bringing Windows taskbar-style click-to-minimize to the native macOS Dock—and **right-click window previews in Mission Control or App Exposé** to close them. It focuses purely on zero-popup click toggling and Mission Control closing, and is unrelated to the separate GPL-3.0 hover-preview / Flip 3D project `geezery/DockFlip`.",
       "answer_sub": "Built with zero external Swift dependencies, zero network requests, and zero telemetry. It keeps your native macOS Dock intact while giving every app customizable click rules.",
       "cta_download": "Download DMG",
       "cta_brew": "Install with Homebrew",
@@ -300,7 +301,7 @@
       ],
       "showcase": {
         "heading": "Native macOS Settings & Per-App Rules",
-        "lead": "Configure a global default click behavior, then drag any `.app` into **App Rules** (or press `⌘N`) to assign **Hide App**, **Minimize All**, **Minimize Front**, **Smart Minimize**, or **Use macOS** individually.",
+        "lead": "Configure a global default click behavior, then drag any `.app` into **App Rules** (or press `⌘N`) to assign **Hide App**, **Minimize All**, **Minimize Front**, **Cycle Windows**, **Smart Minimize**, or **Use macOS** individually.",
         "light": "app-rules-en.png",
         "dark": "app-rules-en-dark.png",
         "width": 1584,
@@ -538,6 +539,14 @@
           ]
         },
         {
+          "id": "cycle-windows",
+          "q": "Will Cycle Windows bring back windows I minimized manually?",
+          "a": [
+            "No. Clicking the active app's Dock icon cycles only through visible windows on the current desktop (including windows covered by others) while skipping minimized windows.",
+            "When only one visible window remains, clicking minimizes it and clicking again restores just that window. If you manually minimized every window, macOS handles the click."
+          ]
+        },
+        {
           "id": "dock-thumbnails",
           "q": "Too many minimized thumbnails are piling up on the right side of the Dock — how do I keep it clean?",
           "a": [
@@ -573,7 +582,8 @@
         "general.png"
       ],
       "schema_features": [
-        "点按当前前台应用的 macOS 程序坞（Dock）图标，即可隐藏应用、最小化全部/前窗或智能收起",
+        "点按当前前台应用的 macOS 程序坞（Dock）图标，即可隐藏应用、最小化全部/前窗、循环切换窗口或智能收起",
+        "「循环切换」在当前桌面的可见窗口间轮流切换，只剩一扇时点按最小化、再点只还原这一扇",
         "按应用自定义规则（拖入 .app 或按 Cmd+N），支持为访达等单独保留系统原生点击行为",
         "在调度中心（Mission Control）和应用程序窗口（App Exposé）中右键点按预览即可直接关闭窗口",
         "默认仅作用于当前桌面，尊重多桌面（Spaces）与多显示器工作流",
@@ -749,7 +759,7 @@
         "hero_line2_pre": "窗口",
         "hero_line2_accent": "收放自如。",
         "hero_line2_post": "",
-        "hero_lead": "点按当前应用的程序坞图标，一键隐藏或最小化窗口；在调度中心右键缩略图，即可直接关闭。",
+        "hero_lead": "点按当前应用的程序坞图标，一键隐藏、最小化或循环切换窗口；在调度中心右键缩略图，即可直接关闭。",
         "cta_primary": "下载 DockFlip",
         "hero_meta": "最新 {tag} · Apple Silicon 与 Intel 通用 · 完全离线",
         "bento_badge": "细节打磨",
@@ -797,9 +807,9 @@
         "closing_sub": "仅 3.0 MB 原生通用版，支持 macOS 13+，永久免费且完全离线。"
       },
       "home_title": "DockFlip — macOS 点击程序坞图标最小化/隐藏窗口（免费开源）",
-      "home_description": "DockFlip 是一款免费、MIT 开源的 macOS 原生 Swift 小工具：点击前台应用的程序坞图标即可隐藏、最小化或智能收起窗口，并支持在调度中心右键关闭窗口预览。",
-      "hero_h1": "点按 macOS 程序坞图标，收起或还原前台窗口。",
-      "answer_lead": "**DockFlip**（由 **Gotit-zhx** 开发，仓库 `github.com/Gotit-zhx/dock-flip`，Bundle ID `com.dockflip.app`）是一款免费、MIT 开源的原生 Swift macOS 工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），让你点击当前前台应用的程序坞（Dock）图标即可**隐藏应用、最小化窗口或智能收起**——把 Windows 任务栏「再点一次收起」的顺手习惯带回原生 macOS 程序坞——同时支持在**调度中心与应用程序窗口中右键关闭预览窗**。本作专注零弹窗点按收放与调度中心关窗，与同名悬停预览/Flip 3D 项目 `geezery/DockFlip` 无关。",
+      "home_description": "DockFlip 是一款免费、MIT 开源的 macOS 原生 Swift 小工具：点击前台应用的程序坞图标即可隐藏、最小化、智能收起或循环切换窗口，并支持在调度中心右键关闭窗口预览。",
+      "hero_h1": "点按 macOS 程序坞图标，收起、还原或循环切换窗口。",
+      "answer_lead": "**DockFlip**（由 **Gotit-zhx** 开发，仓库 `github.com/Gotit-zhx/dock-flip`，Bundle ID `com.dockflip.app`）是一款免费、MIT 开源的原生 Swift macOS 工具（支持 **macOS 13+**，Apple Silicon 与 Intel 通用），让你点击当前前台应用的程序坞（Dock）图标即可**隐藏应用、最小化窗口、智能收起或循环切换可见窗口**——把 Windows 任务栏「再点一次收起」的顺手习惯带回原生 macOS 程序坞——同时支持在**调度中心与应用程序窗口中右键关闭预览窗**。本作专注零弹窗点按收放与调度中心关窗，与同名悬停预览/Flip 3D 项目 `geezery/DockFlip` 无关。",
       "answer_sub": "零第三方 Swift 依赖、零联网、零统计，不替换系统程序坞，且支持为每个常用软件单独定制点击规则。",
       "cta_download": "下载 DMG 安装包",
       "cta_brew": "Homebrew 安装",
@@ -837,7 +847,7 @@
       ],
       "showcase": {
         "heading": "原生 macOS 设置与按应用自定义规则",
-        "lead": "设定全局默认动作后，只需把任意 `.app` 拖入「**应用规则**」（或按 `⌘N`），即可分别指定**隐藏应用**、**最小化全部**、**最小化前窗**、**智能收起**或**系统原生**。",
+        "lead": "设定全局默认动作后，只需把任意 `.app` 拖入「**应用规则**」（或按 `⌘N`），即可分别指定**隐藏应用**、**最小化全部**、**最小化前窗**、**循环切换**、**智能收起**或**系统原生**。",
         "light": "app-rules.png",
         "dark": "app-rules-dark.png",
         "width": 1584,
@@ -1072,6 +1082,14 @@
           "q": "为什么触控板点按正常，换成外接鼠标就不生效？",
           "a": [
             "DockFlip 会在 HID 与登录会话两层监听标准左键按下与松开，并过滤鼠标工具转发的重复点击。若外接鼠标驱动把该键映射成了快捷键、修饰键点击或只发送按下不发送松开，DockFlip 无法确认普通单击。将该键改回标准左键即可正常触发。"
+          ]
+        },
+        {
+          "id": "cycle-windows",
+          "q": "「循环切换」会带回我手动最小化的窗口吗？",
+          "a": [
+            "不会。点按前台应用的程序坞图标时，DockFlip 只在当前桌面的可见窗口间轮流切换（被其他窗口挡住的也算），自动跳过已最小化的窗口。",
+            "只剩一扇可见窗口时，点按会将它最小化，再点只还原这一扇；如果所有窗口都是你手动最小化的，点按交由 macOS 原生处理。"
           ]
         },
         {

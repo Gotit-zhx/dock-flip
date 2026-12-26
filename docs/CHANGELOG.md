@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.3.6
+
+- 新增「循环切换」模式：点按前台应用的程序坞图标即可在当前桌面的可见窗口间轮流切换（跳过手动最小化的窗口）；只剩一扇可见窗口时点按将其最小化，再次点按只还原这一扇。
+- 支持在全局「点击行为」与按应用「应用规则」中选用「循环切换」，并让设置行宽随多语言控件长度自适应，同时补充窗口归属与快速连续点击的单元测试覆盖。
+
+Adds a new **Cycle Windows** mode: clicking the active app’s Dock icon cycles through visible windows on the current desktop while skipping manually minimized windows; when only one visible window remains, clicking minimizes it and clicking again restores just that window. Available globally and per app in **App Rules**, with localized settings-row auto-sizing and expanded test coverage for window ownership and rapid clicks.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.3.5
 
 - 拆分核心模块与界面模块，热路径状态统一迁移至 `OSAllocatedUnfairLock` 并启用全目标严格并发检查（`StrictConcurrency`），提升事件处理稳定性与并发安全。
