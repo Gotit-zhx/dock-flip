@@ -24,7 +24,8 @@ bench-core:
 	@./scripts/bench_core.sh
 
 test: lint-hot-path
-	@$(SWIFT_TEST_CMD)
+	@$(SWIFT_TEST_CMD) --filter "DockFlipCoreTests"
+	@$(SWIFT_TEST_CMD) --filter "DockFlipAppTests"
 
 test-interactions: lint-hot-path
 	@$(SWIFT_TEST_CMD) --filter "EventTapServiceInteractionTests|SystemInspectorsAndWindowsTests|AppLifecycleAndFirstLaunchTests|SettingsAndControlsTests"
