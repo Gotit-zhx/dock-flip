@@ -16,10 +16,9 @@ lint-hot-path:
 	@./scripts/lint_hot_path.sh
 
 lint:
-	@xcrun swift-format lint --configuration .swift-format -s -r Sources Tests
+	@xcrun swift-format lint --strict --parallel --configuration .swift-format -r Sources Tests
 
-format-check:
-	@xcrun swift-format lint --configuration .swift-format -r Sources Tests
+format-check: lint
 
 bench-core:
 	@./scripts/bench_core.sh
