@@ -397,9 +397,9 @@ extension DockFlipAppSuite {
             let expectedAbout: [(AboutLink, String, String?)] = [
                 (.developer, "/\(AboutLink.owner)", nil),
                 (.project, "/\(AboutLink.owner)/dock-flip", nil),
-                (.question, "/\(AboutLink.owner)/dock-flip/issues/new", "question.md"),
-                (.feature, "/\(AboutLink.owner)/dock-flip/issues/new", "feature_request.md"),
-                (.bug, "/\(AboutLink.owner)/dock-flip/issues/new", "bug_report.md")
+                (.question, "/\(AboutLink.owner)/dock-flip/issues/new", "question.yml"),
+                (.feature, "/\(AboutLink.owner)/dock-flip/issues/new", "feature_request.yml"),
+                (.bug, "/\(AboutLink.owner)/dock-flip/issues/new", "bug_report.yml")
             ]
             #expect(AboutLink.allCases.count == expectedAbout.count)
             for (link, expectedPath, expectedTemplate) in expectedAbout {

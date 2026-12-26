@@ -1,169 +1,165 @@
-# DockFlip 使用指南
+# DockFlip User Guide
 
-[中文主页](README_ZH.md) · [官方网站](https://gotit-zhx.github.io/dock-flip/zh/) · [文档目录](README.md) · [常见问题](FAQ.md) · [Homebrew 与校验](HOMEBREW.md) · [安全与隐私](SECURITY.md) · [English](GUIDE_EN.md)
-
-[第一次使用](#第一次使用) · [菜单栏与设置](#菜单栏与设置) · [选择收起方式](#选哪一种收起方式) · [应用规则](#为不同应用设置规则) · [多桌面与多显示器](#多桌面与多显示器) · [快捷键与重置](#快捷键与恢复默认设置) · [反馈](#提问与反馈)
+[Overview](../README.md) · [Website](https://gotit-zhx.github.io/dock-flip/) · [Install](#install) · [First-time setup](#first-time-setup) · [Menu bar](#menu-bar-controls) · [Settings](#settings) · [FAQ](FAQ.md) · [Feedback](#feedback) · [简体中文](zh-Hans/GUIDE.md)
 
 ---
 
-## 第一次使用
+## Install
 
-DockFlip 需要 macOS 的**辅助功能**权限来识别程序坞点按，并隐藏应用、最小化或切换窗口。未授权时仅显示授权引导，此时菜单栏与程序坞没有 DockFlip 图标，设置和快捷键也暂不可用。
+Requires **macOS 13 or later** (native on both Apple silicon and Intel Macs).
 
-支持 **macOS 13 及以上版本**（Apple Silicon 与 Intel 通用）。首次打开如遇「无法验证开发者」提示，请查看 [安装包校验与安全说明](HOMEBREW.md#安装包校验)。
+### Direct download
 
-1. 从 [最新发布页](https://github.com/Gotit-zhx/dock-flip/releases/latest) 下载 `.dmg`，将 `DockFlip.app` 拖入「应用程序」并打开（Homebrew 用户可直接打开）。
-2. 在欢迎窗口点「前往系统设置授权」或按回车，系统设置旁会出现跟随引导卡。
-3. 在权限列表中打开 **DockFlip** 旁的开关。若列表里没有它，将引导卡中的 DockFlip 那一行拖进列表，或点列表下方的 `+` 从「应用程序」添加，再确认开关已打开。
-4. 看到「权限已开启」后点「开始使用」。如果此前暂停过总开关，先点「恢复运行」。
-5. 点按当前前台应用的程序坞图标——默认会隐藏应用，再点一次即可还原。
+1. Download the latest `.dmg` from [**GitHub Releases**](https://github.com/Gotit-zhx/dock-flip/releases/latest).
+2. Open the DMG and drag **DockFlip** into **Applications**.
+3. Launch DockFlip from Applications or Spotlight.
+
+<details>
+<summary><strong>macOS says it can’t verify the developer?</strong></summary>
+
+DockFlip is a free, self-signed open-source app and isn’t notarized through Apple’s paid program, so macOS may pause on first launch.
+
+- Confirm you downloaded it from this repository’s [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest) (you can also verify the matching `.sha256` file).
+- Follow [Apple’s official instructions](https://support.apple.com/en-us/102445) under **System Settings → Privacy & Security** to allow it.
+- If macOS ever warns that the file is damaged or harmful, stop and delete it instead of opening it.
+
+</details>
+
+### Homebrew
+
+> Review the [cask definition](../Casks/dockflip.rb) (mirrored in [`Gotit-zhx/homebrew-tap`](https://github.com/Gotit-zhx/homebrew-tap)). Using the fully qualified cask name taps the repository and authorizes only `dockflip` automatically — no separate `brew tap` or `brew trust` step needed.
+
+```bash
+brew install --cask gotit-zhx/tap/dockflip
+```
+
+For upgrading, uninstalling, or verifying checksums, see [Homebrew & Verification (中文)](HOMEBREW.md).
+
+---
+
+## First-time setup
+
+Until you grant Accessibility access, only the welcome window is available. Closing it quits DockFlip.
 
 <p align="center">
-  <a href="assets/onboarding-sheet.png">
+  <a href="assets/onboarding-sheet-en.png">
     <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-dark.png">
-      <img src="assets/onboarding-sheet.png" width="480" alt="DockFlip 欢迎窗口与前往系统设置授权按钮">
+      <source media="(prefers-color-scheme: dark)" srcset="assets/onboarding-sheet-en-dark.png">
+      <img src="assets/onboarding-sheet-en.png" width="480" alt="DockFlip welcome window with Allow in System Settings">
     </picture>
   </a>
 </p>
 
-> [!NOTE]
-> - **没看到指引卡？** 可在欢迎窗口重新点按授权按钮，或手动进入「系统设置 → 隐私与安全性」→「辅助功能」（macOS 27 及以上为「设备控制和数据访问」）。
-> - **关闭欢迎窗口**：未授权时关闭欢迎窗口、按 `⌘W` 或按 `Esc` 会退出 DockFlip，下次打开可继续授权。
-> - **权限变化**：已授权后正常启动会跳过欢迎窗口；若日后撤销权限，DockFlip 会自动停止监听并回到引导页，重新授权后按原有偏好恢复。
+1. Click **Allow in System Settings** or press Return.
+2. Turn on **DockFlip** in the permission list. If it’s missing, drag the DockFlip row from the guide card into the list or click `+` to add it from Applications, then make sure its switch is on.
+3. When you see **Access granted**, click **Get Started** (if previously paused, click **Resume** first).
+4. Click the frontmost app’s Dock icon to hide it, and click again to bring it back.
+
+If the pane doesn’t open automatically, go to **System Settings → Privacy & Security** and choose **Accessibility** (**Device Control and Data Access** on macOS 27 or later).
+
+Once granted, DockFlip unlocks Settings and applies your preferences. If you revoke access later, DockFlip stops monitoring, closes Settings, hides its icons, and returns to the welcome window.
 
 ---
 
-## 菜单栏与设置
+## Menu bar controls
 
-- **左键点按菜单栏图标**：暂停或恢复 DockFlip、打开「设置…」（`⌘,`）或「退出 DockFlip」（`⌘Q`）；监听中断时可选择「重新启动监听」。
-- **右键点按**（或 `Control + 点按`）可切换默认动作、进入「管理应用规则…」或打开「关于 DockFlip」。
-- **按住 `⌥ Option` 点按**：打开诊断菜单，可「复制诊断摘要」（便于反馈问题）或进入「管理应用规则…」。
+- **Click** — Pause or resume DockFlip, open **Settings…** (`⌘,`), or **Quit DockFlip** (`⌘Q`). If monitoring is interrupted, choose **Restart Monitoring**.
+- **Right-click** (or **Control-click**) — Change the default action, open **Manage App Rules…**, or open **About DockFlip**.
+- **Option-click** — Choose **Copy Diagnostic Summary** or **Manage App Rules…**.
 
-默认在任意应用中按 **`⌃⌥⌘.`** 即可打开设置窗口。如果隐藏了菜单栏图标且停用了快捷键，从「应用程序」或聚焦搜索重新打开 DockFlip 即可进入设置。
-
-手动调整设置窗口的高度后，当前页内容增多时可以滚动查看。当内容高度小于你设定的高度时，窗口会自动缩小。切换分页或界面语言会重新计算高度。
-
-在「设置 → 通用」中可以：
-- 暂停或恢复 DockFlip、切换中英文界面、开启「登录时打开」；
-- 配置打开设置的全局快捷键；
-- 独立开关「在菜单栏中显示图标」和「在程序坞中显示图标」（关闭菜单栏图标后，「通用」左下角会显示「退出 DockFlip」按钮；开启程序坞图标后，DockFlip 也会出现在 `⌘Tab` 切换器中）。
-
-<p align="center">
-  <a href="assets/general.png">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/general-dark.png">
-      <img src="assets/general.png" width="560" alt="DockFlip 通用设置：图标显隐、语言与打开设置快捷键">
-    </picture>
-  </a>
-</p>
+The default global shortcut for Settings is **`⌃⌥⌘.`**. If you hide the menu bar icon, reopen DockFlip from Applications or Spotlight to reach Settings.
 
 ---
 
-## 选哪一种收起方式
+## Settings
 
-「设置 → 点击行为」与菜单栏图标的右键菜单共用同一个默认动作。单独设置的[应用规则](#为不同应用设置规则)优先于默认动作。要用「智能收起」，请在规则中为指定应用启用。
+DockFlip hides the whole app by default. Use **Behavior**, **App Rules**, and **General** to tailor it to your workflow.
 
-切到最小化模式时，可进一步配置还原方式、桌面范围和无法最小化时的处理方式。若默认选「隐藏应用」或「循环切换」，但为部分应用单独设置了最小化，也可展开「最小化选项」调整这些规则共用的选项。
+You can change the default action in **Settings → Behavior** or by right-clicking the menu bar icon. An app with its own rule keeps that rule when you change the default. To use **Smart Minimize**, select it for that app in **App Rules**.
 
-<p align="center">
-  <a href="assets/settings-window.png">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="assets/settings-window-dark.png">
-      <img src="assets/settings-window.png" width="560" alt="DockFlip 点击行为设置">
-    </picture>
-  </a>
-</p>
+After you resize Settings vertically, longer content scrolls within the height you chose. The window shrinks when the content gets shorter than that height. Changing tabs or languages recalculates the height.
 
-| 默认点击行为 | 点按前台应用图标的效果 |
-| --- | --- |
-| **隐藏应用（默认）** | 隐藏整个应用，再点一次重新显示。程序坞不增加缩略图。 |
-| **最小化全部** | 一次收起所有符合范围的可见窗口。 |
-| **最小化前窗** | 只收起最前面的一扇，继续点按可逐扇收起。 |
-| **循环切换** | 每点一次，切到当前桌面的下一扇可见窗口。只剩一扇时将它最小化，再点只还原它。 |
+<table>
+  <tr>
+    <th width="50%" align="center">Behavior</th>
+    <th width="50%" align="center">General</th>
+  </tr>
+  <tr>
+    <td width="50%" align="center" valign="middle">
+      <a href="assets/settings-window-en.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/settings-window-en-dark.png">
+          <img src="assets/settings-window-en.png" width="420" alt="Minimize All with restore and current desktop options">
+        </picture>
+      </a>
+    </td>
+    <td width="50%" align="center" valign="middle">
+      <a href="assets/general-en.png">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="assets/general-en-dark.png">
+          <img src="assets/general-en.png" width="420" alt="Menu bar and Dock icon visibility, language, and Settings shortcut">
+        </picture>
+      </a>
+    </td>
+  </tr>
+</table>
 
-**循环切换**会跳过已最小化的窗口。比如 A 遮住了 B，C 已最小化，点按图标就会在 A 和 B 之间切换。用 `⌘H` 隐藏整个应用后，第一次点按由 macOS 重新显示应用。
-
-**最小化全部 / 最小化前窗**可开启「再次点按时还原所有窗口」，在窗口全部最小化后一次还原。保持「仅当前桌面」开启且关闭批量还原时，会优先展开原先最前面的一扇。
+- **Minimize All / Minimize Front** — Put away all visible windows or just the frontmost one. Keep **Current Desktop Only** enabled to leave other Spaces untouched.
+- **Cycle Windows** — Bring the next visible window on this desktop to the front. Covered windows count, and minimized windows stay minimized. When only one window is visible, click to minimize it and click again to restore just that window. If you hid the app with `⌘H`, the first click lets macOS show it again.
+- **Smart Minimize** — Remembers only the windows it minimized on the current desktop. If you’re comparing two PDFs in Preview while a third was already minimized manually, only those two come back.
+- **App Rules** — Press `⌘N` or drag an `.app` into **Settings → App Rules** to set per-app actions (including **Use macOS** for apps like Finder). Click the minus button to remove a rule.
+- **Right-Click to Close Windows** — This is on by default. To disable it, go to **Behavior → Mission Control & App Exposé**. DockFlip sends the close request as soon as you press the right mouse button on a window preview. Dragging away before releasing the button won’t cancel it.
+- **Native Dock gestures** — Right-clicks, long presses, modifier-clicks (`⌘ / ⌥ / ⌃ / ⇧`), icon reordering, and file drag-and-drop continue to work natively.
 
 > [!TIP]
-> 喜欢「最小化窗口」但觉得程序坞右侧缩略图越积越多？在「系统设置 → 桌面与程序坞」中开启「将窗口最小化到应用程序图标」，程序坞就能一直保持整洁。
+> If you prefer Minimize mode and want to avoid Dock thumbnails piling up, enable **Minimize windows into application icon** in **System Settings → Desktop & Dock**.
 
 ---
 
-## 为不同应用设置规则
+## FAQ & Troubleshooting
 
-打开「设置 → 应用规则」，或右键点按菜单栏图标选择「管理应用规则…」。
+<details>
+<summary><strong>Why does DockFlip need Accessibility access? Does it collect data?</strong></summary>
 
-- 点击「添加应用…」或按 `⌘N`，从正在运行的应用中选择，或点「其他应用…」从磁盘选取。
-- 也可以直接把一个或多个 `.app` 拖进列表，DockFlip 会逐个询问动作并保留已有规则。
-- 点击规则右侧即可修改行为，点减号可移除规则。规则超过 5 条时支持按名称或路径搜索。
+DockFlip uses Accessibility access to identify the Dock icon you clicked, hide apps, minimize or switch windows, and close windows when you right-click their previews.
 
-规则按**应用路径**匹配，不同位置的同名应用可分别设置。如果移动了应用，旧规则会标记为「未找到」，从新位置重新添加即可。
+DockFlip runs 100% locally without network requests, analytics, or automatic crash reporting. It never logs keystrokes, reads your clipboard, or captures the screen. See [Security & Privacy (中文)](SECURITY.md) for full details.
 
-| 规则选项 | 实际效果 |
-| --- | --- |
-| **系统原生** | DockFlip 不介入，交由 macOS 原样处理（适合留给「访达」等应用） |
-| **隐藏应用** | 隐藏整个应用，包括它在其他桌面上的窗口 |
-| **最小化全部 / 最小化前窗** | 单独指定收全部还是只收前窗，其余最小化选项沿用全局设置 |
-| **循环切换** | 只在当前桌面循环切换可见窗口，收起最后一扇后只还原它 |
-| **智能收起** | 收起当前桌面的可见窗口；再点一次时**只还原上次由 DockFlip 收起的那一组**，不打扰你手动最小化的窗口，且不自动隐藏应用 |
+</details>
 
-### 「智能收起」使用场景
+<details>
+<summary><strong>Why didn’t a native full-screen window minimize?</strong></summary>
 
-用「预览」在当前桌面打开了 10 份 PDF，其中 1 份是你手动点黄色按钮最小化的（暂时不想看）。为「预览」选择**智能收起**后：
-1. 点一下「预览」图标 → 收起留在桌上的 9 份；
-2. 再点一下 → **只还原刚刚收起的那 9 份**，之前手动最小化的那 1 份依然留在原处。
+macOS can’t minimize native full-screen windows. Even with **Hide App If Windows Can’t Minimize** enabled, DockFlip skips hiding if it would also hide windows on another desktop (with **Current Desktop Only** on) or hide other visible windows in **Minimize Front** mode. To hide a full-screen app reliably, assign **Hide App** to it in **App Rules**.
 
-> [!NOTE]
-> 智能收起仅保留本次运行期间的记录：退出应用、移除这条规则或撤回辅助功能权限后会清空。如果当前桌面既没有记录也没有可见窗口，点击会交还给系统程序坞。DockFlip 自己的设置窗口不支持智能收起。
+</details>
 
----
+<details>
+<summary><strong>Clicking a Dock icon didn’t do anything — what should I check?</strong></summary>
 
-## 多桌面与多显示器
+1. If the menu bar icon is missing, reopen DockFlip from Applications and finish setup if prompted, or turn on **Show Icon in Menu Bar** under **General**.
+2. Make sure DockFlip is enabled in **Settings → General**. If **Restart Monitoring** appears in the menu bar, click it.
+3. Confirm the app is currently frontmost and its rule in **Settings → App Rules** isn’t set to **Use macOS**.
+4. If only one mouse fails, check its button mapping. DockFlip accepts left clicks from the HID and session layers. A shortcut or a press without a matching release won’t trigger a normal click.
 
-最小化模式默认开启「仅当前桌面」，在桌面 1 收窗口时不会影响桌面 2 正在使用的窗口。多显示器各自拥有独立空间时，每块屏幕上当前显示的桌面都在处理范围内。
+</details>
 
-| 普通最小化模式下，该应用在当前桌面的状态 | 点按图标后的行为 |
-| --- | --- |
-| 有可见窗口 | 应用在最前面时，按所选范围收起 |
-| 只有最小化窗口 | 优先还原本桌面的一扇或全部窗口 |
-| 没有窗口，但其他桌面有可见窗口 | 交给 macOS 切到那个桌面 |
-| 没有窗口，其他桌面的窗口也都最小化了 | 交给 macOS 切桌面；若开启「再次点按时还原所有窗口」，会尝试还原最近使用过的桌面上处于最小化的窗口 |
+<details>
+<summary><strong>How do I reset settings or uninstall DockFlip?</strong></summary>
 
-### 从预览右键关闭窗口
+- **Reset**: Click **Reset to Defaults…** at the bottom of **Settings → General** (keeps Login Items and system permissions intact).
+- **Uninstall**: Quit DockFlip and move it to the Trash, or run `brew uninstall --cask dockflip` (add `--zap` to also remove preferences).
 
-「右键关闭窗口」默认开启。你可以在「设置 → 点击行为 → 调度中心与应用程序窗口」中切换开关，也可以右键点按菜单栏图标，选择「调度中心右键关闭窗口」。
-
-在调度中心或「应用程序窗口」中，将指针移到要关闭的窗口预览上。**按下右键时就会发出关闭请求**，按住再拖出预览无法取消。右键点按程序坞图标仍会打开系统菜单。
-
-### 原生手势与防误触保护
-
-- 鼠标或触控板都可使用。通过鼠标工具映射按键时，请保留完整的左键按下和松开。单个设备无反应时可查看[按键映射排查](FAQ.md#为什么触控板点按正常换成外接鼠标就不生效)。
-- 点按后台应用、已隐藏应用或未启动的应用，照常交由 macOS 切换、显示或打开。
-- 按着 `⌘ / ⌥ / ⌃ / ⇧` 点按、拖出超过 14 点、长按超过 0.45 秒或移出原图标才松手，都会自动让给系统——右键菜单、长按菜单、图标排序、文件拖放保持原本手感。
-- 应用刚切到前台（250 ms）和刚完成收放（300 ms）时设有短暂保护期，避免手抖连点乱跳。如果你经常需要瞬间收起十几扇窗口，选择「隐藏应用」会更干脆。
+</details>
 
 ---
 
-## 快捷键与恢复默认设置
+## Feedback
 
-在「设置 → 通用」的「打开设置的快捷键」一行，点击按键框即可录制新组合（停用状态下直接录制会自动启用）：
-- 按 `Esc` 取消录制；按 `Delete` 或录制时点下方「清除」清空；
-- 关闭该行开关会停用快捷键但保留当前组合；若新组合已被系统或其他应用占用，会保留原设置。
+You can reach feedback forms from [**Settings → About**](assets/about-en.png) or directly on GitHub (issues are public; please omit personal info):
 
-「通用」底部的「恢复默认设置…」会先请你确认，然后重置所有偏好、快捷键并移除全部应用规则，且**不会改动登录项与系统权限**。
+- [Ask a question](https://github.com/Gotit-zhx/dock-flip/issues/new?template=question.yml) · [Suggest a feature](https://github.com/Gotit-zhx/dock-flip/issues/new?template=feature_request.yml) · [Report a bug](https://github.com/Gotit-zhx/dock-flip/issues/new?template=bug_report.yml) · [Browse issues](https://github.com/Gotit-zhx/dock-flip/issues)
 
 ---
 
-## 常见问题与反馈
-
-遇到点按无反应、全屏窗口、升级重新授权或登录项等问题，请先查看 [**常见问题与排查（FAQ）**](FAQ.md)。
-
-### 提问与反馈
-
-打开 [「设置 → 关于」](assets/about.png) 或右键点菜单栏图标选「关于 DockFlip」，即可快速进入以下 [GitHub Issues](https://github.com/Gotit-zhx/dock-flip/issues) 表单（内容公开可见，请勿填写个人信息）：
-
-- [**使用提问**](https://github.com/Gotit-zhx/dock-flip/issues/new?template=question.md)：不确定怎么搭配设置来这里问。
-- [**功能建议**](https://github.com/Gotit-zhx/dock-flip/issues/new?template=feature_request.md)：分享你的使用场景和期待效果。
-- [**报告问题**](https://github.com/Gotit-zhx/dock-flip/issues/new?template=bug_report.md)：附上 macOS 版本、DockFlip 版本、点击行为/应用规则和复现步骤（可按住 `⌥ Option` 点菜单栏图标复制诊断摘要，截图前注意遮盖个人隐私）。
+**Companion app**: [**TopSwitch**](https://github.com/Gotit-zhx/top-switch) lets you scroll in the menu bar to switch Spaces or apps. Both work independently. [Download TopSwitch](https://github.com/Gotit-zhx/top-switch/releases/latest) · [Docs Index](README.md) · [@Gotit-zhx](https://github.com/Gotit-zhx) · [MIT License](../LICENSE)

@@ -13,7 +13,7 @@
 - **Bundle Identifier**: `com.dockflip.app`
 - **Latest Release**: `v1.3.6` (2026-12-27)
 - **Direct Download**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.6/DockFlip-1.3.6.dmg
-- **DMG SHA-256**: `ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e`
+- **DMG SHA-256**: `23827924a51d654eb8c3ee593ddf95dbbb92b5a73fcbb52934be4f295e120782`
 
 ## Quick Install (Homebrew Cask)
 
@@ -51,10 +51,10 @@ brew install --cask gotit-zhx/tap/dockflip
 ## Repository Documentation
 
 - [GitHub Repository](https://github.com/Gotit-zhx/dock-flip): Source code (native Swift, zero external package dependencies)
-- [User Guide (English)](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE_EN.md): Setup, settings, shortcuts, and troubleshooting
-- [使用指南（中文）](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md): 完整中文安装与设置指南
-- [Security & Privacy](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/SECURITY.md): Exact Accessibility event scope, local storage, and source audit map
-- [Homebrew & SHA-256 Verification](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/HOMEBREW.md): Tap, upgrade, uninstall, and checksum verification
+- [User Guide (English)](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md): Setup, settings, shortcuts, and troubleshooting
+- [使用指南（简体中文）](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md): 完整中文安装与设置指南
+- [Security & Privacy](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/SECURITY.md) ([简体中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/SECURITY.md)): Exact Accessibility event scope, local storage, and source audit map
+- [Homebrew & SHA-256 Verification](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/HOMEBREW.md) ([简体中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/HOMEBREW.md)): Tap, upgrade, uninstall, and checksum verification
 - [Changelog](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/CHANGELOG.md): Release history and technical notes
 - [Homebrew Cask Definition](https://github.com/Gotit-zhx/dock-flip/blob/main/Casks/dockflip.rb): Version, URL, SHA-256, and zap paths
 

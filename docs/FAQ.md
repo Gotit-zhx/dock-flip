@@ -1,129 +1,119 @@
-# DockFlip 常见问题与排查（FAQ）
+# DockFlip FAQ & Troubleshooting
 
-[中文主页](README_ZH.md) · [中文官网](https://gotit-zhx.github.io/dock-flip/zh/faq/) · [文档目录](README.md) · [使用指南](GUIDE.md) · [Homebrew 与校验](HOMEBREW.md) · [安全与隐私](SECURITY.md) · [English FAQ](FAQ_EN.md)
+[Overview](../README.md) · [Website](https://gotit-zhx.github.io/dock-flip/faq/) · [User Guide](GUIDE.md) · [Comparison](https://gotit-zhx.github.io/dock-flip/compare/) · [Security & Privacy](SECURITY.md) · [简体中文](zh-Hans/FAQ.md)
 
-[权限与隐私](#权限与隐私) · [安装与升级](#安装与升级) · [点按无响应排查](#点按图标没有反应怎么办) · [窗口与系统行为](#窗口与系统行为) · [提问与反馈](#还没解决)
-
----
-
-## 权限与隐私
-
-### 为什么要开「辅助功能」权限？会联网或收集数据吗？
-
-DockFlip 通过辅助功能识别你点按的程序坞图标，隐藏应用、最小化或还原窗口。开启「右键关闭窗口」后，你在预览上按下右键时，DockFlip 还会用这项权限请求关闭对应窗口。
-
-DockFlip **完全在你的 Mac 本地运行**：
-- 不联网、无统计、不自动上传崩溃日志；
-- 不记录日常键盘输入，不读取剪贴板，不截屏；
-- 全部源码公开，详细说明见 [安全与隐私](SECURITY.md)。
-
-### 没看到系统设置旁的引导卡，怎么手动授权？
-
-可在欢迎窗口重新点「前往系统设置授权」，或手动打开「系统设置 → 隐私与安全性」：
-- **macOS 27 及以上**：进入「设备控制和数据访问」；
-- **较早版本 macOS**：进入「辅助功能」。
-
-在列表中开启 **DockFlip** 的开关即可。若列表里还没有它，点列表下方的 `+` 从「应用程序」添加后再打开开关。
-
-### 以后不想用了，怎么撤回权限？
-
-在「系统设置 → 隐私与安全性」对应的权限列表中关闭 **DockFlip** 即可。检测到撤权后，DockFlip 会立刻停止监听、关闭设置窗口并隐藏图标。
+[Permissions & Privacy](#permissions--privacy) · [Install & Gatekeeper](#install--gatekeeper) · [Troubleshooting Clicks](#clicking-a-dock-icon-does-nothing--what-should-i-check) · [Windows & System Behavior](#windows--system-behavior) · [Alternatives & Comparison](#alternatives--comparison)
 
 ---
 
-## 安装与升级
+## Permissions & Privacy
 
-### 首次打开提示「无法验证开发者」怎么办？
+### Why does DockFlip need Accessibility permission? Does it collect any data?
 
-DockFlip 是免费开源小工具，采用项目自签名证书发布，没有购买 Apple 付费公证，因此首次打开时 macOS 可能会拦截提醒。
+macOS requires Accessibility permission so DockFlip can identify which Dock icon you clicked, hide or minimize windows, and close windows when you right-click previews in Mission Control or App Exposé.
 
-1. 请确认安装包来自本仓库的 [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest)，建议先[核对 SHA-256 校验值](HOMEBREW.md#安装包校验)。
-2. 确认来源无误后，参考 [Apple 官方说明](https://support.apple.com/zh-cn/102445)在「系统设置 → 隐私与安全性」中选择允许打开。
-3. 如果系统明确提示「文件已损坏或有危害」，请立即停止打开并删除文件，重新核对下载来源。
+DockFlip runs **100% locally** on your Mac:
+- Zero network requests, zero analytics, and zero automatic crash uploads.
+- Never logs keystrokes, never reads your clipboard, and never captures screen pixels.
+- Zero external Swift package dependencies (`Package.swift`). Full source audit map is in [Security & Privacy](SECURITY.md).
 
-### 升级或自行编译后，为什么又要重新授权？
+### How do I grant Accessibility manually if the guide card doesn't appear?
 
-升级前建议先退出旧版 DockFlip。若升级或自行从源码编译后再次提示授权，请确认启动的是「应用程序」文件夹里的那一份，然后按引导重新开关一次辅助功能权限。
+Click **Allow in System Settings** in the welcome window, or open **System Settings → Privacy & Security**:
+- **macOS 27 and later**: open **Device Control and Data Access**.
+- **Earlier macOS versions**: open **Accessibility**.
 
-### 「登录时打开」显示等待系统批准，怎么办？
+Enable **DockFlip** in the list. If it is missing, click `+` below the list to add `/Applications/DockFlip.app` and turn the switch on.
 
-前往「设置 → 通用」，点击「打开系统登录项…」并在系统设置里允许 DockFlip 即可。如果不需要开机自启，关闭「登录时打开」即可取消申请。
+### How do I revoke Accessibility permission later?
 
-### 怎么彻底卸载或恢复默认设置？
-
-- **恢复默认设置**：在「设置 → 通用」底部点「恢复默认设置…」，会重置全部偏好、快捷键和应用规则（保留登录项与系统权限）。
-- **手动卸载**：退出 DockFlip 后，从「应用程序」将其移到废纸篓即可。
-- **Homebrew 卸载**：运行 `brew uninstall --cask dockflip`（如需连同偏好设置一起清除，加 `--zap`）。详见 [Homebrew 与校验](HOMEBREW.md#升级与卸载)。
+Turn off **DockFlip** under **System Settings → Privacy & Security → Accessibility**. DockFlip detects revocation immediately, stops event monitoring, closes Settings, and hides its icons.
 
 ---
 
-## 点按图标没有反应，怎么办？
+## Install & Gatekeeper
 
-按下面常见现象逐项核对，大多数情况一分钟内就能定位：
+### macOS says it can't verify the developer on first launch — why?
 
-| 现象 | 处理方法 |
+DockFlip is a free, MIT-licensed open-source app signed with a persistent project self-signing certificate instead of Apple's paid notarization program. Persistent signing keeps it free while preserving Accessibility permissions across updates.
+
+1. Confirm you downloaded the `.dmg` from official [GitHub Releases](https://github.com/Gotit-zhx/dock-flip/releases/latest) and verify the matching `.sha256` checksum ([instructions](HOMEBREW.md#checksum-verification)).
+2. Follow [Apple's official Gatekeeper guide](https://support.apple.com/en-us/102445) under **System Settings → Privacy & Security** to allow opening it.
+3. If macOS reports the file is damaged or harmful, stop immediately, delete it, and re-check the download source.
+
+### Why does it ask for Accessibility again after upgrading or building from source?
+
+Quit the older DockFlip instance before replacing it. If you compiled from source yourself (with a different signing identity) or launched a copy outside `/Applications`, ensure you are opening `/Applications/DockFlip.app` and toggle Accessibility off and back on once.
+
+### How do I reset settings or completely uninstall DockFlip?
+
+- **Reset settings**: Click **Reset to Defaults…** at the bottom of **Settings → General** (preserves Login Items and Accessibility permission).
+- **Manual uninstall**: Quit DockFlip and move `/Applications/DockFlip.app` to the Trash.
+- **Homebrew uninstall**: Run `brew uninstall --cask dockflip` (add `--zap` to also delete `~/Library/Preferences/com.dockflip.app.plist`).
+
+---
+
+## Clicking a Dock icon does nothing — what should I check?
+
+| Symptom | Fix |
 | --- | --- |
-| 看不到菜单栏图标 | 从「应用程序」或聚焦搜索重新打开 DockFlip。若弹出欢迎窗口，请先完成授权；若直接打开了设置窗口，在「通用」里开启「在菜单栏中显示图标」。 |
-| 菜单里显示「恢复 DockFlip」 | 说明之前暂停了，点击「恢复 DockFlip」或在「设置 → 通用」打开「启用 DockFlip」。 |
-| 菜单里显示「重新启动监听」 | 点击「重新启动监听」，或到「设置 → 通用」点「重试」。 |
-| 已启用，但点按某应用仍无反应 | 1. 确认点按的是**当前前台应用**的图标。<br>2. 在「设置 → 应用规则」检查该应用是否被设为「系统原生」。<br>3. 换一扇普通非全屏窗口测试。 |
+| Menu bar icon is missing | Reopen DockFlip from Applications or Spotlight. Complete onboarding if prompted, or turn on **Show Icon in Menu Bar** in **Settings → General**. |
+| Menu shows **Resume DockFlip** | DockFlip was paused. Click **Resume DockFlip** or toggle **Enable DockFlip** in **Settings → General**. |
+| Menu shows **Restart Monitoring** | Click **Restart Monitoring**, or click **Retry** in **Settings → General**. |
+| Enabled, but clicking one app does nothing | 1. Confirm that app is currently **frontmost**.<br>2. Check **Settings → App Rules** to make sure it isn't set to **Use macOS**.<br>3. Test with a regular non-fullscreen window first. |
 
-### 为什么触控板点按正常，换成外接鼠标就不生效？
+### Why does my trackpad work while an external mouse button doesn't?
 
-DockFlip 优先从 macOS 的 HID 层读取左键事件，也会接收鼠标工具直接发到当前登录会话的左键事件。若驱动把按键改成快捷键、右键或带修饰键的点击，或者只发送按下、没有松开，DockFlip 就无法确认普通单击。可暂时把该键改回标准左键，再点按同一个图标对比。
-
----
-
-## 窗口与系统行为
-
-### 「循环切换」会带回我最小化的窗口吗？
-
-不会。点按前台应用的程序坞图标时，DockFlip 只在当前桌面的可见窗口间切换。被挡住的窗口也算。只剩一扇时，点按会将它最小化，再点只还原这一扇。如果所有窗口都是你手动最小化的，点按由 macOS 处理。
-
-### 改了默认动作，为什么某个应用的行为没变？
-
-先在「设置 → 应用规则」中查找该应用。单独规则优先，包括保留 macOS 原生点按行为的规则。移除这条规则后，该应用就会跟随默认动作。「智能收起」也在这里按应用设置。
-
-### 会影响程序坞原本的长按、右键或拖动排序吗？
-
-不会。「右键关闭窗口」只作用于调度中心或「应用程序窗口」中的窗口预览。以下程序坞操作仍由 macOS 处理。
-- 点按后台应用、已隐藏应用或未启动的应用；
-- 右键点按，或按下/松开时按着 `⌘ / ⌥ / ⌃ / ⇧`；
-- 长按图标弹出菜单、拖动图标排序、把文件拖到图标上打开。
-
-### 为什么原生全屏窗口有时点按后保持原状？
-
-macOS 原生全屏窗口不能直接最小化。即使开启了「无法最小化时隐藏应用」，只要隐藏会连带藏起其他桌面的窗口，或在「最小化前窗」模式下会误伤同一应用的其余可见窗口，DockFlip 都会选择保守地保持原状。
-
-如果你想把全屏窗口连同该应用一起收起，可以在「设置 → 应用规则」里为该应用单独选择「隐藏应用」。另外，如果应用正弹着需要确认的模态对话框，请先处理完弹窗再收起。
-
-### 「智能收起」和普通「最小化全部」有什么区别？
-
-举个例子：你在当前桌面用「预览」开了 10 份 PDF，其中 1 份是你刚才手动点黄色按钮最小化的。
-- **普通「最小化全部」**（若开启「再次点按时还原所有窗口」）：再点图标时可能会把手动最小化的那 1 份也一起展开。
-- **智能收起**：点一下收起剩下的 9 份；再点一下**只还原刚才收起的那 9 份**，手动最小化的那 1 份保持不动。
-
-> [!NOTE]
-> 智能收起的记录仅保存在本次运行期间：退出目标应用、移除对应规则或撤回辅助功能权限后会清空。DockFlip 自身的设置窗口不支持智能收起。
-
-### 最小化窗口太多，程序坞右侧缩略图越积越多怎么办？
-
-前往「系统设置 → 桌面与程序坞」，开启**「将窗口最小化到应用程序图标」**即可保持程序坞整洁；或者直接使用默认的「隐藏应用」模式。
+DockFlip reads left-click press and release events across both the macOS HID and login-session layers (and deduplicates events forwarded by mouse utilities). If a mouse driver maps a button to a keyboard shortcut, modifier-click, or omits the release event, DockFlip cannot recognize a standard single click. Map that button back to a normal left click to verify.
 
 ---
 
-### DockFlip 和 Click2Minimize、Supercharge、DockDoor、uBar 有什么区别？
+## Windows & System Behavior
 
-- **DockFlip** 免费、MIT 开源、零联网且保留原生 macOS 程序坞，集齐隐藏应用、最小化全部/前窗、按应用「智能收起」、按应用「系统原生」例外与调度中心/应用程序窗口右键关闭。
-- **Click2Minimize** 与 **Supercharge** 为闭源付费工具；**uBar** 是付费任务栏替代品；**DockDoor** 侧重悬停实时缩略图预览（可与 DockFlip 互补共存）。
-- 完整横向对比见 [DockFlip 竞品对比页](https://gotit-zhx.github.io/dock-flip/zh/compare/)。
+### Will Cycle Windows bring back windows I minimized?
 
-### DockFlip（Gotit-zhx/dock-flip）和同名项目 geezery/DockFlip 是同一个软件吗？
+Cycle Windows skips minimized windows and includes windows covered by others on this desktop. When only one window is visible, click the active app’s Dock icon to minimize it. Click again to restore only that window. If you minimized every window yourself, macOS handles the click.
 
-不是，两者是碰巧同名的独立开源项目。**Gotit-zhx 出品的 DockFlip**（`github.com/Gotit-zhx/dock-flip`，MIT 协议，Bundle ID `com.dockflip.app`，与 TopSwitch 为同系列）专注零弹窗点击前台程序坞图标隐藏/最小化/智能收起以及调度中心右键关窗；不包含程序坞悬停预览弹窗、Flip 3D 切换或窗口贴靠。
+### What is the difference between Smart Minimize and Minimize All?
+
+Suppose you have 10 PDF windows open in Preview on your current desktop, and you manually minimized 1 of them earlier:
+- **Minimize All** (with restore enabled) can un-minimize all 10 windows on the next click.
+- **Smart Minimize** minimizes the 9 visible windows on your first click, and restores **only those 9 windows** on your second click—leaving the manually minimized window untouched.
+
+Enable **Smart Minimize** per app under **Settings → App Rules**. Smart Minimize history stays in memory for the current session only.
+
+### How does right-click to close windows in Mission Control & App Exposé work?
+
+In Mission Control or App Exposé, right-click any window thumbnail to close that window immediately without leaving the overview. As of v1.3.4, DockFlip verifies which Space each window belongs to and skips closing if overlapping previews are ambiguous. On the regular desktop, right-clicks pass through in **~23 µs** via SkyLight hit-testing with zero Accessibility overhead. Toggle this anytime in **Settings → Behavior** or the menu bar right-click menu.
+
+### Why didn't a native full-screen window minimize?
+
+macOS cannot minimize native full-screen windows. Even with **Hide App If Windows Can't Minimize** enabled, DockFlip skips hiding when doing so would also hide windows on another desktop (with **Current Desktop Only** enabled) or hide other visible windows in **Minimize Front** mode. To toggle full-screen apps reliably, assign **Hide App** to that app in **Settings → App Rules**.
+
+### Does DockFlip break native Dock right-clicks, long presses, or drag-and-drop?
+
+No. Clicking background, hidden, or unlaunched apps, right-clicking, modifier-clicking (`⌘ / ⌥ / ⌃ / ⇧`), long-pressing for Dock menus, reordering Dock icons, and dragging files onto Dock icons all stay 100% native.
+
+### Minimized thumbnails are piling up on the right side of the Dock — how do I keep it tidy?
+
+Go to **System Settings → Desktop & Dock** and enable **Minimize windows into application icon**, or use DockFlip's default **Hide App** mode.
 
 ---
 
-## 还没解决？
+## Alternatives & Comparison
 
-欢迎在「设置 → 关于 → 反馈」或 [GitHub Issues](https://github.com/Gotit-zhx/dock-flip/issues/new/choose) 留言。报告异常时建议按住 `⌥ Option` 点按菜单栏图标，选**「复制诊断摘要」**附在问题描述中（上传截图前请遮盖个人文档内容和路径中的用户名）。
+### How does DockFlip compare to Click2Minimize, Supercharge, DockDoor, or uBar?
+
+- **DockFlip** is free, MIT open source, 100% offline, keeps the native macOS Dock, and uniquely combines Hide / Minimize All / Minimize Front, per-app **Smart Minimize**, per-app `Use macOS` overrides, and **right-click to close in Mission Control & App Exposé**.
+- **Click2Minimize** and **Supercharge** are paid closed-source utilities; **uBar** is a paid Dock replacement; **DockDoor** focuses on live hover thumbnail previews (and pairs smoothly alongside DockFlip).
+- See the full comparison table at [gotit-zhx.github.io/dock-flip/compare/](https://gotit-zhx.github.io/dock-flip/compare/).
+
+### Is DockFlip (Gotit-zhx/dock-flip) the same project as geezery/DockFlip?
+
+No. **DockFlip by Gotit-zhx** (`github.com/Gotit-zhx/dock-flip`, MIT license, bundle ID `com.dockflip.app`, companion to TopSwitch) is an independent project focused purely on zero-popup click-to-hide/minimize/Smart Minimize on active Dock icons and right-clicking Mission Control & App Exposé previews to close them. It is unrelated to `geezery/DockFlip` and does not include Dock hover window lists, Flip 3D `⌘Tab`, or window snapping.
+
+---
+
+## Still need help?
+
+Open **Settings → About → Feedback** or submit an issue on [GitHub Issues](https://github.com/Gotit-zhx/dock-flip/issues/new/choose). Option-click the menu bar icon and choose **Copy Diagnostic Summary** to include status details (omit private paths or document titles from screenshots).

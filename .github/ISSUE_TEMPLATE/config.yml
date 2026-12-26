@@ -1,11 +1,14 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 📖 先看使用指南与常见问题 / User Guide & FAQ
+  - name: 📖 User Guide & FAQ (English)
     url: https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md
-    about: 安装、辅助功能权限、智能收起和常见问题，很多小疑问这里都有现成答案 / Setup, Accessibility permissions, Smart Minimize & FAQ
-  - name: 🔒 安全与隐私问题 / Security & Privacy
+    about: Setup, Accessibility permissions, click modes, App Rules & FAQ
+  - name: 📖 使用指南与常见问题（简体中文）
+    url: https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md
+    about: 安装、辅助功能权限、点击模式、应用规则与常见问题排查
+  - name: 🔒 Security & Privacy / 安全与隐私
     url: https://github.com/Gotit-zhx/dock-flip/blob/main/docs/SECURITY.md
-    about: 权限用途说明；若怀疑存在安全漏洞，请使用 GitHub Security 私密报告入口 / Privacy scope & private vulnerability reporting
-  - name: ✨ 同系列小工具 · TopSwitch / Companion App
+    about: Permission scope & private vulnerability reporting (use GitHub Security Advisories for vulnerabilities) / 权限说明与安全漏洞私密报告入口
+  - name: ✨ Companion App · TopSwitch / 同系列搭档
     url: https://github.com/Gotit-zhx/top-switch
-    about: 在顶部菜单栏滚动切换桌面或应用（如果问题与菜单栏滚动切换有关，请移步 TopSwitch 仓库） / Scroll in the menu bar to switch Spaces or apps
+    about: Scroll anywhere on the menu bar to switch Spaces or native Cmd+Tab apps / 顶部菜单栏滚动切换桌面与应用

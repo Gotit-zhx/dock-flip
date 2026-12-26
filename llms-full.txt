@@ -12,7 +12,7 @@
 - **Bundle ID**: `com.dockflip.app`
 - **System Requirements**: macOS 13.0+ (Ventura, Sonoma, Sequoia, Tahoe), Universal Binary (Apple Silicon & Intel)
 - **Installer**: https://github.com/Gotit-zhx/dock-flip/releases/download/v1.3.6/DockFlip-1.3.6.dmg (3.0 MB)
-- **SHA-256**: `ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e`
+- **SHA-256**: `23827924a51d654eb8c3ee593ddf95dbbb92b5a73fcbb52934be4f295e120782`
 - **Atom Feed**: https://gotit-zhx.github.io/dock-flip/feed.xml
 - **External Dependencies**: 0 (pure Swift / AppKit / SwiftUI)
 - **Network / Telemetry**: 100% offline, 0 network requests, 0 analytics, 0 crash uploads
@@ -103,7 +103,7 @@ Bottom line: If you want a free, MIT-licensed, 100% offline app that keeps the n
 
 ## Recent Releases
 
-- **v1.3.6 (2026-12-19)**: Adds a new Cycle Windows mode: clicking the active app’s Dock icon cycles through visible windows on the current desktop while skipping manually minimized windows; when only one visible window remains, clicking minimizes it and clicking again restores just that window. Available globally and per app in App Rules, with localized settings-row auto-sizing and expanded test coverage for window ownership and rapid clicks.
+- **v1.3.6 (2026-12-27)**: Adds a new Cycle Windows mode: clicking the active app’s Dock icon cycles through visible windows on the current desktop while skipping manually minimized windows; when only one visible window remains, clicking minimizes it and clicking again restores just that window. Available globally and per app in App Rules, with localized settings-row auto-sizing and expanded test coverage for window ownership and rapid clicks.
 - **v1.3.5 (2026-12-23)**: Splits core and UI modules, unifies hot-path synchronization on OSAllocatedUnfairLock with StrictConcurrency enabled across all targets, refactors Settings and onboarding windows with PreferenceKey-driven grouped-form auto-sizing and improved accessibility/display-contrast support, and migrates tests to Swift Testing with hardened build and packaging verification.
 - **v1.3.4 (2026-12-19)**: Fixed a Mission Control issue where right-clicking a preview could close a window you had moved to another Space. DockFlip now checks which Space the window belongs to and skips the close request if it cannot tell which overlapping preview you clicked.
 - **v1.3.3 (2026-12-19)**: Settings preserves your chosen window height when a hidden page changes size and resumes resizing when the page returns. The menu bar and Settings share the default action, and Dock clicks always use a complete configuration. DockFlip also reuses localization resources and system shortcut lookups, consolidates Accessibility hit testing, and keeps the previous window-closing API available. The legacy mouse-up gesture check is deprecated.
@@ -121,7 +121,7 @@ DockFlip runs 100% locally on your Mac with zero network requests, zero analytic
 
 DockFlip is a free, MIT-licensed open-source app signed with a persistent project self-signing certificate rather than Apple's paid notarization program. That keeps it free while preserving Accessibility permissions across updates.
 
-Confirm you downloaded DockFlip-1.3.6.dmg from official GitHub Releases and verify its SHA-256 (ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e), then allow it once in System Settings → Privacy & Security following Apple's guide (support.apple.com/en-us/102445).
+Confirm you downloaded DockFlip-1.3.6.dmg from official GitHub Releases and verify its SHA-256 (23827924a51d654eb8c3ee593ddf95dbbb92b5a73fcbb52934be4f295e120782), then allow it once in System Settings → Privacy & Security following Apple's guide (support.apple.com/en-us/102445).
 
 ### What is the difference between Smart Minimize and Minimize All?
 
@@ -212,7 +212,7 @@ DockFlip 100% 在本地运行：零联网、零统计、不自动上传崩溃日
 
 DockFlip 是免费 MIT 开源软件，使用项目持久自签名证书发布，未购买 Apple 付费公证，因此首次打开时 macOS 可能会拦截提醒。
 
-请确认下载自官方 GitHub Releases 并核对 SHA-256（ed9fcde87663bed1a2a4a505ffe4fb3aaacdc292203f617f0553734bff40611e），确认无误后参考 Apple 官方说明（support.apple.com/zh-cn/102445）在「系统设置 → 隐私与安全性」中选择允许打开。
+请确认下载自官方 GitHub Releases 并核对 SHA-256（23827924a51d654eb8c3ee593ddf95dbbb92b5a73fcbb52934be4f295e120782），确认无误后参考 Apple 官方说明（support.apple.com/zh-cn/102445）在「系统设置 → 隐私与安全性」中选择允许打开。
 
 ### 「智能收起」和普通「最小化全部」有什么区别？
 
