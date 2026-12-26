@@ -1,14 +1,14 @@
 blank_issues_enabled: false
 contact_links:
-  - name: "📖 User Guide & FAQ (English)"
+  - name: Documentation
     url: https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md
-    about: Setup, permissions, click modes, App Rules, and troubleshooting
-  - name: "📖 使用指南与常见问题（简体中文）"
+    about: User guide, settings, and troubleshooting FAQ (English).
+  - name: 文档与常见问题（简体中文）
     url: https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md
-    about: 安装、辅助功能权限、点击模式、应用规则与排查
-  - name: "🔒 Security & Privacy"
+    about: 安装、权限设置、使用指南与常见排查说明。
+  - name: Security & privacy
     url: https://github.com/Gotit-zhx/dock-flip/blob/main/docs/SECURITY.md
-    about: Event scope and private vulnerability reporting (do not open public security issues)
-  - name: "✨ Companion App · TopSwitch"
+    about: Event scope and private vulnerability reporting.
+  - name: TopSwitch
     url: https://github.com/Gotit-zhx/top-switch
-    about: Issues about menu-bar scroll switching belong in TopSwitch
+    about: Companion app for scrolling on the top menu bar.

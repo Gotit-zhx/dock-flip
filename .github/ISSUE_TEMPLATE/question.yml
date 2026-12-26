@@ -1,22 +1,24 @@
-name: "Question"
-description: "Ask about setup, permissions, App Rules, or compatibility (EN / 中文)"
+name: Question
+description: Ask about setup, permissions, App Rules, or compatibility.
 title: "[Question] "
 labels: ["question"]
 body:
   - type: markdown
     attributes:
       value: |
-        Write in **English or 简体中文**. Quick answers are often in the [User Guide](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md) ([中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md)) or [FAQ](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/FAQ.md) ([中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/FAQ.md)).
+        English or 简体中文 welcome. Quick answers are often in the [User Guide](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/GUIDE.md) ([中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/GUIDE.md)) or [FAQ](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/FAQ.md) ([中文](https://github.com/Gotit-zhx/dock-flip/blob/main/docs/zh-Hans/FAQ.md)).
 
   - type: textarea
     id: question
     attributes:
-      label: "Question"
+      label: Question
     validations:
       required: true
 
   - type: textarea
     id: context
     attributes:
-      label: "Context (optional)"
-      description: "DockFlip/macOS version and anything you already tried."
+      label: Context
+      description: DockFlip/macOS version and anything you have already tried.
+    validations:
+      required: false
