@@ -45,8 +45,11 @@ final class PermissionOnboardingViewModel: ObservableObject {
     }
 
     var instructions: String {
-        if settings?.flipAction == .minimize { return L10n.string("onboarding.minimize") }
-        return L10n.string("onboarding.welcome.subtitle")
+        switch settings?.flipAction {
+        case .hide, nil: return L10n.string("onboarding.welcome.subtitle")
+        case .minimize: return L10n.string("onboarding.minimize")
+        case .cycle: return L10n.string("onboarding.cycle")
+        }
     }
 }
 

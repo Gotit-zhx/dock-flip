@@ -63,7 +63,7 @@ public struct DockClickedAppSnapshot: Equatable, Sendable {
 public enum DockClickDecision: Equatable, Sendable {
     /// 不拦截，交由 macOS Dock 按原生逻辑处理（启动、激活、取消隐藏、还原最小化或新建窗口）
     case passThrough
-    /// 对目标已显示应用执行隐藏或最小化
+    /// 对前台应用执行隐藏、最小化或循环切换
     case flip(pid: pid_t, action: FlipAction, minimizeScope: MinimizeScope, fallbackToHide: Bool)
     /// 点击无可见窗口的最小化应用时，一键还原该应用所有最小化窗口
     case restoreAllMinimized(pid: pid_t)
@@ -294,7 +294,7 @@ public final class DockClickDecisionEngine {
         for app: DockClickedAppSnapshot,
         config: DockFlipConfig
     ) -> PendingDockClickIntent? {
-        guard config.flipAction == .minimize,
+        guard config.flipAction != .hide,
             app.pid > 0,
             !app.isHidden,
             !app.hasVisibleWindowOnCurrentSpace
@@ -320,7 +320,7 @@ public final class DockClickDecisionEngine {
         return (dx * dx + dy * dy) > (maxDragDistancePt * maxDragDistancePt)
     }
 
-    /// 抬起阶段评估：仅当未拖动、未长按且未命中防抖时才确认触发隐藏/最小化
+    /// 抬起阶段评估：仅当未拖动、未长按且未命中防抖时才确认执行
     public func evaluateRelease(
         pending: PendingDockClick,
         upLocation: CGPoint,
@@ -376,6 +376,11 @@ public final class DockClickDecisionEngine {
             let cutoff = timestamp - max(debounceInterval * 4.0, 2.0)
             lastActionTimestamps = lastActionTimestamps.filter { $0.value >= cutoff }
         }
+    }
+
+    /// 单纯置前没有收放动画，下一次点按可立即继续轮转。
+    func recordWindowFocused(pid: pid_t) {
+        lastActionTimestamps.removeValue(forKey: pid)
     }
 
     /// 兼容直接单步评估（等同于原地立即按下并抬起）

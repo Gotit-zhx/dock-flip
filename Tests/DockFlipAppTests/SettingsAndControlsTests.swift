@@ -185,6 +185,9 @@ struct SettingsAndControlsTests {
     @Test("SettingsNavigationState migration and SettingsWindowController manual-resize & shrink behavior")
     func settingsNavigationAndWindowAutoResize() throws {
         _ = NSApplication.shared
+        let previousLanguage = L10n.overrideLanguageCodeForTesting
+        defer { L10n.overrideLanguageCodeForTesting = previousLanguage }
+        L10n.overrideLanguageCodeForTesting = "zh-Hans"
         let suite = "com.dockflip.win.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -245,6 +248,29 @@ struct SettingsAndControlsTests {
         settle()
         let behaviorMin = measureScrollOverflow()
         #expect(behaviorMin.overflow <= 1 && behaviorMin.contentH > behaviorHide.contentH + 80)
+
+        settings.defaultBehavior = .cycle
+        settle()
+        let behaviorCycle = measureScrollOverflow()
+        #expect(behaviorCycle.overflow <= 1 && abs(behaviorCycle.contentH - behaviorHide.contentH) < 1)
+
+        func switchLanguage(_ language: String) {
+            L10n.overrideLanguageCodeForTesting = language
+            settings.appLanguage = language
+            settle()
+        }
+
+        // Fit the single-line label and picker, then reclaim only the width added by the layout.
+        let chinese = window.frame
+        switchLanguage("en")
+        let english = window.frame
+        #expect(english.width > chinese.width && abs(english.width - window.minSize.width) < 1)
+        #expect(abs(english.height - chinese.height) < 1 && abs(english.maxY - chinese.maxY) < 1)
+        #expect(measureScrollOverflow().overflow <= 1)
+        switchLanguage("zh-Hans")
+        #expect(abs(window.frame.width - chinese.width) < 1)
+        switchLanguage("en")
+        #expect(abs(window.frame.width - english.width) < 1)
 
         settings.flipAction = .hide
         let sampleApps = [
@@ -337,6 +363,12 @@ struct SettingsAndControlsTests {
         controller.fitContentNow()
         let shrunk = window.contentRect(forFrameRect: window.frame)
         #expect(abs(shrunk.height - 215) < 0.5 && abs(shrunk.width - 730) < 0.5)
+
+        state.navigation.selectedTab = .behavior
+        settle()
+        #expect(abs(window.frame.width - max(730, english.width)) < 1)
+        switchLanguage("zh-Hans")
+        #expect(abs(window.frame.width - 730) < 1)
     }
 
     @Test("StatusItemIcon produces distinct valid template images and AboutLink URLs are well-formed")

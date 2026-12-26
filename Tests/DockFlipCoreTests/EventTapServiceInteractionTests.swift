@@ -225,6 +225,7 @@ private final class FakeEventFlipper: BounceRecoverableAppFlipping, MinimizedWin
 {
     private let lock = OSAllocatedUnfairLock(initialState: [String]())
     var result = true
+    var cycleMinimizes = false
     var noWindows = false
     var queryFailed = false
     var otherSpaceMinimized = false
@@ -256,7 +257,8 @@ private final class FakeEventFlipper: BounceRecoverableAppFlipping, MinimizedWin
     ) -> FlipReceipt? {
         guard shouldContinue() else { return nil }
         let ok = flip(pid: pid, action: action, minimizeScope: minimizeScope, fallbackToHide: fallbackToHide)
-        return ok ? FlipReceipt(pid: pid, appliedAction: action) : nil
+        let applied: FlipAction = action == .cycle && cycleMinimizes ? .minimize : action
+        return ok ? FlipReceipt(pid: pid, appliedAction: applied) : nil
     }
 
     func minimizeManagedWindows(
@@ -519,6 +521,47 @@ struct EventTapServiceInteractionTests {
             type: .leftMouseUp, event: makeMouseEvent(.leftMouseUp, timestamp: t7 + 15_000_000, number: 70))
         service.drainQueuesForTesting()
         #expect(flipper.actions.isEmpty)
+    }
+
+    @Test("Cycle consumes rapid clicks, protects minimize animations and restores only its own window")
+    @MainActor
+    func cycleWindowClicks() {
+        let (settings, defaults, suite) = makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        settings.currentSpaceOnly = false
+        settings.defaultBehavior = .cycle
+        let inspector = FakeEventInspector()
+        let flipper = FakeEventFlipper()
+        let tapPort = MockEventTapPort()
+        let service = DockEventTapService(
+            settings: settings, inspector: inspector, flipper: flipper, bounceFlipper: flipper,
+            restorer: flipper, exposeCloser: flipper, exposeInspector: FakeExposeTargetInspector(),
+            eventTapPort: tapPort, workspacePort: StubWorkspacePort()
+        )
+        defer { service.stop() }
+        let start = MonotonicClock.uptimeNanoseconds()
+        func click(at milliseconds: UInt64, intercepted: Bool) {
+            let time = start + milliseconds * 1_000_000
+            let down = service.dispatchPrimaryEventForTesting(
+                type: .leftMouseDown, event: makeMouseEvent(.leftMouseDown, timestamp: time))
+            let up = service.dispatchPrimaryEventForTesting(
+                type: .leftMouseUp, event: makeMouseEvent(.leftMouseUp, timestamp: time + 10_000_000))
+            service.drainQueuesForTesting()
+            #expect(down == !intercepted && up == !intercepted)
+        }
+
+        click(at: 0, intercepted: true)
+        click(at: 120, intercepted: true)
+        flipper.cycleMinimizes = true
+        click(at: 240, intercepted: true)
+        #expect(flipper.actions == Array(repeating: "flip-9123-cycle-true", count: 3))
+        flipper.clear()
+        inspector.minimized = true
+        click(at: 360, intercepted: false)
+        #expect(flipper.actions.isEmpty)
+        click(at: 600, intercepted: true)
+        #expect(flipper.actions == ["restore-managed-true"])
+        #expect(tapPort.postedEvents.isEmpty)
     }
 
     @Test("Exposé right-click window close, deduplication, modifiers, and Space-change warm-up (E01–E07)")

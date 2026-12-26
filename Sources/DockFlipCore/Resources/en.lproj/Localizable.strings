@@ -46,6 +46,9 @@
 "flip_action.minimize.title" = "Minimize Windows";
 "flip_action.minimize.short" = "Minimize";
 "flip_action.minimize.subtitle" = "Like ⌘M, minimizes to Dock";
+"flip_action.cycle.title" = "Cycle Windows";
+"flip_action.cycle.short" = "Cycle";
+"flip_action.cycle.subtitle" = "Cycle through visible windows on this desktop. Minimize the last one.";
 
 "minimize_scope.all.title" = "All Visible";
 "minimize_scope.all.subtitle" = "Minimize all visible windows";
@@ -91,6 +94,8 @@
 "rules.mode.minimizeAll.subtitle" = "Minimize all visible windows.";
 "rules.mode.minimizeFront.title" = "Minimize Front";
 "rules.mode.minimizeFront.subtitle" = "Minimize just the front window.";
+"rules.mode.cycle.title" = "Cycle Windows";
+"rules.mode.cycle.subtitle" = "Cycle through visible windows on this desktop. With one left, click to minimize it and again to restore it.";
 "rules.mode.managed.title" = "Smart Minimize";
 "rules.managed.self" = "Smart Minimize isn’t available for DockFlip’s own windows.";
 "rules.mode.managed.subtitle" = "Restore only windows last minimized by DockFlip on this desktop.";
@@ -199,7 +204,7 @@
 
 /* About */
 "tab.about" = "About";
-"about.summary" = "Hide or minimize apps from the Dock.";
+"about.summary" = "Hide apps, minimize windows, or switch windows from the Dock.";
 "about.developer" = "Developer";
 "about.project" = "View on GitHub";
 "about.feedback" = "Feedback";
@@ -238,5 +243,6 @@
 "onboarding.retry" = "Retry";
 "onboarding.welcome.subtitle" = "Click the active app’s Dock icon to hide it.\nClick again to bring its windows back.";
 "onboarding.minimize" = "Click the active app’s Dock icon to minimize its windows.";
+"onboarding.cycle" = "Click the active app’s Dock icon to cycle through visible windows. If only one is visible, the click minimizes it.";
 "onboarding.purpose" = "To detect Dock clicks and manage windows.";
 "onboarding.with_rules" = "Click the active app’s Dock icon to try your configured action.";

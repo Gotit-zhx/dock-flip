@@ -310,7 +310,7 @@ struct DockGeometryAndDecisionTests {
         }
     }
 
-    @Test("Exhaustive 288-case click state matrix and gesture boundaries")
+    @Test("Exhaustive click state matrix and gesture boundaries")
     func clickStateMatrixAndGestureBoundaries() {
         let toggle = [false, true]
         for action in FlipAction.allCases {
@@ -323,11 +323,16 @@ struct DockGeometryAndDecisionTests {
                                 restoreAllMinimizedOnClick: all, currentSpaceOnly: local
                             )
                             let flip = DockClickDecision.flip(
-                                pid: pid, action: action, minimizeScope: scope, fallbackToHide: fallback)
+                                pid: pid, action: action, minimizeScope: action == .cycle ? .frontWindowOnly : scope,
+                                fallbackToHide: action == .cycle ? false : fallback)
                             let batch = DockClickDecision.restoreAllMinimized(pid: pid)
                             let global: DockClickDecision = action == .minimize && !local && all ? batch : .passThrough
                             let here: DockClickDecision =
-                                action == .minimize && local ? (all ? batch : .restoreFrontMinimized(pid: pid)) : global
+                                if action == .cycle {
+                                    .restoreFrontMinimized(pid: pid)
+                                } else if action == .minimize && local {
+                                    all ? batch : .restoreFrontMinimized(pid: pid)
+                                } else { global }
                             let away: DockClickDecision =
                                 action == .minimize && local && all ? .restoreOtherSpaceMRUMinimized(pid: pid) : global
                             let cases: [(DockClickedAppSnapshot?, DockClickDecision)] = [

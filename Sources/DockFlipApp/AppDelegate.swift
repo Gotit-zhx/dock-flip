@@ -424,19 +424,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             pollAccessibilityStatus()
 
-        case .applicationRules(let previous, let current):
-            let previousManaged = Set(previous.filter { $0.behavior == .managed }.map(\.path))
-            let retainedManaged = Set(current.filter { $0.behavior == .managed }.map(\.path))
-            let removed = previousManaged.subtracting(retainedManaged)
-            guard !removed.isEmpty else { return }
+        case .windowTracking(let previous, let current):
             for app in ports.runningApplications() {
-                guard minimizedRegistry.hasManagedActivity(pid: app.processIdentifier) else { continue }
-                if let url = app.bundleURL {
-                    let key = ApplicationRule.lookupPath(url.path)
-                    if removed.contains(key) {
-                        minimizedRegistry.clearManagedWindows(pid: app.processIdentifier)
-                    }
-                }
+                guard minimizedRegistry.hasManagedActivity(pid: app.processIdentifier),
+                    let path = app.bundleURL?.path,
+                    previous.trackedBehavior(for: path) != current.trackedBehavior(for: path)
+                else { continue }
+                minimizedRegistry.clearManagedWindows(pid: app.processIdentifier)
             }
 
         case .hideStatusBarIcon:
@@ -705,8 +699,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             } else if !runtimeStatus.isEventTapRunning {
                 result = PermissionResult(action: .retry, detail: L10n.string("onboarding.stopped"))
             } else {
-                let key = settings.flipAction == .hide ? "onboarding.welcome.subtitle" : "onboarding.minimize"
-                let detail = settings.applicationRules.isEmpty ? L10n.string(key) : L10n.string("onboarding.with_rules")
+                let detail =
+                    settings.applicationRules.isEmpty
+                    ? permissionOnboarding.viewModel.instructions : L10n.string("onboarding.with_rules")
                 result = PermissionResult(action: .finish, detail: detail)
             }
             permissionOnboarding.handleAuthorizationGranted(result)

@@ -8,6 +8,8 @@ public enum FlipAction: String, CaseIterable, Identifiable, Equatable, Sendable 
     case hide
     /// 最小化窗口（类似 ⌘M）
     case minimize
+    /// 循环切换当前桌面的可见窗口，只剩一个时最小化
+    case cycle
 
     /// Stable `Identifiable` key backed by `rawValue`.
     public var id: String { rawValue }
@@ -25,6 +27,8 @@ public enum FlipAction: String, CaseIterable, Identifiable, Equatable, Sendable 
             return "eye.slash.fill"
         case .minimize:
             return "arrow.down.right.and.arrow.up.left"
+        case .cycle:
+            return "arrow.triangle.2.circlepath"
         }
     }
 }
@@ -47,10 +51,10 @@ public enum MinimizeScope: String, CaseIterable, Identifiable, Equatable, Sendab
 
 /// 指定应用独享的点击行为。移除规则即恢复全局偏好。
 public enum ApplicationBehavior: String, CaseIterable, Identifiable, Codable, Sendable {
-    case system, hide, minimizeAll, minimizeFront, managed
+    case system, hide, minimizeAll, minimizeFront, cycle, managed
 
     /// 全局默认行为的可选列表（设置页与菜单栏共用唯一来源）
-    public static let defaultChoices: [ApplicationBehavior] = [.hide, .minimizeAll, .minimizeFront]
+    public static let defaultChoices: [ApplicationBehavior] = [.hide, .minimizeAll, .minimizeFront, .cycle]
 
     /// Stable `Identifiable` key backed by `rawValue`.
     public var id: String { rawValue }
@@ -59,12 +63,12 @@ public enum ApplicationBehavior: String, CaseIterable, Identifiable, Codable, Se
     /// Localized subtitle explaining this per-application behavior.
     public var subtitle: String { L10n.string("rules.mode.\(rawValue).subtitle") }
 
-    /// 常规最小化行为对应的窗口处理范围；`.managed` 拥有独立固定策略，返回 `nil`
+    /// 仅常规最小化行为使用全局最小化选项。
     public var minimizeScope: MinimizeScope? {
         switch self {
         case .minimizeAll: return .allWindows
         case .minimizeFront: return .frontWindowOnly
-        case .system, .hide, .managed: return nil
+        case .system, .hide, .cycle, .managed: return nil
         }
     }
 
@@ -75,6 +79,8 @@ public enum ApplicationBehavior: String, CaseIterable, Identifiable, Codable, Se
             self = .hide
         case .minimize:
             self = minimizeScope == .allWindows ? .minimizeAll : .minimizeFront
+        case .cycle:
+            self = .cycle
         }
     }
 
@@ -205,7 +211,7 @@ public struct ApplicationRule: Identifiable, Equatable, Codable, Sendable {
 public struct DockFlipConfig: Equatable, Sendable {
     /// Master toggle enabling or pausing DockFlip click interception.
     public var isEnabled: Bool
-    /// Default Dock click action (`.hide` or `.minimize`).
+    /// Default Dock click action.
     public var flipAction: FlipAction
     /// Window scope used when `flipAction == .minimize`.
     public var minimizeScope: MinimizeScope
@@ -223,12 +229,31 @@ public struct DockFlipConfig: Equatable, Sendable {
     private(set) var hasMinimizeOverrides = false
     var hasRules: Bool { !behaviors.isEmpty }
     var needsBackgroundInspection: Bool {
-        hasMinimizeOverrides || (flipAction == .minimize && (restoreAllMinimizedOnClick || currentSpaceOnly))
+        hasMinimizeOverrides || flipAction == .cycle
+            || (flipAction == .minimize && (restoreAllMinimizedOnClick || currentSpaceOnly))
+    }
+
+    // 自身窗口由 AppKit 处理，不能使用针对其他进程的 AX 观察者。
+    func usesManagedRestore(pid: pid_t) -> Bool {
+        managedOnly || (flipAction == .cycle && pid != ProcessInfo.processInfo.processIdentifier)
+    }
+
+    package func trackedBehavior(for path: String) -> ApplicationBehavior? {
+        let behavior =
+            behaviors[ApplicationRule.lookupPath(path)]
+            ?? ApplicationBehavior(flipAction: flipAction, minimizeScope: minimizeScope)
+        return behavior == .managed || behavior == .cycle ? behavior : nil
+    }
+
+    fileprivate func mayDropWindowTracking(comparedTo next: Self) -> Bool {
+        if flipAction == .cycle && next.flipAction != .cycle { return true }
+        guard behaviors != next.behaviors else { return false }
+        return flipAction == .cycle || behaviors.values.contains { $0 == .managed || $0 == .cycle }
     }
 
     /// 只将当前目标的生效偏好交给异步操作，既可复核改动，也不必保留整个规则表。
     public func resolved(for applicationPath: String?) -> Self {
-        guard !behaviors.isEmpty else { return self }
+        guard !behaviors.isEmpty else { return applyingActionPolicy }
         var config = self
         config.behaviors = [:]
         config.hasMinimizeOverrides = false
@@ -240,6 +265,7 @@ public struct DockFlipConfig: Equatable, Sendable {
         switch behavior {
         case .system: config.isEnabled = false
         case .hide: config.flipAction = .hide
+        case .cycle: config.flipAction = .cycle
         case .minimizeAll, .minimizeFront:
             config.flipAction = .minimize
             if let scope = behavior?.minimizeScope { config.minimizeScope = scope }
@@ -252,6 +278,17 @@ public struct DockFlipConfig: Equatable, Sendable {
             config.managedOnly = true
         case .none: break
         }
+        return config.applyingActionPolicy
+    }
+
+    // 最后应用固定策略，避免全局循环切换覆盖单独指定的普通最小化偏好。
+    private var applyingActionPolicy: Self {
+        guard flipAction == .cycle else { return self }
+        var config = self
+        config.minimizeScope = .frontWindowOnly
+        config.fallbackToHideOnNonMinimizable = false
+        config.currentSpaceOnly = true
+        config.restoreAllMinimizedOnClick = false
         return config
     }
 
@@ -281,7 +318,7 @@ public struct DockFlipConfig: Equatable, Sendable {
 /// Post-mutation change events emitted strictly after persistence and snapshot sync complete.
 package enum DockFlipSettingsChange: Equatable, Sendable {
     case isEnabled(Bool)
-    case applicationRules(previous: [ApplicationRule], current: [ApplicationRule])
+    case windowTracking(previous: DockFlipConfig, current: DockFlipConfig)
     case hideStatusBarIcon(Bool)
     case showInDock(Bool)
     case enableSettingsHotKey(Bool)
@@ -331,6 +368,8 @@ public final class DockFlipSettings: ObservableObject {
                 switch newValue {
                 case .hide:
                     if flipAction != .hide { flipAction = .hide }
+                case .cycle:
+                    if flipAction != .cycle { flipAction = .cycle }
                 case .minimizeAll, .minimizeFront:
                     if let scope = newValue.minimizeScope, minimizeScope != scope { minimizeScope = scope }
                     if flipAction != .minimize { flipAction = .minimize }
@@ -348,9 +387,6 @@ public final class DockFlipSettings: ObservableObject {
                 defaults.set(encoded, forKey: Keys.applicationRules)
             }
             syncSnapshot()
-            if applicationRules != oldValue {
-                didChange.send(.applicationRules(previous: oldValue, current: applicationRules))
-            }
         }
     }
 
@@ -390,7 +426,7 @@ public final class DockFlipSettings: ObservableObject {
         }
     }
 
-    /// Default Dock click flip action (`.hide` or `.minimize`).
+    /// Default Dock click action.
     @Published public var flipAction: FlipAction {
         didSet {
             defaults.set(flipAction.rawValue, forKey: Keys.flipAction)
@@ -655,9 +691,15 @@ public final class DockFlipSettings: ObservableObject {
             rightClickCloseInExpose: rightClickCloseInExpose,
             applicationRules: applicationRules
         )
-        snapshotLock.withLock { state in
+        let previous = snapshotLock.withLock { state in
+            let previous = state.config
             state.config = next
             state.version &+= 1
+            return previous
+        }
+        // 只在整批偏好生效后核对窗口归属，避免把旧的智能收起组交给循环切换。
+        if previous.mayDropWindowTracking(comparedTo: next) {
+            didChange.send(.windowTracking(previous: previous, current: next))
         }
     }
 }

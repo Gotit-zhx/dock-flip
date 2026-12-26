@@ -160,13 +160,17 @@ package final class WindowEligibilityInspector: Sendable {
         return scan.activeSpaceIDs == spaces && !scan.hasWindowOnOtherSpace && scan.allLayerZeroWindowIDs.contains(wid)
     }
 
+    package enum ManagedAction {
+        case minimize, restore, cycle
+    }
+
     /// 对照当前进程的 AX 列表与 WindowServer 快照。不能仅凭旧的窗口编号认领用户的窗口。
     package func managedCandidates(
         pid: pid_t,
         activeSpaces: Set<UInt64>,
-        restoring: Bool,
+        action: ManagedAction,
         shouldContinue: () -> Bool
-    ) -> (windows: [CGWindowID: AXUIElement], unverified: Set<CGWindowID>)? {
+    ) -> (windows: [CGWindowID: AXUIElement], unverified: Set<CGWindowID>, focused: AXUIElement?)? {
         guard shouldContinue(), !activeSpaces.isEmpty else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXElementBridge.setTimeout(app, seconds: Self.appActionTimeout, port: axPort)
@@ -177,44 +181,59 @@ package final class WindowEligibilityInspector: Sendable {
         else { return nil }
 
         guard shouldContinue(), spaceResolver.activeSpaceIDs() == activeSpaces else { return nil }
-        let onScreen = spaceResolver.onScreenWindowIDs(for: pid)
-        let allIDs = spaceResolver.allLayerZeroWindowIDs(for: pid, fallback: onScreen)
-
-        guard !hasBlockingFocusedSheet(in: app, excluding: windows, shouldContinue: shouldContinue) else {
-            return nil
+        var onScreen = spaceResolver.onScreenWindowIDs(for: pid)
+        let allIDs = spaceResolver.allLayerZeroWindowIDs(for: pid, fallback: onScreen) { id, info in
+            if action == .cycle, onScreen.contains(id), !SpaceWindowResolver.hasVisibleWindowBounds(info) {
+                onScreen.remove(id)
+            }
         }
 
+        guard shouldContinue() else { return nil }
+        let (focusResult, focused) = axPort.copyAttributeValue(app, attribute: kAXFocusedWindowAttribute as CFString)
+        guard !focusResult.isTransient,
+            !hasBlockingFocusedSheet(in: app, focused: focused, excluding: windows, shouldContinue: shouldContinue)
+        else { return nil }
+
+        let restoring = action == .restore
         var seen = Set<CGWindowID>()
         var candidates: [CGWindowID: AXUIElement] = [:]
-        var unverified = restoring ? allIDs : []
+        var unverified = restoring ? allIDs : (action == .cycle ? onScreen : [])
         for window in windows {
             guard shouldContinue() else { return nil }
             let wid = spaceResolver.windowID(for: window)
+            if action == .cycle {
+                guard let wid, onScreen.contains(wid) else { continue }
+            }
             if let wid { unverified.remove(wid) }
             let spaces = wid.map { spaceResolver.spaces(for: $0) } ?? []
             if !spaces.isEmpty && spaces.isDisjoint(with: activeSpaces) { continue }
             guard shouldContinue() else { return nil }
-            let status = inspectWindowEligibility(window, shouldContinue: shouldContinue)
+            let status = inspectWindowEligibility(
+                window, requireMinimizedState: action == .cycle, shouldContinue: shouldContinue)
             if status == .modal || status == .uncertain { return nil }
             if let wid, !seen.insert(wid).inserted {
+                if action == .cycle { return nil }
                 candidates.removeValue(forKey: wid)
                 continue
             }
-            guard let wid, spaceResolver.ownerPID(of: window) == pid,
-                status == (restoring ? .minimized : .eligible)
-            else { continue }
+            guard status == (restoring ? .minimized : .eligible) else { continue }
+            guard let wid, spaceResolver.ownerPID(of: window) == pid else {
+                if action == .cycle { return nil }
+                continue
+            }
             guard !spaces.isEmpty, allIDs.contains(wid) else {
-                if restoring { unverified.insert(wid) }
+                if action != .minimize { unverified.insert(wid) }
                 continue
             }
             guard restoring || onScreen.contains(wid) else { continue }
             candidates[wid] = window
         }
-        return (candidates, unverified)
+        return (candidates, unverified, AXElementBridge.asElement(focused))
     }
 
     private func hasBlockingFocusedSheet(
         in app: AXUIElement,
+        focused: CFTypeRef?,
         excluding windows: [AXUIElement],
         shouldContinue: () -> Bool
     ) -> Bool {
@@ -226,9 +245,7 @@ package final class WindowEligibilityInspector: Sendable {
             return status == .modal || status == .uncertain
         }
 
-        guard shouldContinue() else { return true }
-        let (focusResult, focused) = axPort.copyAttributeValue(app, attribute: kAXFocusedWindowAttribute as CFString)
-        if !shouldContinue() || focusResult.isTransient || blocksAction(focused) { return true }
+        if !shouldContinue() || blocksAction(focused) { return true }
 
         guard shouldContinue() else { return true }
         let (controlResult, control) = axPort.copyAttributeValue(

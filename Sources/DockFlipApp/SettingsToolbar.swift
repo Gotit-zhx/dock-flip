@@ -42,19 +42,23 @@ final class SettingsNavigationState: ObservableObject {
     @Published var showingMinimizeRules = false
 }
 
-/// Concrete root wrapper reporting SwiftUI `PreferenceKey` content height (zero `AnyView`, zero private `NSScrollView` traversal).
+/// Bridges SwiftUI form measurements to the settings window.
 struct SettingsWindowRootView: View {
     @MainActor
-    final class HeightBridge {
-        var onChange: ((CGFloat) -> Void)?
+    final class SizeBridge {
+        var onHeightChange: ((CGFloat) -> Void)?
+        var onMinimumWidthChange: ((CGFloat) -> Void)?
     }
 
     let appState: AppState
-    let heightBridge: HeightBridge
+    let sizeBridge: SizeBridge
 
     var body: some View {
         SettingsWindowView(appState: appState) { height in
-            heightBridge.onChange?(height)
+            sizeBridge.onHeightChange?(height)
+        }
+        .onPreferenceChange(BehaviorSettingsPane.ActionRowWidthKey.self) { width in
+            sizeBridge.onMinimumWidthChange?(width)
         }
     }
 }
@@ -67,11 +71,17 @@ final class SettingsWindow: NSWindow {
     static let minimumHeight: CGFloat = DesignTokens.Window.settingsMinHeight
     static let maximumAutoHeight: CGFloat = DesignTokens.Window.settingsMaxAutoHeight
 
+    var minimumContentWidth = SettingsWindow.minimumWidth {
+        didSet {
+            if oldValue != minimumContentWidth { minSize = minimumFrameFloor }
+        }
+    }
+
     private var minimumFrameFloor: NSSize {
         frameRect(
             forContentRect: NSRect(
                 origin: .zero,
-                size: NSSize(width: Self.minimumWidth, height: Self.minimumHeight)
+                size: NSSize(width: max(Self.minimumWidth, minimumContentWidth), height: Self.minimumHeight)
             )
         ).size
     }
@@ -93,12 +103,14 @@ final class SettingsWindow: NSWindow {
 @MainActor
 final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowDelegate {
     private let appState: AppState
-    private let heightBridge = SettingsWindowRootView.HeightBridge()
+    private let sizeBridge = SettingsWindowRootView.SizeBridge()
     private let hostingController: NSHostingController<SettingsWindowRootView>
     private var observers = Set<AnyCancellable>()
     private var lastMeasuredHeight: CGFloat = 220
     private var lastAppliedAutoHeight: CGFloat = 220
     private var manualHeight: CGFloat?
+    private var preferredWidth = SettingsWindow.defaultWidth
+    private var measuredMinimumWidth = SettingsWindow.minimumWidth
     private var resizePending = false
     private var activePaneRevision: UInt64 = 0
 
@@ -120,15 +132,20 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         )
         settingsWin.isReleasedWhenClosed = false
 
-        let rootView = SettingsWindowRootView(appState: appState, heightBridge: heightBridge)
+        let rootView = SettingsWindowRootView(appState: appState, sizeBridge: sizeBridge)
         let controller = NSHostingController(rootView: rootView)
         controller.sizingOptions = []
         self.hostingController = controller
 
         super.init(window: settingsWin)
 
-        heightBridge.onChange = { [weak self] height in
+        sizeBridge.onHeightChange = { [weak self] height in
             self?.handleMeasuredHeight(height)
+        }
+        sizeBridge.onMinimumWidthChange = { [weak self] width in
+            guard let self, width.isFinite else { return }
+            self.measuredMinimumWidth = max(SettingsWindow.minimumWidth, ceil(width))
+            self.scheduleFit()
         }
 
         settingsWin.contentViewController = controller
@@ -196,9 +213,12 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
 
     func handleLiveResizeEnded() {
         guard let window = settingsWindow else { return }
-        let currentHeight = window.contentRect(forFrameRect: window.frame).height
-        if abs(currentHeight - lastAppliedAutoHeight) > 1.5 {
-            manualHeight = currentHeight
+        let current = window.contentRect(forFrameRect: window.frame).size
+        if abs(current.width - max(preferredWidth, measuredMinimumWidth)) > 0.5 {
+            preferredWidth = current.width
+        }
+        if abs(current.height - lastAppliedAutoHeight) > 1.5 {
+            manualHeight = current.height
         } else {
             // 仅调整了宽度时重新测量，适配换行后的真实高度。
             manualHeight = nil
@@ -299,7 +319,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         appState.navigation.selectedTab = tab
     }
 
-    // MARK: - Height Auto-Fitting
+    // MARK: - Content Auto-Fitting
 
     private func configure(_ item: NSToolbarItem, for tab: SettingsTab) {
         item.label = tab.title
@@ -350,37 +370,41 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     private func fitContent(animated: Bool) {
         resizePending = false
         guard let window = settingsWindow, !window.inLiveResize else { return }
-        guard shouldAutoFit(for: lastMeasuredHeight) else { return }
-        applyHeight(lastMeasuredHeight, animated: animated)
-    }
-
-    private func applyHeight(_ measured: CGFloat, animated: Bool) {
-        guard let window = settingsWindow else { return }
-        let top = window.frame.maxY
+        let original = window.frame
+        let top = original.maxY
         let chromeHeight = window.frameRect(forContentRect: .zero).height
         let visibleFrame = window.screen?.visibleFrame
+        let widthLimit = visibleFrame?.width ?? .greatestFiniteMagnitude
+        window.minimumContentWidth = min(measuredMinimumWidth, widthLimit)
+        let targetWidth = min(max(preferredWidth, window.minimumContentWidth), widthLimit)
+
+        let fitHeight = shouldAutoFit(for: lastMeasuredHeight)
         let screenMaxContent =
             visibleFrame.map { max(SettingsWindow.minimumHeight, $0.height - chromeHeight) }
             ?? SettingsWindow.maximumAutoHeight
-        let targetHeight = min(
-            max(measured, SettingsWindow.minimumHeight),
-            min(SettingsWindow.maximumAutoHeight, screenMaxContent)
-        )
-        let currentWidth = max(SettingsWindow.minimumWidth, window.contentRect(forFrameRect: window.frame).width)
+        let targetHeight =
+            fitHeight
+            ? min(
+                max(lastMeasuredHeight, SettingsWindow.minimumHeight),
+                SettingsWindow.maximumAutoHeight, screenMaxContent
+            )
+            : window.contentRect(forFrameRect: original).height
         var next = window.frameRect(
-            forContentRect: NSRect(origin: .zero, size: NSSize(width: currentWidth, height: targetHeight))
+            forContentRect: NSRect(origin: .zero, size: NSSize(width: targetWidth, height: targetHeight))
         )
-        next.origin = NSPoint(x: window.frame.minX, y: top - next.height)
+        next.origin = NSPoint(x: original.midX - next.width / 2, y: top - next.height)
         if let screen = window.screen, let visible = visibleFrame {
             // A short pane may have been moved near the Dock before it expands.
             next.size.height = min(next.height, visible.height)
+            next.origin.x = min(max(next.minX, visible.minX), visible.maxX - next.width)
             next.origin.y = max(visible.minY, top - next.height)
             next = window.constrainFrameRect(next, to: screen)
         }
-        lastAppliedAutoHeight = window.contentRect(forFrameRect: next).height
+        if fitHeight { lastAppliedAutoHeight = window.contentRect(forFrameRect: next).height }
         guard
             abs(next.height - window.frame.height) > 0.5
                 || abs(next.width - window.frame.width) > 0.5
+                || abs(next.origin.x - window.frame.origin.x) > 0.5
                 || abs(next.origin.y - window.frame.origin.y) > 0.5
         else { return }
 

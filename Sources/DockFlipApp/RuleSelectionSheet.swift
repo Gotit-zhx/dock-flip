@@ -9,6 +9,7 @@ extension ApplicationBehavior {
         case .hide: return "eye.slash"
         case .minimizeAll: return "macwindow.on.rectangle"
         case .minimizeFront: return "macwindow"
+        case .cycle: return FlipAction.cycle.symbol
         case .managed: return "rectangle.stack"
         }
     }

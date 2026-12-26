@@ -234,7 +234,7 @@ public final class SystemDockItemInspector: DockItemInspecting, @unchecked Senda
             !scan.isPointObscuredAboveDock
         else { return nil }
 
-        if effective?.managedOnly == true, !scan.hasVisibleWindowForTarget {
+        if !scan.hasVisibleWindowForTarget, effective?.usesManagedRestore(pid: pid) == true {
             guard minimizedRegistry.hasManagedWindows(pid: pid, in: spaceResolver.activeSpaceIDs()) else { return nil }
             return DockClickedAppSnapshot(
                 pid: pid,
@@ -248,7 +248,7 @@ public final class SystemDockItemInspector: DockItemInspecting, @unchecked Senda
         }
 
         let shouldCheckMinimized =
-            effective.map { $0.flipAction == .minimize && $0.currentSpaceOnly }
+            effective.map { $0.flipAction != .hide && $0.currentSpaceOnly }
             ?? checkMinimizedOnCurrentSpace
         let state =
             (!scan.hasVisibleWindowForTarget && shouldCheckMinimized)
@@ -472,7 +472,6 @@ public final class SystemDockItemInspector: DockItemInspecting, @unchecked Senda
         }
 
         let dockPID = dockHostCache.cachedPID
-        let minDim = DockFlipConstants.minimumWindowDimension
         var onScreenTargetIDs = Set<CGWindowID>()
 
         for info in infoList {
@@ -507,12 +506,7 @@ public final class SystemDockItemInspector: DockItemInspecting, @unchecked Senda
                 if let wid = info.object(forKey: kCGWindowNumber) as? UInt32, wid != 0 {
                     onScreenTargetIDs.insert(wid)
                 }
-                let alpha = (info.object(forKey: kCGWindowAlpha) as? Double) ?? 1.0
-                guard alpha > 0.01 else { continue }
-                if let boundsDict = info.object(forKey: kCGWindowBounds) as? NSDictionary,
-                    let bounds = CGRect(dictionaryRepresentation: boundsDict),
-                    bounds.width >= minDim, bounds.height >= minDim
-                {
+                if SpaceWindowResolver.hasVisibleWindowBounds(info) {
                     return WindowScanResult(
                         isPointObscuredAboveDock: false,
                         hasVisibleWindowForTarget: true,

@@ -229,7 +229,7 @@ extension DockEventTapService {
         version: UInt64,
         path: String?
     ) -> DockFlipConfig {
-        guard global.hasRules else { return global }
+        guard global.hasRules else { return global.resolved(for: nil) }
         return stateLock.withLock { state in
             if let cached = state.resolvedConfigCache, cached.version == version, cached.path == path {
                 return cached.config
@@ -290,7 +290,7 @@ extension DockEventTapService {
             }
 
             var swallowDown = false
-            if let pending, pending.currentSpaceOnly, config.flipAction == .minimize {
+            if let pending, pending.currentSpaceOnly, config.flipAction != .hide {
                 switch pending.intent {
                 case .flip, .restoreAllMinimized, .restoreFrontMinimized:
                     guard let down = eventBox.rawValue.copy() else {
@@ -356,7 +356,7 @@ extension DockEventTapService {
         }
         switch pending.intent {
         case .restoreAllMinimized, .restoreFrontMinimized:
-            if !config.managedOnly, restorer != nil {
+            if !config.usesManagedRestore(pid: pending.pid), restorer != nil {
                 let box = PrefetchBox<[AXUIElement]?>()
                 state.pendingPrefetches.restore = box
                 newPrefetches.restore = box
@@ -625,7 +625,7 @@ extension DockEventTapService {
                 state.restoreFollowsDock = pending.intent == .restoreOtherSpaceMRUMinimized
                 state.nativeRestoreRelease = hasCapturedDown ? nil : now
                 if !state.restoreFollowsDock, hasCapturedDown, pending.pid != selfPID,
-                    let config = pending.effectiveConfig
+                    let config = pending.effectiveConfig, config.flipAction == .minimize
                 {
                     state.recentRestore = RestoreBatch(pid: pending.pid, config: config, now: now)
                 }
@@ -750,7 +750,8 @@ extension DockEventTapService {
         }
 
         let restoreResult: MinimizedRestoreResult
-        if pending.effectiveConfig?.managedOnly == true {
+        let managedRestore = pending.effectiveConfig?.usesManagedRestore(pid: pid) == true
+        if managedRestore {
             restoreResult = restorer.restoreManagedWindows(pid: pid, shouldContinue: shouldContinue)
         } else {
             restoreResult = restorer.restoreMinimizedWindowsDetailed(
@@ -774,7 +775,7 @@ extension DockEventTapService {
         }
 
         if !restoreResult.restoredAny, restoreResult.shouldReplayClick, reverse == nil,
-            pending.effectiveConfig?.managedOnly != true,
+            !managedRestore,
             let down = capturedDown, let up = capturedUp, shouldContinue(),
             currentFlipGeneration() == generation,
             inspector.verifyDockApp(at: down.location, expectedPID: pid) == .sameApp,
@@ -1002,6 +1003,11 @@ extension DockEventTapService {
         }
 
         guard performed else { return }
+        if receipt?.appliedAction == .cycle {
+            stateLock.withLock { state in
+                if state.flipGeneration == generation { decisionEngine.recordWindowFocused(pid: pid) }
+            }
+        }
         if let callback = onAppFlipped {
             DispatchQueue.main.async { callback(pid, action) }
         }

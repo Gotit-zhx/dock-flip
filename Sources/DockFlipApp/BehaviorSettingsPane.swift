@@ -3,6 +3,13 @@ import SwiftUI
 
 /// Behavior settings pane: default Dock click action, minimize options, and Exposé right-click close.
 struct BehaviorSettingsPane: View {
+    struct ActionRowWidthKey: PreferenceKey {
+        static let defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+            value += nextValue()
+        }
+    }
+
     @ObservedObject var settings: DockFlipSettings
     @ObservedObject var navigation: SettingsNavigationState
     var onContentHeightChanged: ((CGFloat) -> Void)?
@@ -17,10 +24,38 @@ struct BehaviorSettingsPane: View {
     }
 
     private var minimizeRuleCount: Int {
-        // Smart Minimize uses its own fixed scope and restore policy.
+        // Smart Minimize and Cycle Windows have fixed scope and restore policies.
         settings.applicationRules.reduce(into: 0) { count, rule in
             if rule.behavior.minimizeScope != nil { count += 1 }
         }
+    }
+
+    private var actionHint: String {
+        switch settings.flipAction {
+        case .hide: return L10n.string("behavior.hint.hide")
+        case .minimize: return L10n.string("behavior.hint.restore")
+        case .cycle: return ApplicationBehavior.cycle.subtitle
+        }
+    }
+
+    private var actionLabel: some View {
+        HStack(spacing: DesignTokens.Row.iconSpacing) {
+            SettingsRowIcon(symbol: SettingsTab.behavior.symbol)
+            Text(L10n.string("rules.default.action"))
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var actionPicker: some View {
+        Picker(L10n.string("rules.default.action"), selection: $settings.defaultBehavior) {
+            ForEach(ApplicationBehavior.defaultChoices) { action in
+                Text(action.title).tag(action)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .accessibilityHint(actionHint)
+        .accessibilityIdentifier("settings.behavior.defaultAction")
     }
 
     private static let formSpace = "DockFlip.BehaviorFormSpace"
@@ -42,20 +77,27 @@ struct BehaviorSettingsPane: View {
     @ViewBuilder
     var sections: some View {
         Section {
-            HStack(spacing: DesignTokens.Row.iconSpacing) {
-                SettingsRowIcon(symbol: SettingsTab.behavior.symbol)
-                Text(L10n.string("rules.default.action")).accessibilityHidden(true)
-                Spacer()
-                Picker(L10n.string("rules.default.action"), selection: $settings.defaultBehavior) {
-                    ForEach(ApplicationBehavior.defaultChoices) { action in
-                        Text(action.title).tag(action)
+            HStack(spacing: DesignTokens.Spacing.section) {
+                actionLabel
+                    .fixedSize()
+                    .background {
+                        GeometryReader { label in
+                            // 只计入标题、两侧表单边距与最小间距，不把手动拉宽后的空白计入下限。
+                            let inset = label.frame(in: .named(Self.formSpace)).minX
+                            Color.clear.preference(
+                                key: ActionRowWidthKey.self,
+                                value: label.size.width + 2 * inset + DesignTokens.Spacing.section
+                            )
+                        }
                     }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                .help(L10n.string(settings.flipAction == .hide ? "behavior.hint.hide" : "behavior.hint.restore"))
-                .accessibilityIdentifier("settings.behavior.defaultAction")
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                actionPicker
+                    .fixedSize()
+                    .background {
+                        GeometryReader { picker in
+                            Color.clear.preference(key: ActionRowWidthKey.self, value: picker.size.width)
+                        }
+                    }
             }
             .padding(.vertical, DesignTokens.Row.verticalPadding)
         }

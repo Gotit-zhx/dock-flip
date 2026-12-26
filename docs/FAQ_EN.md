@@ -70,6 +70,10 @@ DockFlip reads left-click press and release events across both the macOS HID and
 
 ## Windows & System Behavior
 
+### Will Cycle Windows bring back windows I minimized?
+
+Cycle Windows skips minimized windows and includes windows covered by others on this desktop. When only one window is visible, click the active app’s Dock icon to minimize it. Click again to restore only that window. If you minimized every window yourself, macOS handles the click.
+
 ### What is the difference between Smart Minimize and Minimize All?
 
 Suppose you have 10 PDF windows open in Preview on your current desktop, and you manually minimized 1 of them earlier:

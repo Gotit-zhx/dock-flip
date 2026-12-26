@@ -2,6 +2,13 @@ import Foundation
 
 /// Pure window ordering helpers shared between `MinimizedWindowSpaceRegistry` and window actions.
 public enum WindowOrdering {
+    /// 置前会改变窗口层级。按稳定的窗口编号轮转，避免三个以上窗口时只在最近两个之间切换。
+    static func nextWindowID<IDs: Collection>(after focused: IDs.Element, in ids: IDs) -> IDs.Element?
+    where IDs.Element: Comparable {
+        guard ids.contains(focused) else { return nil }
+        return ids.lazy.filter { $0 > focused }.min() ?? ids.min()
+    }
+
     /// Merges newly minimized windows (front-to-back) ahead of existing entries, deduplicating while preserving relative Z-order.
     public static func mergedMinimizedOrder<Window>(
         newlyMinimizedFrontToBack: [Window],

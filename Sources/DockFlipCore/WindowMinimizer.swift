@@ -155,6 +155,9 @@ package final class WindowMinimizer: Sendable {
         case .hide:
             guard shouldContinue(), hideApplication(pid: pid) else { return nil }
             return FlipReceipt(pid: pid, appliedAction: .hide)
+        case .cycle:
+            guard !app.isHidden else { return nil }
+            return cycleVisibleWindows(pid: pid, shouldContinue: shouldContinue)
         case .minimize:
             let reusablePrefetch = prefetchedMinimize.flatMap { pref -> PrefetchedMinimizeSnapshot? in
                 guard pref.pid == pid, pref.scope == minimizeScope,
@@ -190,6 +193,8 @@ package final class WindowMinimizer: Sendable {
         }
 
         switch receipt.appliedAction {
+        case .cycle:
+            return false
         case .hide:
             guard shouldContinue() else { return false }
             return hideApplication(pid: receipt.pid)
@@ -215,6 +220,53 @@ package final class WindowMinimizer: Sendable {
             }
             return recovered
         }
+    }
+
+    private func cycleVisibleWindows(pid: pid_t, shouldContinue: () -> Bool) -> FlipReceipt? {
+        let spaces = spaceResolver.activeSpaceIDs()
+        guard
+            let candidates = eligibility.managedCandidates(
+                pid: pid, activeSpaces: spaces, action: .cycle, shouldContinue: shouldContinue
+            ), candidates.unverified.isEmpty,
+            let focused = candidates.focused,
+            let currentID = spaceResolver.windowID(for: focused),
+            let current = candidates.windows[currentID], CFEqual(current, focused),
+            let nextID = WindowOrdering.nextWindowID(after: currentID, in: candidates.windows.keys),
+            let target = candidates.windows[nextID],
+            shouldContinue()
+        else { return nil }
+
+        if nextID != currentID {
+            let status = eligibility.inspectWindowEligibility(
+                target, requireMinimizedState: true, shouldContinue: shouldContinue)
+            guard status == .eligible, shouldContinue(),
+                spaceResolver.ownerPID(of: target) == pid, spaceResolver.windowID(for: target) == nextID,
+                spaceResolver.activeSpaceIDs() == spaces,
+                !spaceResolver.spaces(for: nextID).isDisjoint(with: spaces),
+                spaceResolver.onScreenWindowIDs(for: pid).contains(nextID),
+                let front = workspacePort.frontmostApplication(), front.processIdentifier == pid,
+                !front.isHidden, !front.isTerminated, shouldContinue(),
+                spaceResolver.focusWindowOnCurrentSpace(pid: pid, window: target, windowID: nextID, raiseWindow: true)
+            else { return nil }
+            return FlipReceipt(pid: pid, appliedAction: .cycle)
+        }
+
+        // 只认领本次收起的唯一窗口，避免下一次点击展开用户手动最小化的窗口。
+        guard let space = spaceResolver.spaces(for: nextID).intersection(spaces).min(),
+            spaceResolver.onScreenWindowIDs(for: pid).contains(nextID)
+        else { return nil }
+        let batch = minimizedRegistry.beginManagedBatch(pid: pid)
+        defer { minimizedRegistry.endManagedBatch(pid: pid, batch: batch) }
+        func currentBatch() -> Bool { shouldContinue() && minimizedRegistry.isCurrent(pid: pid, batch: batch) }
+        let result = executeMinimizeBatch(
+            targets: [WindowTargetInfo(window: target, wid: nextID, spaceID: space)],
+            pid: pid, currentSpaceOnly: true, isUncertain: false, activeSpaces: spaces,
+            managedBatch: batch, shouldContinue: currentBatch
+        )
+        guard !result.minimizedBackToFront.isEmpty else { return nil }
+        let outcome = recordMinimizeOutcome(
+            execution: result, pid: pid, managedBatch: batch, shouldContinue: currentBatch)
+        return FlipReceipt(pid: pid, appliedAction: .minimize, minimizedAXWindows: outcome.minimizedWindows)
     }
 
     // MARK: - Self-Process Handling (Zero DispatchQueue.main.sync)
@@ -275,13 +327,14 @@ package final class WindowMinimizer: Sendable {
         case .hide:
             nsApp.hide(nil)
             return FlipReceipt(pid: selfPID, appliedAction: .hide)
-        case .minimize:
+        case .minimize, .cycle:
             return minimizeSelfWindowsOnMain(
                 nsApp: nsApp,
                 selfPID: selfPID,
+                cycle: action == .cycle,
                 minimizeScope: minimizeScope,
-                fallbackToHide: fallbackToHide,
-                currentSpaceOnly: currentSpaceOnly,
+                fallbackToHide: action == .minimize && fallbackToHide,
+                currentSpaceOnly: action == .cycle || currentSpaceOnly,
                 primarySpaceID: primarySpaceID,
                 minimizedRegistry: minimizedRegistry,
                 shouldContinue: shouldContinue
@@ -293,6 +346,7 @@ package final class WindowMinimizer: Sendable {
     private static func minimizeSelfWindowsOnMain(
         nsApp: NSApplication,
         selfPID: pid_t,
+        cycle: Bool,
         minimizeScope: MinimizeScope,
         fallbackToHide: Bool,
         currentSpaceOnly: Bool,
@@ -305,11 +359,22 @@ package final class WindowMinimizer: Sendable {
             window.isVisible
                 && !window.isMiniaturized
                 && !window.styleMask.contains(.fullScreen)
-                && window.styleMask.contains(.miniaturizable)
+                && (cycle ? window.canBecomeKey : window.styleMask.contains(.miniaturizable))
                 && window.level == .normal
                 && window.frame.width >= minDim
                 && window.frame.height >= minDim
                 && (!currentSpaceOnly || window.isOnActiveSpace)
+        }
+        if cycle {
+            guard nsApp.modalWindow == nil, let front = nsApp.keyWindow, front.attachedSheet == nil,
+                let next = WindowOrdering.nextWindowID(after: front.windowNumber, in: eligible.map(\.windowNumber)),
+                let target = eligible.first(where: { $0.windowNumber == next }), shouldContinue()
+            else { return nil }
+            if target !== front {
+                target.makeKeyAndOrderFront(nil)
+                return FlipReceipt(pid: selfPID, appliedAction: .cycle)
+            }
+            guard front.styleMask.contains(.miniaturizable) else { return nil }
         }
         let targets = minimizeScope == .frontWindowOnly ? (eligible.first.map { [$0] } ?? []) : eligible
         if !targets.isEmpty {
@@ -410,7 +475,7 @@ package final class WindowMinimizer: Sendable {
             targets: targets,
             pid: pid,
             currentSpaceOnly: currentSpaceOnly,
-            discovery: discovery,
+            isUncertain: discovery.isUncertain,
             activeSpaces: activeSpaces,
             managedBatch: managedBatch,
             shouldContinue: shouldContinue
@@ -453,7 +518,7 @@ package final class WindowMinimizer: Sendable {
         if managedBatch != nil {
             guard !targetWindows.isEmpty,
                 let candidates = eligibility.managedCandidates(
-                    pid: pid, activeSpaces: activeSpaces, restoring: false, shouldContinue: shouldContinue
+                    pid: pid, activeSpaces: activeSpaces, action: .minimize, shouldContinue: shouldContinue
                 )
             else { return nil }
             var selected = Set<CGWindowID>()
@@ -499,7 +564,7 @@ package final class WindowMinimizer: Sendable {
         targets: [WindowTargetInfo],
         pid: pid_t,
         currentSpaceOnly: Bool,
-        discovery: PrefetchedMinimizeSnapshot,
+        isUncertain: Bool,
         activeSpaces: Set<UInt64>,
         managedBatch: MinimizedWindowSpaceRegistry.ManagedBatch?,
         shouldContinue: () -> Bool
@@ -556,7 +621,7 @@ package final class WindowMinimizer: Sendable {
                 info.window, timeout: perWindowTimeout, pid: pid, shouldContinue: shouldContinue
             )
             if outcome == .writeTimedOut, result.minimizedBackToFront.count >= nextVerification,
-                consecutiveTimeouts == 0, currentSpaceOnly, !discovery.isUncertain
+                consecutiveTimeouts == 0, currentSpaceOnly, !isUncertain
             {
                 let waited = awaitProgress(info.wid)
                 guard shouldContinue(), spaceResolver.activeSpaceIDs() == activeSpaces else {

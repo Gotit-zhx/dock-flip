@@ -113,6 +113,8 @@ struct SettingsAndApplicationRulesTests {
                 expected = .flip(pid: 123, action: .minimize, minimizeScope: .allWindows, fallbackToHide: true)
             case .minimizeFront:
                 expected = .flip(pid: 123, action: .minimize, minimizeScope: .frontWindowOnly, fallbackToHide: true)
+            case .cycle:
+                expected = .flip(pid: 123, action: .cycle, minimizeScope: .frontWindowOnly, fallbackToHide: false)
             case .managed:
                 expected = .flip(pid: 123, action: .minimize, minimizeScope: .allWindows, fallbackToHide: false)
             }
@@ -169,10 +171,11 @@ struct SettingsAndApplicationRulesTests {
         #expect(
             recovered.applicationRules.count == 1 && recovered.applicationRule(for: first)?.behavior == .minimizeAll)
 
-        #expect(ApplicationBehavior.defaultChoices == [.hide, .minimizeAll, .minimizeFront])
+        #expect(ApplicationBehavior.defaultChoices == [.hide, .minimizeAll, .minimizeFront, .cycle])
         #expect(ApplicationBehavior.minimizeAll.minimizeScope == .allWindows)
         #expect(ApplicationBehavior.minimizeFront.minimizeScope == .frontWindowOnly)
         #expect(ApplicationBehavior.hide.minimizeScope == nil)
+        #expect(ApplicationBehavior.cycle.minimizeScope == nil)
         #expect(ApplicationBehavior.managed.minimizeScope == nil)
 
         let selfBundle = URL(fileURLWithPath: "/private/var/tmp/DockFlip.app", isDirectory: true)
@@ -192,6 +195,18 @@ struct SettingsAndApplicationRulesTests {
         #expect(settings.configSnapshot().minimizeScope == .frontWindowOnly)
         settings.defaultBehavior = .managed
         #expect(settings.defaultBehavior == .minimizeFront)
+
+        settings.currentSpaceOnly = false
+        settings.defaultBehavior = .cycle
+        settings.setApplicationRule(for: first, behavior: .minimizeAll)
+        let reloaded = load()
+        #expect(reloaded.defaultBehavior == .cycle)
+        let cycle = reloaded.configSnapshot().resolved(for: second.path)
+        #expect(cycle.flipAction == .cycle && cycle.currentSpaceOnly)
+        #expect(!cycle.restoreAllMinimizedOnClick && !cycle.fallbackToHideOnNonMinimizable)
+        let ordinary = reloaded.configSnapshot().resolved(for: first.path)
+        #expect(ordinary.flipAction == .minimize && !ordinary.currentSpaceOnly)
+        #expect(ordinary.restoreAllMinimizedOnClick && ordinary.fallbackToHideOnNonMinimizable)
     }
 
     @Test("Upgrade from pre-rules UserDefaults and invalid/out-of-range hotkey values (E03)")

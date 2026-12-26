@@ -43,6 +43,7 @@ struct SystemInspectorsAndWindowsTests {
         var apps: [RunningAppDescriptor] = []
         var iconURL: Any = NSNull()
         var canReadWindows = true
+        var hasVisibleWindows = true
         var hitErrors: [AXError] = []
         var batchError: AXError = .success
         var timeoutKey: String?
@@ -101,6 +102,7 @@ struct SystemInspectorsAndWindowsTests {
         func performAction(_ element: AXUIElement, action: CFString) -> AXError { .actionUnsupported }
         func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? {
             guard canReadWindows else { return nil }
+            guard hasVisibleWindows else { return [] }
             return apps.map { app in
                 [
                     kCGWindowOwnerPID as String: app.processIdentifier,
@@ -264,6 +266,31 @@ struct SystemInspectorsAndWindowsTests {
         #expect(!SystemDockItemInspector.matchesApplication(bundleURL: nil, dockURL: second))
     }
 
+    @Test("Cycle leaves native activation alone unless it owns a minimized window on the active desktop")
+    func cycleDockInspection() {
+        let h = DockInspectorHarness()
+        let registry = MinimizedWindowSpaceRegistry()
+        let inspector = SystemDockItemInspector(
+            spaceResolver: h, minimizedRegistry: registry, axPort: h, workspacePort: h)
+        let url = URL(fileURLWithPath: "/Applications/Editor.app")
+        h.iconURL = url
+        h.apps = [RunningAppDescriptor(processIdentifier: 301, bundleURL: url)]
+        h.hasVisibleWindows = false
+        let config = DockFlipConfig(flipAction: .cycle, restoreAllMinimizedOnClick: false, currentSpaceOnly: false)
+        #expect(inspector.inspectDockApp(at: .zero, configuration: config) == nil)
+
+        let batch = registry.beginManagedBatch(pid: 301)
+        defer { registry.endManagedBatch(pid: 301, batch: batch) }
+        registry.recordMinimizedBatch(pid: 301, frontToBack: [(501, fakeAXHandle(501), 8)], managedBatch: batch)
+        #expect(inspector.inspectDockApp(at: .zero, configuration: config) == nil)
+        registry.recordMinimizedBatch(pid: 301, frontToBack: [(502, fakeAXHandle(502), 5)], managedBatch: batch)
+        let target = inspector.inspectDockApp(at: .zero, configuration: config)
+        #expect(target?.hasMinimizedWindowOnCurrentSpace == true && target?.isFrontmost == false)
+        h.apps = [RunningAppDescriptor(processIdentifier: 301, bundleURL: url, isHidden: true)]
+        let hidden = inspector.inspectDockApp(at: .zero, configuration: config)
+        #expect(hidden?.isHidden == true && hidden?.hasMinimizedWindowOnCurrentSpace == false)
+    }
+
     // MARK: - SystemExposeWindowInspector (E08–E11)
 
     private final class ExposeInspectorHarness: AXSystemPort, WorkspacePort, SpaceWindowResolving, @unchecked Sendable {
@@ -401,6 +428,8 @@ struct SystemInspectorsAndWindowsTests {
         var owners: [UInt32: pid_t] = [:]
         var windowIDs: [UInt32: UInt32] = [:]
         var stillAnimating = Set<UInt32>()
+        var offscreen = Set<UInt32>()
+        var transparent = Set<UInt32>()
         var animationFrames = [Set<UInt32>]()
         var animationPolls = 0
         var windowLists = 0
@@ -585,7 +614,7 @@ struct SystemInspectorsAndWindowsTests {
             return Set(
                 windows.compactMap { token in
                     let number = windowIDs[token] ?? token
-                    return (!minimized.contains(token) || stillAnimating.contains(token))
+                    return !offscreen.contains(token) && (!minimized.contains(token) || stillAnimating.contains(token))
                         && !(spaces[number] ?? []).isDisjoint(with: active) ? number : nil
                 })
         }
@@ -593,7 +622,16 @@ struct SystemInspectorsAndWindowsTests {
             for pid: pid_t, fallback: Set<CGWindowID>, inspect: (CGWindowID, NSDictionary) -> Void
         ) -> Set<CGWindowID> {
             windowLists += 1
-            return Set(windows.map { windowIDs[$0] ?? $0 })
+            let ids = Set(windows.map { windowIDs[$0] ?? $0 })
+            for id in ids {
+                inspect(
+                    id,
+                    [
+                        kCGWindowAlpha as String: transparent.contains(id) ? 0.0 : 1.0,
+                        kCGWindowBounds as String: CGRect(x: 0, y: 0, width: 500, height: 400).dictionaryRepresentation
+                    ] as NSDictionary)
+            }
+            return ids
         }
         func scanWindowServerSpaces(for pid: pid_t, precomputedOnScreenIDs: Set<CGWindowID>?) -> WindowServerSpaceScan {
             spaceScans += 1
@@ -646,6 +684,80 @@ struct SystemInspectorsAndWindowsTests {
             waitScheduler: InstantWaitScheduler()
         )
         return (h, registry, flipper)
+    }
+
+    @Test("Cycle visits every visible window despite focus reordering and skips minimized or off-screen windows")
+    func cycleVisibleWindows() {
+        let (h, registry, flipper) = makeFlipper()
+        func click() -> FlipAction? {
+            flipper.flipWithReceipt(
+                pid: h.targetPID, action: .cycle, minimizeScope: .allWindows, fallbackToHide: true,
+                currentSpaceOnly: false, prefetchedMinimize: nil, shouldContinue: { true }
+            )?.appliedAction
+        }
+
+        h.focused = 501
+        for expected: UInt32 in [502, 503, 501] {
+            #expect(click() == .cycle)
+            #expect(h.focus.last == expected)
+            h.focused = expected
+            h.windows.removeAll { $0 == expected }
+            h.windows.insert(expected, at: 0)
+        }
+        #expect(h.focus == [502, 503, 501])
+        #expect(h.calls.isEmpty && !registry.hasManagedWindows(pid: h.targetPID))
+
+        h.minimized = [502]
+        h.stillAnimating = [502]
+        #expect(click() == .cycle)
+        #expect(h.focus.last == 503 && h.calls.isEmpty)
+        h.focused = 503
+        h.stillAnimating = []
+        #expect(click() == .cycle)
+        #expect(h.focus.last == 501 && h.minimized == [502])
+
+        h.focused = 501
+        h.offscreen = [503]
+        h.spaces[801] = [5]
+        h.transparent = [801]
+        #expect(click() == .minimize)
+        #expect(h.calls == ["min(501)"] && !h.hidden)
+        #expect(registry.hasManagedWindows(pid: h.targetPID, in: [5]))
+        let result = flipper.restoreManagedWindows(pid: h.targetPID, shouldContinue: { true })
+        #expect(result.restoredAny && h.calls == ["min(501)", "res(501)"])
+        #expect(h.minimized == [502] && !registry.hasManagedWindows(pid: h.targetPID))
+    }
+
+    @Test("Cycle cancels on incomplete visibility, sheets, focus changes and failed minimization")
+    func cycleSafety() {
+        let (h, registry, flipper) = makeFlipper()
+        func click() -> Bool {
+            flipper.flip(pid: h.targetPID, action: .cycle, minimizeScope: .allWindows, fallbackToHide: true)
+        }
+
+        h.axWindows = [503]
+        #expect(!click())
+        h.axWindows = nil
+        h.eligibilityTimeout = [501]
+        #expect(!click())
+        h.eligibilityTimeout = []
+        h.focusedSheet = 550
+        h.roles[550] = kAXSheetRole
+        #expect(!click())
+        h.focusedSheet = nil
+        h.loseFocusWhenReading = kAXFocusedWindowAttribute
+        #expect(!click())
+        h.loseFocusWhenReading = nil
+        h.frontPID = h.targetPID
+        h.minimized = [501, 502]
+        h.full = [503]
+        #expect(!click())
+        #expect(h.calls.isEmpty && h.focus.isEmpty)
+        h.full = []
+        h.failures[503] = .attributeUnsupported
+        #expect(!click())
+        #expect(h.calls == ["failed(503)"] && !h.hidden)
+        #expect(!registry.hasManagedActivity(pid: h.targetPID))
     }
 
     @Test("Ordinary minimize/restore, cross-Space MRU, multi-display, fullscreen & cancellation (W-A..W-J)")

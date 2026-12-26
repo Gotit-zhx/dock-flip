@@ -64,7 +64,7 @@ Once granted, DockFlip unlocks Settings and applies your preferences. If you rev
 ## Menu bar controls
 
 - **Click** — Pause or resume DockFlip, open **Settings…** (`⌘,`), or **Quit DockFlip** (`⌘Q`). If monitoring is interrupted, choose **Restart Monitoring**.
-- **Right-click** (or **Control-click**) — Switch default action (**Hide App**, **Minimize All**, **Minimize Front**), open **Manage App Rules…**, or open **About DockFlip**.
+- **Right-click** (or **Control-click**) — Change the default action, open **Manage App Rules…**, or open **About DockFlip**.
 - **Option-click** — Choose **Copy Diagnostic Summary** or **Manage App Rules…**.
 
 The default global shortcut for Settings is **`⌃⌥⌘.`**. If you hide the menu bar icon, reopen DockFlip from Applications or Spotlight to reach Settings.
@@ -105,6 +105,7 @@ After you resize Settings vertically, longer content scrolls within the height y
 </table>
 
 - **Minimize All / Minimize Front** — Put away all visible windows or just the frontmost one. Keep **Current Desktop Only** enabled to leave other Spaces untouched.
+- **Cycle Windows** — Bring the next visible window on this desktop to the front. Covered windows count, and minimized windows stay minimized. When only one window is visible, click to minimize it and click again to restore just that window. If you hid the app with `⌘H`, the first click lets macOS show it again.
 - **Smart Minimize** — Remembers only the windows it minimized on the current desktop. If you’re comparing two PDFs in Preview while a third was already minimized manually, only those two come back.
 - **App Rules** — Press `⌘N` or drag an `.app` into **Settings → App Rules** to set per-app actions (including **Use macOS** for apps like Finder). Click the minus button to remove a rule.
 - **Right-Click to Close Windows** — This is on by default. To disable it, go to **Behavior → Mission Control & App Exposé**. DockFlip sends the close request as soon as you press the right mouse button on a window preview. Dragging away before releasing the button won’t cancel it.
@@ -120,7 +121,7 @@ After you resize Settings vertically, longer content scrolls within the height y
 <details>
 <summary><strong>Why does DockFlip need Accessibility access? Does it collect data?</strong></summary>
 
-DockFlip uses Accessibility access to identify the Dock icon you clicked, hide or minimize windows, and close windows when you right-click their previews.
+DockFlip uses Accessibility access to identify the Dock icon you clicked, hide apps, minimize or switch windows, and close windows when you right-click their previews.
 
 DockFlip runs 100% locally without network requests, analytics, or automatic crash reporting. It never logs keystrokes, reads your clipboard, or captures the screen. See [Security & Privacy (中文)](SECURITY.md) for full details.
 

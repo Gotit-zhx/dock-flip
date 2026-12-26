@@ -184,6 +184,7 @@ struct AppLifecycleAndFirstLaunchTests {
         trusted: Bool = false,
         args: [String] = ["DockFlip"],
         locked: Bool = false,
+        registry: MinimizedWindowSpaceRegistry = MinimizedWindowSpaceRegistry(),
         defaults: UserDefaults
     ) -> (AppDelegate, DockFlipSettings, MockLifecyclePort, MockEventTapController, FakeHotKey) {
         _ = NSApplication.shared
@@ -198,7 +199,7 @@ struct AppLifecycleAndFirstLaunchTests {
             settings: settings,
             eventTapService: tap,
             ports: ports,
-            minimizedRegistry: MinimizedWindowSpaceRegistry(),
+            minimizedRegistry: registry,
             loginServiceFactory: { FakeLoginService() },
             hotKeyMonitorFactory: { _ in hotKey },
             navigationDefaults: defaults
@@ -242,9 +243,15 @@ struct AppLifecycleAndFirstLaunchTests {
         let standard = delegate.populateStatusMenuForTesting(mode: .standard)
         #expect(standard.items.count == 4 && standard.items[0].title == L10n.string("menu.pause"))
 
-        // Context menu has 12 items including default behavior checkmarks & Exposé toggle
+        // Context menu shares the default behaviors with Settings.
         let context = delegate.populateStatusMenuForTesting(mode: .context)
-        #expect(context.items.count == 12)
+        #expect(
+            context.items.compactMap { $0.representedObject as? ApplicationBehavior }
+                == ApplicationBehavior.defaultChoices)
+        let cycle = try #require(context.items.firstIndex { $0.representedObject as? ApplicationBehavior == .cycle })
+        context.performActionForItem(at: cycle)
+        #expect(settings.defaultBehavior == .cycle)
+        #expect(delegate.populateStatusMenuForTesting(mode: .context).items[cycle].state == .on)
         if let exposeIndex = context.items.firstIndex(where: {
             $0.title == L10n.string("menu.expose_right_click_close")
         }) {
@@ -277,6 +284,35 @@ struct AppLifecycleAndFirstLaunchTests {
         #expect(modeFor(.leftMouseDown, .control) == .context)
         #expect(modeFor(.leftMouseDown, .option) == .diagnostics)
         #expect(StatusMenuController.Mode(event: nil) == .standard)
+    }
+
+    @Test("Changing the effective cycle behavior releases only the affected window records")
+    func cycleWindowOwnership() throws {
+        let suite = "com.dockflip.cycle.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let registry = MinimizedWindowSpaceRegistry()
+        let (delegate, settings, ports, _, _) = makeDelegate(trusted: true, registry: registry, defaults: defaults)
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        defer { delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification)) }
+
+        let editor = URL(fileURLWithPath: "/Applications/Editor.app")
+        ports.runningApps = [
+            RunningAppDescriptor(processIdentifier: 101, bundleURL: editor),
+            RunningAppDescriptor(processIdentifier: 102, bundleURL: URL(fileURLWithPath: "/Applications/Browser.app"))
+        ]
+        settings.defaultBehavior = .cycle
+        settings.setApplicationRule(for: editor, behavior: .managed)
+        let group = registry.beginManagedBatch(pid: 101)
+        let single = registry.beginManagedBatch(pid: 102)
+        defer {
+            registry.endManagedBatch(pid: 101, batch: group)
+            registry.endManagedBatch(pid: 102, batch: single)
+        }
+        settings.removeApplicationRule(for: editor)
+        #expect(!registry.hasManagedActivity(pid: 101) && registry.hasManagedActivity(pid: 102))
+        settings.defaultBehavior = .hide
+        #expect(!registry.hasManagedActivity(pid: 102))
     }
 
     @Test("Lifecycle pause/resume, backoff recovery, overlapping suspensions, and clean shutdown (L01–L26)")

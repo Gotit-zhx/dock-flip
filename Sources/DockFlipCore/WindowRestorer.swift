@@ -115,7 +115,7 @@ package final class WindowRestorer: Sendable {
         let records = minimizedRegistry.managedWindows(for: pid, in: spaces)
         guard !records.isEmpty,
             let candidates = eligibility.managedCandidates(
-                pid: pid, activeSpaces: spaces, restoring: true, shouldContinue: shouldContinue
+                pid: pid, activeSpaces: spaces, action: .restore, shouldContinue: shouldContinue
             ),
             shouldContinue(), spaces == spaceResolver.activeSpaceIDs()
         else { return .cancelled }
@@ -702,8 +702,15 @@ package final class WindowRestorer: Sendable {
             }
             return true
         }
-        guard !minimized.isEmpty else { return false }
-        let targets = restoreAll ? minimized : [minimized[0]]
+        guard let first = minimized.first else { return false }
+        let targets: [NSWindow]
+        if restoreAll {
+            targets = minimized
+        } else {
+            // NSApp.windows 的顺序与收起顺序无关，优先还原刚由 DockFlip 收起的窗口。
+            let latest = minimizedRegistry.recordedWindowIDs(for: selfPID, in: activeSpaces).first
+            targets = [minimized.first { CGWindowID($0.windowNumber) == latest } ?? first]
+        }
         var restoredIDs = Set<CGWindowID>()
         var restoredAny = false
         for window in targets {

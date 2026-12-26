@@ -46,6 +46,9 @@
 "flip_action.minimize.title" = "最小化窗口";
 "flip_action.minimize.short" = "最小化";
 "flip_action.minimize.subtitle" = "类似 ⌘M，收入程序坞";
+"flip_action.cycle.title" = "循环切换窗口";
+"flip_action.cycle.short" = "循环切换";
+"flip_action.cycle.subtitle" = "在当前桌面的可见窗口间切换，只剩一个时将它最小化。";
 
 "minimize_scope.all.title" = "所有可见窗口";
 "minimize_scope.all.subtitle" = "收起该应用全部可见窗口";
@@ -91,6 +94,8 @@
 "rules.mode.minimizeAll.subtitle" = "按全局设置收起所有可见窗口。";
 "rules.mode.minimizeFront.title" = "最小化前窗";
 "rules.mode.minimizeFront.subtitle" = "按全局设置只收起最前面的窗口。";
+"rules.mode.cycle.title" = "循环切换";
+"rules.mode.cycle.subtitle" = "在当前桌面的可见窗口间循环切换。只剩一个时将它最小化，再点只还原它。";
 "rules.mode.managed.title" = "智能收起";
 "rules.managed.self" = "DockFlip 自身的窗口不支持智能收起。";
 "rules.mode.managed.subtitle" = "仅还原当前桌面上次由 DockFlip 收起的窗口。";
@@ -199,7 +204,7 @@
 
 /* 关于 */
 "tab.about" = "关于";
-"about.summary" = "点按程序坞图标，隐藏应用或最小化窗口。";
+"about.summary" = "点按程序坞图标，隐藏应用、最小化或切换窗口。";
 "about.developer" = "开发者";
 "about.project" = "GitHub 项目";
 "about.feedback" = "反馈";
@@ -238,5 +243,6 @@
 "onboarding.retry" = "重试";
 "onboarding.welcome.subtitle" = "点按当前应用的程序坞图标来隐藏它。\n再点一下，窗口就会回来。";
 "onboarding.minimize" = "点按当前应用的程序坞图标来最小化窗口。";
+"onboarding.cycle" = "点按当前应用的程序坞图标来切换窗口。\n只剩一个可见窗口时，点按可将它最小化。";
 "onboarding.purpose" = "用于识别程序坞点按并管理窗口。";
 "onboarding.with_rules" = "点按当前应用的程序坞图标，试试你设置的动作。";

@@ -5,7 +5,7 @@
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  Click the active macOS Dock icon to hide or minimize windows — and right-click Mission Control previews to close.
+  Click the active app’s Dock icon to hide, minimize, or cycle through windows. Right-click Mission Control previews to close them.
 </p>
 
 <p align="center">
@@ -35,7 +35,8 @@ DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is a free, native Swift utili
 
 ## Highlights
 
-- **Three Dock behaviors** — **Hide App** (default, zero Dock thumbnails), **Minimize All / Front**, or per-app **Smart Minimize** that restores only the exact window group it minimized.
+- **Cycle Windows** — Click to switch between visible windows on this desktop. With one left, click to minimize it and click again to restore just that window.
+- **Hide or minimize** — Choose **Hide App** (default), **Minimize All / Front**, or per-app **Smart Minimize** to restore only the windows it minimized.
 - **Right-click to close previews** — Close windows directly from Mission Control or App Exposé with Space verification (`~23 µs` desktop right-click passthrough).
 - **Per-app rules & multi-Space aware** — Assign distinct actions per app (including **Use macOS** for Finder) while keeping other desktops and external displays untouched.
 - **Native feel, zero clutter** — Preserves right-click menus, long presses, modifier-clicks, drag-and-drop, and mouse remappers.

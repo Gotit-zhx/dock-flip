@@ -121,6 +121,16 @@ public final class SpaceWindowResolver: SpaceWindowResolving, @unchecked Sendabl
 
     // MARK: - 纯逻辑判定（供单元测试直接覆盖）
 
+    static func hasVisibleWindowBounds(_ info: NSDictionary) -> Bool {
+        let alpha = (info.object(forKey: kCGWindowAlpha) as? Double) ?? 1.0
+        guard alpha > 0.01,
+            let raw = info.object(forKey: kCGWindowBounds) as? NSDictionary,
+            let bounds = CGRect(dictionaryRepresentation: raw)
+        else { return false }
+        let minimum = DockFlipConstants.minimumWindowDimension
+        return bounds.width >= minimum && bounds.height >= minimum
+    }
+
     /// 纯逻辑判定：一个可见（未最小化）窗口是否属于当前活跃桌面集合
     public static func isVisibleWindowOnActiveSpaces(
         windowID: CGWindowID?,
