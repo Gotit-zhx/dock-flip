@@ -1,5 +1,5 @@
 name: Question
-description: Ask about setup, permissions, App Rules, or compatibility.
+description: Ask about setup, permissions, or compatibility.
 title: "[Question] "
 labels: ["question"]
 body:
