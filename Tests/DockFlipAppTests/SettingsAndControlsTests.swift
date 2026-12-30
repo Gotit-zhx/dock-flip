@@ -226,10 +226,24 @@ extension DockFlipAppSuite {
                 return (contentH, docH, docH - clipH)
             }
             func settle() {
-                for _ in 0..<2 {
+                var previous = window.frame
+                var stable = 0
+                for _ in 0..<12 {
                     window.layoutIfNeeded()
                     window.contentView?.layoutSubtreeIfNeeded()
                     RunLoop.main.run(until: Date().addingTimeInterval(0.08))
+                    window.layoutIfNeeded()
+                    window.contentView?.layoutSubtreeIfNeeded()
+                    let current = window.frame
+                    if abs(current.width - previous.width) < 0.5 && abs(current.height - previous.height) < 0.5
+                        && abs(current.origin.y - previous.origin.y) < 0.5
+                    {
+                        stable += 1
+                        if stable >= 2 { break }
+                    } else {
+                        stable = 0
+                        previous = current
+                    }
                 }
             }
             // Center window so top-anchored auto-fit is never clipped by screen bottom edge
@@ -305,13 +319,19 @@ extension DockFlipAppSuite {
             state.navigation.selectedTab = .general
             settle()
             let general = measureScrollOverflow()
-            #expect(general.overflow <= 1 && abs(general.contentH - general.docH) <= 2)
+            #expect(
+                general.overflow <= 1 && abs(general.contentH - general.docH) <= 2,
+                "general contentH=\(general.contentH) docH=\(general.docH) overflow=\(general.overflow)"
+            )
 
             // About pane measures real height with zero overflow
             state.navigation.selectedTab = .about
             settle()
             let about = measureScrollOverflow()
-            #expect(about.overflow <= 1 && about.contentH < general.contentH - 100)
+            #expect(
+                about.overflow <= 1 && about.contentH < general.contentH - 100,
+                "about contentH=\(about.contentH) overflow=\(about.overflow) general=\(general.contentH)"
+            )
 
             // Rules pane grows smoothly from empty -> 5 rules -> capped 20 rules, then shrinks back cleanly
             state.navigation.selectedTab = .rules
