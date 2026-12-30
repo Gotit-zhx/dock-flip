@@ -1106,7 +1106,10 @@ struct SystemInspectorsAndWindowsTests {
             h.animationFrames = [[501, 503], [503]]
             let completed = f.minimizeManagedWindows(
                 pid: h.targetPID, prefetchedMinimize: nil, shouldContinue: { true })
-            #expect(h.calls == ["min(502)", "min(501)", "min(503)"] && h.interruptedReads == 2 && h.animationPolls == 2)
+            #expect(
+                h.calls == ["min(502)", "min(501)", "min(503)"]
+                    && h.interruptedReads == 2 && h.animationPolls == 2
+            )
             #expect(completed?.minimizedAXWindows.map(fakeAXID) == [503, 501, 502])
         }
 

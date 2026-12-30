@@ -75,8 +75,11 @@ struct ShortcutsAndLocalizationTests {
         #expect(available.contains("zh-Hans"))
 
         #expect(
-            L10n.resolveLocalizationCode(preferredLanguages: ["zh-Hans-CN", "en-US"], availableLocalizations: available)
-                == "zh-Hans")
+            L10n.resolveLocalizationCode(
+                preferredLanguages: ["zh-Hans-CN", "en-US"],
+                availableLocalizations: available
+            ) == "zh-Hans"
+        )
         #expect(L10n.resolveLocalizationCode(preferredLanguages: ["en-GB"], availableLocalizations: available) == "en")
         #expect(L10n.resolveLocalizationCode(preferredLanguages: ["ja-JP"], availableLocalizations: available) == "en")
         #expect(
