@@ -8,7 +8,7 @@
 
 ## 1. 当前 GEO & SEO 状态快照
 
-- **同步版本**：`v1.3.6`（最后核查：2026-12-27）
+- **同步版本**：`v1.3.7`（最后核查：2026-12-30）
 - **官方双语站（GitHub Pages · HTTPS · 12 页 HTML + 12 份 `.md` AI 镜像）**：
   - 英文主站：https://gotit-zhx.github.io/dock-flip/ · [Compare](https://gotit-zhx.github.io/dock-flip/compare/) · [FAQ](https://gotit-zhx.github.io/dock-flip/faq/) · [Changelog](https://gotit-zhx.github.io/dock-flip/changelog/)
   - 英文专题指南：[Windows Taskbar Minimize on Mac](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/) · [Mission Control Right-Click Close](https://gotit-zhx.github.io/dock-flip/guides/mission-control-right-click-close/)
