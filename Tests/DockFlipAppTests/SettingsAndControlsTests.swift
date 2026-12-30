@@ -321,7 +321,10 @@ extension DockFlipAppSuite {
             let general = measureScrollOverflow()
             #expect(
                 general.overflow <= 1 && abs(general.contentH - general.docH) <= 2,
-                "general contentH=\(general.contentH) docH=\(general.docH) overflow=\(general.overflow)"
+                """
+                general contentH=\(general.contentH) docH=\(general.docH) \
+                overflow=\(general.overflow) raw=\(controller.lastRawMeasuredHeightForTesting)
+                """
             )
 
             // About pane measures real height with zero overflow

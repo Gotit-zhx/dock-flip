@@ -17,10 +17,10 @@ enum SettingsTab: String, CaseIterable {
         }
     }
 
-    // Prevents macOS 13-15 lazy grouped Form viewports from shrinking below Section 1 before Section 2 materializes.
+    // Keeps macOS 13-15 lazy grouped Form viewports tall enough to materialize Section 2 and its footer on General.
     var minimumAutoHeight: CGFloat {
         switch self {
-        case .general: return 320
+        case .general: return 360
         case .behavior, .rules, .about: return DesignTokens.Window.settingsMinHeight
         }
     }
@@ -115,6 +115,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     private let hostingController: NSHostingController<SettingsWindowRootView>
     private var observers = Set<AnyCancellable>()
     private var lastMeasuredHeight: CGFloat = 220
+    private var lastRawMeasuredHeight: CGFloat = 0
     private var lastAppliedAutoHeight: CGFloat = 220
     private var manualHeight: CGFloat?
     private var preferredWidth = SettingsWindow.defaultWidth
@@ -259,6 +260,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     }
 
     package var currentPaneRevisionForTesting: UInt64 { activePaneRevision }
+    package var lastRawMeasuredHeightForTesting: CGFloat { lastRawMeasuredHeight }
 
     package func reportMeasuredHeightForTesting(_ height: CGFloat, revision: UInt64? = nil) {
         if let revision, revision != activePaneRevision { return }
@@ -342,6 +344,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         if tab != .general {
             appState.shortcutRecorder.stopRecording()
         }
+        lastRawMeasuredHeight = 0
         lastMeasuredHeight = max(lastMeasuredHeight, tab.minimumAutoHeight)
         scheduleFit()
     }
@@ -357,7 +360,9 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
 
     private func handleMeasuredHeight(_ height: CGFloat) {
         guard height.isFinite, height > 1 else { return }
-        let rounded = max(ceil(height), appState.navigation.selectedTab.minimumAutoHeight)
+        let raw = ceil(height)
+        lastRawMeasuredHeight = raw
+        let rounded = max(raw, appState.navigation.selectedTab.minimumAutoHeight)
         lastMeasuredHeight = rounded
         guard let window = settingsWindow, !window.inLiveResize, shouldAutoFit(for: rounded) else { return }
         scheduleFit()
