@@ -6,9 +6,9 @@ struct SettingsWindowView: View {
     @ObservedObject var appState: AppState
     @ObservedObject private var settings: DockFlipSettings
     @ObservedObject private var navigation: SettingsNavigationState
-    private let onContentHeightChanged: ((CGFloat) -> Void)?
+    private let onContentHeightChanged: ((CGFloat, SettingsTab) -> Void)?
 
-    init(appState: AppState, onContentHeightChanged: ((CGFloat) -> Void)? = nil) {
+    init(appState: AppState, onContentHeightChanged: ((CGFloat, SettingsTab) -> Void)? = nil) {
         self.appState = appState
         self._settings = ObservedObject(wrappedValue: appState.settings)
         self._navigation = ObservedObject(wrappedValue: appState.navigation)
@@ -33,7 +33,7 @@ struct SettingsWindowView: View {
             recorder: appState.shortcutRecorder,
             onRetry: { appState.onRetry?() },
             onQuit: { appState.quitApp() },
-            onContentHeightChanged: onContentHeightChanged
+            onContentHeightChanged: { onContentHeightChanged?($0, .general) }
         )
     }
 
@@ -44,12 +44,12 @@ struct SettingsWindowView: View {
                 BehaviorSettingsPane(
                     settings: appState.settings,
                     navigation: appState.navigation,
-                    onContentHeightChanged: onContentHeightChanged
+                    onContentHeightChanged: { onContentHeightChanged?($0, .behavior) }
                 )
             case .rules:
                 ApplicationRulesView(
                     settings: appState.settings,
-                    onContentHeightChanged: onContentHeightChanged
+                    onContentHeightChanged: { onContentHeightChanged?($0, .rules) }
                 )
             case .general:
                 generalPane
@@ -62,7 +62,7 @@ struct SettingsWindowView: View {
                 .observeGroupedFormContentHeight(
                     in: "DockFlip.AboutFormSpace",
                     verticalPadding: 60,
-                    onChange: onContentHeightChanged
+                    onChange: { onContentHeightChanged?($0, .about) }
                 )
             }
         }

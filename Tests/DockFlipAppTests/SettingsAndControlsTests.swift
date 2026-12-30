@@ -321,10 +321,7 @@ extension DockFlipAppSuite {
             let general = measureScrollOverflow()
             #expect(
                 general.overflow <= 1 && abs(general.contentH - general.docH) <= 2,
-                """
-                general contentH=\(general.contentH) docH=\(general.docH) \
-                overflow=\(general.overflow) raw=\(controller.lastRawMeasuredHeightForTesting)
-                """
+                "general contentH=\(general.contentH) docH=\(general.docH) overflow=\(general.overflow)"
             )
 
             // About pane measures real height with zero overflow
@@ -371,9 +368,10 @@ extension DockFlipAppSuite {
             window.setContentSize(NSSize(width: 730, height: 300))
             controller.handleLiveResizeEnded()
 
-            // Stale revision height cannot clobber manual height
+            // Stale revision or outgoing-tab height cannot clobber manual or active height
             let currentRevision = controller.currentPaneRevisionForTesting
             controller.reportMeasuredHeightForTesting(215, revision: currentRevision &+ 99)
+            controller.reportMeasuredHeightForTesting(188, from: .behavior)
             controller.fitContentNow()
             #expect(abs(window.contentRect(forFrameRect: window.frame).height - 300) < 0.5)
 

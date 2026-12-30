@@ -16,14 +16,6 @@ enum SettingsTab: String, CaseIterable {
         case .about: return "info.circle"
         }
     }
-
-    // Keeps macOS 13-15 lazy grouped Form viewports tall enough to materialize Section 2 and its footer on General.
-    var minimumAutoHeight: CGFloat {
-        switch self {
-        case .general: return 360
-        case .behavior, .rules, .about: return DesignTokens.Window.settingsMinHeight
-        }
-    }
 }
 
 @MainActor
@@ -54,7 +46,7 @@ final class SettingsNavigationState: ObservableObject {
 struct SettingsWindowRootView: View {
     @MainActor
     final class SizeBridge {
-        var onHeightChange: ((CGFloat) -> Void)?
+        var onHeightChange: ((CGFloat, SettingsTab) -> Void)?
         var onMinimumWidthChange: ((CGFloat) -> Void)?
     }
 
@@ -62,8 +54,8 @@ struct SettingsWindowRootView: View {
     let sizeBridge: SizeBridge
 
     var body: some View {
-        SettingsWindowView(appState: appState) { height in
-            sizeBridge.onHeightChange?(height)
+        SettingsWindowView(appState: appState) { height, tab in
+            sizeBridge.onHeightChange?(height, tab)
         }
         .onPreferenceChange(BehaviorSettingsPane.ActionRowWidthKey.self) { width in
             sizeBridge.onMinimumWidthChange?(width)
@@ -115,7 +107,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     private let hostingController: NSHostingController<SettingsWindowRootView>
     private var observers = Set<AnyCancellable>()
     private var lastMeasuredHeight: CGFloat = 220
-    private var lastRawMeasuredHeight: CGFloat = 0
     private var lastAppliedAutoHeight: CGFloat = 220
     private var manualHeight: CGFloat?
     private var preferredWidth = SettingsWindow.defaultWidth
@@ -148,8 +139,8 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
 
         super.init(window: settingsWin)
 
-        sizeBridge.onHeightChange = { [weak self] height in
-            self?.handleMeasuredHeight(height)
+        sizeBridge.onHeightChange = { [weak self] height, tab in
+            self?.handleMeasuredHeight(height, from: tab)
         }
         sizeBridge.onMinimumWidthChange = { [weak self] width in
             guard let self, width.isFinite else { return }
@@ -260,11 +251,14 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
     }
 
     package var currentPaneRevisionForTesting: UInt64 { activePaneRevision }
-    package var lastRawMeasuredHeightForTesting: CGFloat { lastRawMeasuredHeight }
 
-    package func reportMeasuredHeightForTesting(_ height: CGFloat, revision: UInt64? = nil) {
+    package func reportMeasuredHeightForTesting(
+        _ height: CGFloat,
+        from tab: SettingsTab? = nil,
+        revision: UInt64? = nil
+    ) {
         if let revision, revision != activePaneRevision { return }
-        handleMeasuredHeight(height)
+        handleMeasuredHeight(height, from: tab)
     }
 
     // MARK: - NSWindowDelegate
@@ -344,8 +338,6 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         if tab != .general {
             appState.shortcutRecorder.stopRecording()
         }
-        lastRawMeasuredHeight = 0
-        lastMeasuredHeight = max(lastMeasuredHeight, tab.minimumAutoHeight)
         scheduleFit()
     }
 
@@ -358,11 +350,11 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         return false
     }
 
-    private func handleMeasuredHeight(_ height: CGFloat) {
+    private func handleMeasuredHeight(_ height: CGFloat, from tab: SettingsTab? = nil) {
+        // An outgoing tab's async onPreferenceChange can arrive after selectedTab switches (seen on macOS 15).
+        if let tab, tab != appState.navigation.selectedTab { return }
         guard height.isFinite, height > 1 else { return }
-        let raw = ceil(height)
-        lastRawMeasuredHeight = raw
-        let rounded = max(raw, appState.navigation.selectedTab.minimumAutoHeight)
+        let rounded = ceil(height)
         lastMeasuredHeight = rounded
         guard let window = settingsWindow, !window.inLiveResize, shouldAutoFit(for: rounded) else { return }
         scheduleFit()
