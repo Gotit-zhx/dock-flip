@@ -14,44 +14,53 @@ private typealias MallocLoggerFn =
 private struct ThreadAllocState {
     var active: Int32 = 0
     var count: Int64 = 0
-    var targetThread: pthread_t?
+    var targetThreadBits: UInt = 0
     var prev: MallocLoggerFn?
 }
 
-private let allocStateStorage = OSAllocatedUnfairLock(initialState: ())
-private nonisolated(unsafe) var globalAllocState = ThreadAllocState()
+private struct AllocStateStorage: @unchecked Sendable {
+    let ptr: UnsafeMutablePointer<ThreadAllocState>
+}
+
+private let allocStateLock = OSAllocatedUnfairLock(initialState: ())
+// Immutable raw-pointer storage avoids Swift debug exclusivity checks (`swift_beginAccess`)
+// inside the process-wide `malloc_logger` hook when other test threads allocate concurrently.
+private let globalAllocStorage: AllocStateStorage = {
+    let ptr = UnsafeMutablePointer<ThreadAllocState>.allocate(capacity: 1)
+    ptr.initialize(to: ThreadAllocState())
+    return AllocStateStorage(ptr: ptr)
+}()
 
 private let countingMallocLogger: MallocLoggerFn = { typeFlags, a1, a2, a3, res, frames in
-    if let prev = globalAllocState.prev { prev(typeFlags, a1, a2, a3, res, frames) }
-    if globalAllocState.active != 0 && (typeFlags & 2) != 0,
-        let target = globalAllocState.targetThread,
-        pthread_equal(pthread_self(), target) != 0
+    let state = globalAllocStorage.ptr
+    if let prev = state.pointee.prev { prev(typeFlags, a1, a2, a3, res, frames) }
+    if state.pointee.active != 0 && (typeFlags & 2) != 0,
+        UInt(bitPattern: pthread_self()) == state.pointee.targetThreadBits
     {
-        globalAllocState.count &+= 1
+        state.pointee.count &+= 1
     }
 }
 
 private func countThreadHeapAllocations(_ body: () -> Void) -> UInt64? {
     guard let sym = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "malloc_logger") else { return nil }
     let loggerPtr = sym.assumingMemoryBound(to: MallocLoggerFn?.self)
-    allocStateStorage.lock()
-    defer { allocStateStorage.unlock() }
-    globalAllocState.targetThread = pthread_self()
-    globalAllocState.count = 0
-    globalAllocState.prev = loggerPtr.pointee
+    let state = globalAllocStorage.ptr
+    allocStateLock.lock()
+    defer { allocStateLock.unlock() }
+    state.pointee.targetThreadBits = UInt(bitPattern: pthread_self())
+    state.pointee.count = 0
+    let previous = loggerPtr.pointee
+    state.pointee.prev = previous
     OSMemoryBarrier()
-    globalAllocState.active = 1
+    state.pointee.active = 1
     OSMemoryBarrier()
     loggerPtr.pointee = countingMallocLogger
     body()
-    globalAllocState.active = 0
+    state.pointee.active = 0
     OSMemoryBarrier()
-    loggerPtr.pointee = globalAllocState.prev
+    loggerPtr.pointee = previous
     OSMemoryBarrier()
-    let total = UInt64(max(0, globalAllocState.count))
-    globalAllocState.prev = nil
-    globalAllocState.targetThread = nil
-    return total
+    return UInt64(max(0, state.pointee.count))
 }
 
 private final class RecordingExposeCloser: ExposeWindowClosing, @unchecked Sendable {
