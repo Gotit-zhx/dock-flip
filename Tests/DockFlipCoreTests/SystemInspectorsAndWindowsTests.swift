@@ -297,11 +297,18 @@ struct SystemInspectorsAndWindowsTests {
         let display = fakeAXHandle(7100)
         let a = fakeAXHandle(7101)
         let b = fakeAXHandle(7102)
+        let c = fakeAXHandle(7103)
         lazy var hit: AXUIElement = b
         var container = "mc.display"
         var active: Set<UInt64> = [2]
         var bSpaces: Set<UInt64> = [1]
         var bIdentifier = "app.space.1"
+        var includeThird = false
+        var childrenError: AXError = .success
+        var childrenReads = 0
+        var windowStack: [WindowHitInfo]?
+        var cycleNext: [CGWindowID: WindowHitInfo] = [:]
+        var windowListOrder: [CGWindowID]?
 
         func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError { .success }
         func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?) {
@@ -310,18 +317,37 @@ struct SystemInspectorsAndWindowsTests {
         func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?) {
             switch attribute as String {
             case "AXParent": return (.success, display)
-            case "AXChildren": return (.success, (CFEqual(element, display) ? [b, a] : [display]) as CFArray)
+            case "AXChildren":
+                if CFEqual(element, display) {
+                    childrenReads += 1
+                    guard childrenError == .success else { return (childrenError, nil) }
+                    let kids = includeThird ? [b, c, a] : [b, a]
+                    return (.success, kids as CFArray)
+                }
+                return (.success, [display] as CFArray)
             case "AXIdentifier": return (.success, container as CFString)
             default: return (.attributeUnsupported, nil)
             }
         }
         func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?) {
-            var origin = CGPoint(x: CFEqual(element, a) ? 100 : 0, y: 0)
+            var origin = CGPoint(x: CFEqual(element, a) ? 100 : (CFEqual(element, c) ? 50 : 0), y: 0)
             var size = CGSize(width: 300, height: 200)
+            let identifier: String
+            let wid: Int
+            if CFEqual(element, a) {
+                identifier = "app.space.2"
+                wid = 501
+            } else if CFEqual(element, c) {
+                identifier = "app.space.2"
+                wid = 503
+            } else {
+                identifier = bIdentifier
+                wid = 502
+            }
             var values: [String: Any] = [
                 "AXRole": "AXButton",
-                "AXIdentifier": CFEqual(element, a) ? "app.space.2" : bIdentifier,
-                "wid": CFEqual(element, a) ? 501 : 502
+                "AXIdentifier": identifier,
+                "wid": wid
             ]
             if let positionValue = AXValueCreate(.cgPoint, &origin) {
                 values["AXPosition"] = positionValue
@@ -339,7 +365,16 @@ struct SystemInspectorsAndWindowsTests {
             .attributeUnsupported
         }
         func performAction(_ element: AXUIElement, action: CFString) -> AXError { .actionUnsupported }
-        func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? { nil }
+        func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? {
+            guard let order = windowListOrder else { return nil }
+            return order.map { wid in
+                [
+                    kCGWindowLayer as String: 0,
+                    kCGWindowOwnerPID as String: pid_t(777),
+                    kCGWindowNumber as String: wid
+                ] as NSDictionary
+            }
+        }
 
         func frontmostApplication() -> RunningAppDescriptor? { nil }
         func runningApplications() -> [RunningAppDescriptor] { [] }
@@ -355,7 +390,9 @@ struct SystemInspectorsAndWindowsTests {
         func activeSpaceIDs() -> Set<UInt64> { active }
         func primaryActiveSpaceID() -> UInt64? { active.first }
         func windowID(for axWindow: AXUIElement) -> CGWindowID? { nil }
-        func spaces(for windowID: CGWindowID) -> Set<UInt64> { windowID == 501 ? [2] : bSpaces }
+        func spaces(for windowID: CGWindowID) -> Set<UInt64> {
+            (windowID == 501 || windowID == 503) ? [2] : bSpaces
+        }
         func onScreenWindowIDs(for pid: pid_t) -> Set<CGWindowID> { [] }
         func allLayerZeroWindowIDs(
             for pid: pid_t, fallback: Set<CGWindowID>, inspect: (CGWindowID, NSDictionary) -> Void
@@ -368,7 +405,18 @@ struct SystemInspectorsAndWindowsTests {
         }
         func ownerPID(forWindowID windowID: CGWindowID) -> pid_t? { 777 }
         func hitTestWindow(at point: CGPoint) -> WindowHitInfo? {
-            WindowHitInfo(windowID: 7000, ownerPID: getpid(), level: 19)
+            windowStack?.first ?? WindowHitInfo(windowID: 7000, ownerPID: getpid(), level: 19)
+        }
+        func hitTestWindow(at point: CGPoint, below belowWindowID: CGWindowID) -> WindowHitInfo? {
+            if belowWindowID == kCGNullWindowID { return hitTestWindow(at: point) }
+            if let cycled = cycleNext[belowWindowID] { return cycled }
+            guard let stack = windowStack,
+                let idx = stack.firstIndex(where: { $0.windowID == belowWindowID }),
+                idx + 1 < stack.count
+            else {
+                return nil
+            }
+            return stack[idx + 1]
         }
         func findWindowViaRemoteToken(pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool) -> AXUIElement? {
             nil
@@ -413,6 +461,93 @@ struct SystemInspectorsAndWindowsTests {
         #expect(window() == nil)
         h.container = "appexpose.display"
         #expect(window() == 502)
+    }
+
+    @Test("SystemExposeWindowInspector resolves visually frontmost overlapping preview (E12–E17)")
+    func exposeInspectorOverlappingZOrderScenarios() {
+        let h = ExposeInspectorHarness()
+        let wmPID = getpid()
+        let inspector = SystemExposeWindowInspector(spaceResolver: h, axPort: h, workspacePort: h)
+        h.includeThird = true
+        h.bSpaces = [2]
+        h.bIdentifier = "app.space.2"
+        h.hit = h.b  // Mirrors WindowManager AX bug: forward scan hits backmost overlapping child b(502).
+
+        func window(_ x: CGFloat = 150) -> CGWindowID? {
+            inspector.inspectExposeWindow(at: CGPoint(x: x, y: 100))?.windowID
+        }
+
+        // E12: Skips WM overlay (19), app-icon badge (17), and hover highlight (0) to pick frontmost window 501.
+        h.windowStack = [
+            WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19),
+            WindowHitInfo(windowID: 7001, ownerPID: wmPID, level: 17),
+            WindowHitInfo(windowID: 7002, ownerPID: wmPID, level: 0),
+            WindowHitInfo(windowID: 501, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 503, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 502, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 15, ownerPID: wmPID, level: -2_147_483_625)
+        ]
+        #expect(window() == 501)
+
+        // Clicking where mid(503) sits above back(502) while AX still hits buried b(502) resolves 503.
+        h.windowStack = [
+            WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19),
+            WindowHitInfo(windowID: 503, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 502, ownerPID: 777, level: 0)
+        ]
+        #expect(window(75) == 503)
+
+        // E13: Fast path when AX direct hit and WindowServer agree performs zero AXChildren reads.
+        h.windowStack = [
+            WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19),
+            WindowHitInfo(windowID: 502, ownerPID: 777, level: 0)
+        ]
+        h.childrenReads = 0
+        #expect(window(25) == 502 && h.childrenReads == 0)
+
+        // E14: Sub-pixel tolerance (<= 1.5pt) reconciles WindowServer integer bounds with float AXFrame.
+        h.includeThird = false
+        h.windowStack = [
+            WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19),
+            WindowHitInfo(windowID: 501, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 502, ownerPID: 777, level: 0)
+        ]
+        #expect(window(99.5) == 501)
+        #expect(window(95.0) == 502)
+
+        // E15: Skips higher-level floating palettes and non-preview sheets (999) to pick frontmost preview 501.
+        h.windowStack = [
+            WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19),
+            WindowHitInfo(windowID: 7003, ownerPID: 888, level: 3),
+            WindowHitInfo(windowID: 999, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 501, ownerPID: 777, level: 0),
+            WindowHitInfo(windowID: 502, ownerPID: 777, level: 0)
+        ]
+        #expect(window() == 501)
+
+        // E16: CGWindowList front-to-back fallback resolves overlap when hitTestWindow(below:) is unavailable.
+        h.windowStack = nil
+        h.windowListOrder = [501, 502]
+        #expect(window() == 501)
+
+        // E17: Contradicted directHit + AXChildren failure returns nil instead of closing buried window 502,
+        // and a cyclic hit-test walk terminates cleanly.
+        h.windowListOrder = nil
+        h.windowStack = [
+            WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19),
+            WindowHitInfo(windowID: 501, ownerPID: 777, level: 0)
+        ]
+        h.childrenError = .cannotComplete
+        #expect(window() == nil)
+
+        h.childrenError = .success
+        h.windowStack = nil
+        h.windowListOrder = [501, 502]
+        h.cycleNext = [
+            7000: WindowHitInfo(windowID: 7001, ownerPID: wmPID, level: 17),
+            7001: WindowHitInfo(windowID: 7000, ownerPID: wmPID, level: 19)
+        ]
+        #expect(window() == 501)
     }
 
     // MARK: - SystemAppFlipper Window Actions & Managed Batches (W-A through W-U)

@@ -8,6 +8,9 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
     private static let overlayMinimumLayer: Int32 = 14
     /// 紧凑热路径超时（35ms），避免系统动画期拖慢 CGEventTap 事件流
     private static let axMessagingTimeout: Float = 0.035
+    private static let maxHitWalkSteps = 16
+    /// Sub-pixel tolerance for reconciling WindowServer integer bounds with floating-point AX preview frames.
+    private static let hitFrameEdgeTolerance: CGFloat = 1.5
 
     private static let hitAttributeNames = StaticAXAttributeList([
         kAXRoleAttribute,
@@ -76,6 +79,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
 
         // Stage 1: 约 23µs SkyLight 顶层命中快速过滤，99.9% 日常右键直接零 AX 返回
         let primaryHost: HostKind
+        let overlayWindowID: CGWindowID?
         if let hit = spaceResolver.hitTestWindow(at: point) {
             guard hit.level >= Self.overlayMinimumLayer else { return nil }
             if wmPID > 0, hit.ownerPID == wmPID {
@@ -85,15 +89,24 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
             } else {
                 return nil
             }
+            overlayWindowID = hit.windowID
         } else {
             guard let fallbackHost = detectOverlayHostViaWindowList(wmPID: wmPID, dockPID: dockPID) else {
                 return nil
             }
             primaryHost = fallbackHost
+            overlayWindowID = nil
         }
 
         let lastStart = DispatchTime.now() + Double(Self.axMessagingTimeout)
-        return inspectHost(primaryHost, at: point, before: lastStart, wmPID: wmPID, dockPID: dockPID)
+        return inspectHost(
+            primaryHost,
+            at: point,
+            overlayWindowID: overlayWindowID,
+            before: lastStart,
+            wmPID: wmPID,
+            dockPID: dockPID
+        )
     }
 
     /// Pre-resolves WindowManager and Dock AX host handles off the hot path.
@@ -150,6 +163,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
     private func inspectHost(
         _ host: HostKind,
         at point: CGPoint,
+        overlayWindowID: CGWindowID?,
         before lastStart: DispatchTime,
         wmPID: pid_t,
         dockPID: pid_t
@@ -190,6 +204,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
                     containerID: id,
                     host: host,
                     point: point,
+                    overlayWindowID: overlayWindowID,
                     directHit: directHit,
                     candidateThumbnailFrame: candidateThumbnailFrame,
                     before: lastStart,
@@ -228,6 +243,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         containerID: String,
         host: HostKind,
         point: CGPoint,
+        overlayWindowID: CGWindowID?,
         directHit: ElementSnapshot?,
         candidateThumbnailFrame: CGRect?,
         before lastStart: DispatchTime,
@@ -235,11 +251,13 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         dockPID: pid_t
     ) -> ExposeWindowTarget? {
         let spaces = containerID.hasPrefix("mc.") ? spaceResolver.activeSpaceIDs() : nil
-        if let directHit, directHit.frame?.contains(point) == true,
-            let target = previewTarget(directHit, on: spaces, wmPID: wmPID, dockPID: dockPID)
-        {
-            return target
+        let directTarget: ExposeWindowTarget?
+        if let directHit, directHit.frame?.contains(point) == true {
+            directTarget = previewTarget(directHit, on: spaces, wmPID: wmPID, dockPID: dockPID)
+        } else {
+            directTarget = nil
         }
+
         if host == .dock && directHit == nil {
             return matchLayerZeroWindow(
                 at: point,
@@ -249,7 +267,31 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
                 dockPID: dockPID
             )
         }
-        return matchPreview(in: container, at: point, on: spaces, before: lastStart, wmPID: wmPID, dockPID: dockPID)
+
+        // WindowManager lists mc.display AXChildren back-to-front while AXUIElementCopyElementAtPosition scans
+        // forward, returning a buried window when grouped thumbnails overlap. Confirm via WindowServer z-order.
+        let frontVisibleWID = visibleLayerZeroWindowIDs(
+            at: point,
+            below: overlayWindowID,
+            wmPID: wmPID,
+            dockPID: dockPID,
+            limit: 1
+        ).first
+
+        if let directTarget, let frontVisibleWID, directTarget.windowID == frontVisibleWID {
+            return directTarget
+        }
+
+        return matchPreview(
+            in: container,
+            at: point,
+            on: spaces,
+            frontVisibleWID: frontVisibleWID,
+            directFallback: directTarget,
+            before: lastStart,
+            wmPID: wmPID,
+            dockPID: dockPID
+        )
     }
 
     private func previewTarget(
@@ -278,26 +320,123 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         in displayContainer: AXUIElement,
         at point: CGPoint,
         on spaces: Set<UInt64>?,
+        frontVisibleWID: CGWindowID?,
+        directFallback: ExposeWindowTarget?,
         before lastStart: DispatchTime,
         wmPID: pid_t,
         dockPID: pid_t
     ) -> ExposeWindowTarget? {
-        guard .now() < lastStart else { return nil }
+        guard .now() < lastStart else {
+            return frontVisibleWID == nil ? directFallback : nil
+        }
         let (err, kidsRef) = axPort.copyAttributeValue(displayContainer, attribute: kAXChildrenAttribute as CFString)
-        guard err == .success, let kids = kidsRef as? [AXUIElement] else { return nil }
+        guard err == .success, let kids = kidsRef as? [AXUIElement] else {
+            return frontVisibleWID == nil ? directFallback : nil
+        }
 
-        var match: ExposeWindowTarget?
+        var candidates: [ExposeWindowTarget] = []
         for kid in kids {
-            guard .now() < lastStart else { return nil }
+            guard .now() < lastStart else {
+                return frontVisibleWID == nil ? directFallback : nil
+            }
             AXElementBridge.setTimeout(kid, seconds: Self.axMessagingTimeout, port: axPort)
             let snap = fetchElementSnapshot(kid)
-            guard snap.frame?.contains(point) == true,
+            guard let frame = snap.frame else { continue }
+            let isFrontHit = frontVisibleWID != nil && snap.windowID == frontVisibleWID
+            let containsPoint =
+                frame.contains(point)
+                || (isFrontHit
+                    && frame.insetBy(dx: -Self.hitFrameEdgeTolerance, dy: -Self.hitFrameEdgeTolerance).contains(point))
+            guard containsPoint,
                 let target = previewTarget(snap, on: spaces, wmPID: wmPID, dockPID: dockPID)
-            else { continue }
-            if let match, match.windowID != target.windowID { return nil }
-            match = target
+            else {
+                continue
+            }
+            if isFrontHit { return target }
+            if !candidates.contains(where: { $0.windowID == target.windowID }) {
+                candidates.append(target)
+            }
         }
-        return match
+
+        if candidates.isEmpty { return nil }
+        if candidates.count == 1 { return candidates[0] }
+
+        if let frontVisibleWID {
+            let deeperWIDs = visibleLayerZeroWindowIDs(
+                at: point,
+                below: frontVisibleWID,
+                wmPID: wmPID,
+                dockPID: dockPID,
+                limit: 8
+            )
+            for wid in deeperWIDs {
+                if let matched = candidates.first(where: { $0.windowID == wid }) {
+                    return matched
+                }
+            }
+        }
+        if let matched = frontmostCandidateViaWindowList(candidates) {
+            return matched
+        }
+        return frontVisibleWID == nil ? directFallback : nil
+    }
+
+    /// Walks WindowServer windows beneath `startWindowID` at `point` in visual front-to-back order.
+    private func visibleLayerZeroWindowIDs(
+        at point: CGPoint,
+        below startWindowID: CGWindowID?,
+        wmPID: pid_t,
+        dockPID: pid_t,
+        limit: Int
+    ) -> [CGWindowID] {
+        guard let startWID = startWindowID, startWID != kCGNullWindowID, limit > 0 else { return [] }
+        var result: [CGWindowID] = []
+        result.reserveCapacity(min(limit, 4))
+        var cursor = startWID
+        var seen: Set<CGWindowID> = [startWID]
+
+        for _ in 0..<Self.maxHitWalkSteps {
+            guard let hit = spaceResolver.hitTestWindow(at: point, below: cursor),
+                seen.insert(hit.windowID).inserted
+            else {
+                break
+            }
+            if hit.level < 0 { break }
+            cursor = hit.windowID
+            if hit.level == 0, hit.ownerPID > 0, hit.ownerPID != wmPID, hit.ownerPID != dockPID {
+                result.append(hit.windowID)
+                if result.count >= limit { break }
+            }
+        }
+        return result
+    }
+
+    private func frontmostCandidateViaWindowList(_ candidates: [ExposeWindowTarget]) -> ExposeWindowTarget? {
+        guard
+            let list = axPort.copyWindowList(
+                options: [.optionOnScreenOnly, .excludeDesktopElements],
+                relativeToWindow: kCGNullWindowID
+            )
+        else {
+            return nil
+        }
+        var byWID: [CGWindowID: ExposeWindowTarget] = [:]
+        byWID.reserveCapacity(candidates.count)
+        for target in candidates {
+            byWID[target.windowID] = target
+        }
+        for info in list {
+            let layer = (info.object(forKey: kCGWindowLayer) as? Int) ?? 0
+            if layer < 0 { break }
+            guard layer == 0,
+                let wid = info.object(forKey: kCGWindowNumber) as? UInt32,
+                let matched = byWID[wid]
+            else {
+                continue
+            }
+            return matched
+        }
+        return nil
     }
 
     private func fetchElementSnapshot(_ element: AXUIElement) -> ElementSnapshot {

@@ -70,6 +70,7 @@ package protocol SpaceWindowResolving: AnyObject, Sendable {
     ) -> Set<CGWindowID>
     func scanWindowServerSpaces(for pid: pid_t, precomputedOnScreenIDs: Set<CGWindowID>?) -> WindowServerSpaceScan
     func hitTestWindow(at point: CGPoint) -> WindowHitInfo?
+    func hitTestWindow(at point: CGPoint, below belowWindowID: CGWindowID) -> WindowHitInfo?
     func ownerPID(forWindowID windowID: CGWindowID) -> pid_t?
     func findWindowViaRemoteToken(
         pid: pid_t,
@@ -92,6 +93,10 @@ package extension SpaceWindowResolving {
 
     func scanWindowServerSpaces(for pid: pid_t) -> WindowServerSpaceScan {
         scanWindowServerSpaces(for: pid, precomputedOnScreenIDs: nil)
+    }
+
+    func hitTestWindow(at point: CGPoint, below belowWindowID: CGWindowID) -> WindowHitInfo? {
+        belowWindowID == kCGNullWindowID ? hitTestWindow(at: point) : nil
     }
 }
 
@@ -441,6 +446,11 @@ public final class SpaceWindowResolver: SpaceWindowResolving, @unchecked Sendabl
 
     /// 查询屏幕坐标下最顶层窗口的编号、归属进程与层级
     public func hitTestWindow(at point: CGPoint) -> WindowHitInfo? {
+        hitTestWindow(at: point, below: kCGNullWindowID)
+    }
+
+    /// 查询屏幕坐标下位于 `belowWindowID` 之下最顶层窗口的编号、归属进程与层级（0 表示从最顶层开始）
+    package func hitTestWindow(at point: CGPoint, below belowWindowID: CGWindowID) -> WindowHitInfo? {
         guard let mainConn = symbols.mainConnectionID,
             let findWin = symbols.findWindowAndOwner,
             let connGetPID = symbols.connectionGetPID,
@@ -453,7 +463,12 @@ public final class SpaceWindowResolver: SpaceWindowResolving, @unchecked Sendabl
         var windowPt = CGPoint.zero
         var wid: CGWindowID = 0
         var ownerCID: Int32 = 0
-        guard findWin(cid, 0, 1, 0, &screenPt, &windowPt, &wid, &ownerCID) == .success, wid != 0 else {
+        let filterWindow: Int32 = belowWindowID == kCGNullWindowID ? 0 : Int32(bitPattern: belowWindowID)
+        let listOption: Int32 = belowWindowID == kCGNullWindowID ? 1 : -1
+        guard findWin(cid, filterWindow, listOption, 0, &screenPt, &windowPt, &wid, &ownerCID) == .success,
+            wid != 0,
+            wid != belowWindowID
+        else {
             return nil
         }
         var pid: pid_t = 0
