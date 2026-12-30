@@ -66,7 +66,6 @@ struct GeneralSettingsPane: View {
     var body: some View {
         Form {
             sections
-                .trackFormContentBounds(in: Self.formSpace)
         }
         .formStyle(.grouped)
         .observeGroupedFormContentHeight(
@@ -94,6 +93,7 @@ struct GeneralSettingsPane: View {
                 accessibilityID: "settings.general.enabled",
                 isOn: $settings.isEnabled
             )
+            .trackFormContentBounds(in: Self.formSpace)
 
             SettingsToggleRow(
                 symbol: "person.crop.circle",
@@ -106,6 +106,7 @@ struct GeneralSettingsPane: View {
                 accessibilityID: "settings.general.launchAtLogin",
                 isOn: launchAtLoginBinding
             )
+            .trackFormContentBounds(in: Self.formSpace)
 
             SettingsToggleRow(
                 symbol: "menubar.rectangle",
@@ -114,6 +115,7 @@ struct GeneralSettingsPane: View {
                 accessibilityID: "settings.general.showMenuBar",
                 isOn: Binding(get: { !settings.hideStatusBarIcon }, set: { settings.hideStatusBarIcon = !$0 })
             )
+            .trackFormContentBounds(in: Self.formSpace)
 
             SettingsToggleRow(
                 symbol: "dock.rectangle",
@@ -122,10 +124,13 @@ struct GeneralSettingsPane: View {
                 accessibilityID: "settings.general.showInDock",
                 isOn: $settings.showInDock
             )
+            .trackFormContentBounds(in: Self.formSpace)
         }
         Section {
             languageSelectorRow
+                .trackFormContentBounds(in: Self.formSpace)
             shortcutRow
+                .trackFormContentBounds(in: Self.formSpace)
         } footer: {
             HStack {
                 if settings.hideStatusBarIcon {
@@ -143,6 +148,7 @@ struct GeneralSettingsPane: View {
             }
             .controlSize(.small)
             .padding(.top, DesignTokens.Spacing.md)
+            .trackFormContentBounds(in: Self.formSpace)
         }
     }
 
