@@ -16,6 +16,14 @@ enum SettingsTab: String, CaseIterable {
         case .about: return "info.circle"
         }
     }
+
+    // Prevents macOS 13-15 lazy grouped Form viewports from shrinking below Section 1 before Section 2 materializes.
+    var minimumAutoHeight: CGFloat {
+        switch self {
+        case .general: return 320
+        case .behavior, .rules, .about: return DesignTokens.Window.settingsMinHeight
+        }
+    }
 }
 
 @MainActor
@@ -334,6 +342,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
         if tab != .general {
             appState.shortcutRecorder.stopRecording()
         }
+        lastMeasuredHeight = max(lastMeasuredHeight, tab.minimumAutoHeight)
         scheduleFit()
     }
 
@@ -348,7 +357,7 @@ final class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSW
 
     private func handleMeasuredHeight(_ height: CGFloat) {
         guard height.isFinite, height > 1 else { return }
-        let rounded = ceil(height)
+        let rounded = max(ceil(height), appState.navigation.selectedTab.minimumAutoHeight)
         lastMeasuredHeight = rounded
         guard let window = settingsWindow, !window.inLiveResize, shouldAutoFit(for: rounded) else { return }
         scheduleFit()
