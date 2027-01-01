@@ -5,7 +5,7 @@
 <h1 align="center">DockFlip</h1>
 
 <p align="center">
-  Click the active app’s Dock icon to hide, minimize, or cycle windows. Right-click Mission Control previews to close them.
+  Click the active app’s Dock icon to hide, minimize, or cycle windows. Right-click Mission Control windows or desktops to close them.
 </p>
 
 <p align="center">
@@ -38,7 +38,7 @@ DockFlip (by **Gotit-zhx**, `Gotit-zhx/dock-flip`) is an open-source Swift utili
 
 - **Cycle Windows** — Switch between visible windows on the current desktop while skipping minimized ones. When one visible window remains, click to minimize it and click again to restore only that window.
 - **Hide or minimize** — Choose **Hide App** (default), **Minimize All**, **Minimize Front**, or per-app **Smart Minimize**, which restores only the window group minimized by DockFlip.
-- **Right-click to close previews** — Close windows directly from Mission Control or App Exposé after verifying Space ownership (`~23 µs` passthrough for regular desktop right-clicks).
+- **Right-click to close windows & desktops** — Close windows directly from Mission Control or App Exposé after verifying Space ownership and visual z-order, or right-click desktop thumbnails in the Mission Control Spaces bar to close desktops (`~23 µs` passthrough for regular desktop right-clicks, with independent toggles).
 - **Per-app rules and Spaces** — Assign separate actions per app (including **Use macOS** for apps such as Finder) and keep actions scoped to the current desktop by default.
 - **Native Dock behavior preserved** — Right-click menus, long presses, modifier-clicks, icon reordering, file drag-and-drop, and standard mouse button mappings continue to work as usual.
 - **Offline and local** — Uses Accessibility only for Dock clicks and window actions, sends no telemetry, and uses a persistent signing certificate to keep permissions across updates.

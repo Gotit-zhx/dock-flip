@@ -1266,9 +1266,10 @@ html[data-app="top-switch"] .stage-glow {
   gap: 12px;
 }
 .mc-space-thumb {
-  min-width: 84px;
+  position: relative;
+  min-width: 92px;
   height: 46px;
-  padding: 6px 10px;
+  padding: 6px 12px;
   border-radius: 9px;
   display: inline-flex;
   align-items: flex-end;
@@ -1278,6 +1279,49 @@ html[data-app="top-switch"] .stage-glow {
   font-family: var(--font-mono);
   font-size: 10.5px;
   color: rgba(255, 255, 255, 0.72);
+  cursor: context-menu;
+  transition: transform 0.22s var(--ease-swift), opacity 0.22s ease, min-width 0.24s ease, max-width 0.24s ease, padding 0.24s ease, margin 0.24s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+  max-width: 120px;
+}
+.mc-space-thumb:hover:not(.is-closed):not(.is-last-space) {
+  transform: translateY(-2px);
+  border-color: rgba(255, 95, 87, 0.65);
+  box-shadow: 0 10px 24px -8px rgba(255, 95, 87, 0.32);
+}
+.mc-space-thumb .mc-space-x {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: rgba(255, 95, 87, 0.92);
+  color: #fff;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+  opacity: 0;
+  transform: scale(0.7);
+  transition: opacity 0.16s ease, transform 0.18s var(--ease-spring);
+  pointer-events: none;
+}
+.mc-space-thumb:hover:not(.is-closed):not(.is-last-space) .mc-space-x {
+  opacity: 1;
+  transform: scale(1);
+}
+.mc-space-thumb.is-last-space {
+  cursor: default;
+}
+.mc-space-thumb.is-closed {
+  min-width: 0;
+  max-width: 0;
+  padding: 0;
+  margin: 0;
+  border-width: 0;
+  opacity: 0;
+  transform: scale(0.7);
+  overflow: hidden;
+  pointer-events: none;
 }
 .mc-space-thumb.is-cur {
   border-color: var(--accent-bright);
@@ -3433,8 +3477,32 @@ INTERACTIVE_JS = """\
     var statusEl = document.getElementById('df-stage-status');
     var dfTabs = dockStage.querySelector('.stage-tabs');
     var mcCards = dockStage.querySelectorAll('.mc-card');
+    var mcSpaces = dockStage.querySelectorAll('.mc-space-thumb');
     var mcReset = document.getElementById('df-mc-reset');
     var closedCount = 0;
+
+    function syncSpaceLocks() {
+      var remaining = [];
+      mcSpaces.forEach(function (sp) {
+        if (!sp.classList.contains('is-closed')) remaining.push(sp);
+      });
+      mcSpaces.forEach(function (sp) {
+        sp.classList.toggle('is-last-space', remaining.length <= 1 && !sp.classList.contains('is-closed'));
+      });
+      if (remaining.length > 0 && !remaining.some(function (sp) { return sp.classList.contains('is-cur'); })) {
+        remaining[0].classList.add('is-cur');
+      }
+    }
+
+    function resetMcDemo() {
+      closedCount = 0;
+      mcCards.forEach(function (c) { c.classList.remove('is-closed'); });
+      mcSpaces.forEach(function (sp, idx) {
+        sp.classList.remove('is-closed', 'is-last-space');
+        sp.classList.toggle('is-cur', idx === 0);
+      });
+      syncSpaceLocks();
+    }
 
     function resetWindows() {
       toggled = false;
@@ -3460,8 +3528,7 @@ INTERACTIVE_JS = """\
       var isMc = mode === 'mc';
       if (mcLayer) mcLayer.classList.toggle('is-open', isMc);
       if (isMc) {
-        closedCount = 0;
-        mcCards.forEach(function (c) { c.classList.remove('is-closed'); });
+        resetMcDemo();
       }
       updateStatus('ready-' + mode);
     }
@@ -3518,10 +3585,34 @@ INTERACTIVE_JS = """\
         }
       });
     });
+    function closeMcSpace(space) {
+      if (space.classList.contains('is-closed') || space.classList.contains('is-last-space')) {
+        if (space.classList.contains('is-last-space')) updateStatus('mc-space-last');
+        return;
+      }
+      space.classList.add('is-closed');
+      space.classList.remove('is-cur');
+      syncSpaceLocks();
+      var left = 0;
+      mcSpaces.forEach(function (sp) { if (!sp.classList.contains('is-closed')) left++; });
+      updateStatus(left <= 1 ? 'mc-space-last' : 'mc-space-one');
+    }
+    mcSpaces.forEach(function (space) {
+      space.addEventListener('contextmenu', function (e) {
+        e.preventDefault();
+        closeMcSpace(space);
+      });
+      space.addEventListener('click', function () { closeMcSpace(space); });
+      space.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          closeMcSpace(space);
+        }
+      });
+    });
     if (mcReset) {
       mcReset.addEventListener('click', function () {
-        closedCount = 0;
-        mcCards.forEach(function (c) { c.classList.remove('is-closed'); });
+        resetMcDemo();
         updateStatus('ready-mc');
       });
     }
@@ -4172,16 +4263,18 @@ def render_simulator(cfg: dict[str, Any], lang: str) -> str:
     if cfg["repo"] == "dock-flip":
         t_hide = "隐藏应用" if is_zh else "Hide App"
         t_smart = "智能收起" if is_zh else "Smart Minimize"
-        t_mc = "调度中心右键关窗" if is_zh else "Mission Control Close"
+        t_mc = "调度中心右键关闭" if is_zh else "Mission Control Close"
         t_native = "对比：原生行为" if is_zh else "Compare: macOS Default"
 
         rd_hide = "点按底部高亮的「预览」图标：一键隐藏或还原全部窗口" if is_zh else "Click the glowing Preview icon in the Dock to hide or restore"
         dn_hide = "已隐藏全部窗口 · 程序坞右侧零缩略图，再点一次即刻还原" if is_zh else "All windows hidden · 0 Dock thumbnails — click again to restore"
         rd_smart = "点按高亮图标：仅收放当前可见窗口，不动手动最小化窗" if is_zh else "Click Preview: minimizes active group while keeping manual window untouched"
         dn_smart = "已智能收起 2 个窗口 · 手动最小化窗口原样保留" if is_zh else "Minimized 2 active windows · manually minimized window untouched"
-        rd_mc = "在任意窗口预览卡片上右键（或单击）即可直接关闭，保持概览开启" if is_zh else "Right-click (or click) any window preview to close it inside Mission Control"
+        rd_mc = "在窗口预览或顶部桌面缩略图上右键（或单击）即可直接关闭，保持概览开启" if is_zh else "Right-click (or click) any window preview or top desktop thumbnail to close it"
         mc_one = "已关闭预览窗 · 调度中心保持开启，可继续快速清理" if is_zh else "Window closed · Mission Control stays open for rapid cleanup"
         mc_all = "全部预览窗已关闭 · 点「重置预览」可重新体验" if is_zh else "All previews cleared · click Reset to try again"
+        mc_sp_one = "已关闭该桌面 · 窗口自动移入剩余桌面，可继续清理" if is_zh else "Desktop closed · its windows move safely to the remaining desktop"
+        mc_sp_last = "仅剩最后一个桌面 · 与系统原生 × 一致，自动保留不关闭" if is_zh else "Last remaining desktop preserved — matches native hover × behavior"
         rd_native = "原生 macOS 下点按当前前台应用的程序坞图标试试" if is_zh else "Try clicking the frontmost Preview icon under native macOS"
         dn_native = "无任何响应（macOS 默认不支持点按前台图标收起）" if is_zh else "No action — macOS ignores clicks on the active app's Dock icon"
 
@@ -4267,9 +4360,9 @@ def render_simulator(cfg: dict[str, Any], lang: str) -> str:
 
               <div class="mc-layer" id="df-mc-layer">
                 <div class="mc-spaces-bar">
-                  <span class="mc-space-thumb is-cur">Desktop 1</span>
-                  <span class="mc-space-thumb">Desktop 2</span>
-                  <span class="mc-space-thumb">Desktop 3</span>
+                  <button class="mc-space-thumb is-cur" type="button"><span class="mc-space-x" aria-hidden="true">×</span>{"桌面 1" if is_zh else "Desktop 1"}</button>
+                  <button class="mc-space-thumb" type="button"><span class="mc-space-x" aria-hidden="true">×</span>{"桌面 2" if is_zh else "Desktop 2"}</button>
+                  <button class="mc-space-thumb" type="button"><span class="mc-space-x" aria-hidden="true">×</span>{"桌面 3" if is_zh else "Desktop 3"}</button>
                 </div>
                 <div class="mc-grid">
                   <div class="mc-card" role="button" tabindex="0">
@@ -4309,6 +4402,7 @@ def render_simulator(cfg: dict[str, Any], lang: str) -> str:
                 data-ready-hide="{esc(rd_hide)}" data-done-hide="{esc(dn_hide)}"
                 data-ready-smart="{esc(rd_smart)}" data-done-smart="{esc(dn_smart)}"
                 data-ready-mc="{esc(rd_mc)}" data-mc-one="{esc(mc_one)}" data-mc-all="{esc(mc_all)}"
+                data-mc-space-one="{esc(mc_sp_one)}" data-mc-space-last="{esc(mc_sp_last)}"
                 data-ready-native="{esc(rd_native)}" data-done-native="{esc(dn_native)}">{esc(rd_hide)}</span>
             </span>
             <span class="stage-spec-chip">{esc(spec_chip)}</span>

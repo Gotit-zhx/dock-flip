@@ -51,7 +51,7 @@ DockFlip requires macOS **Accessibility** permission to recognize Dock clicks an
 ## Menu bar and General settings
 
 - **Left-click**: Pause or resume DockFlip, open **Settings…** (`⌘,`), or **Quit DockFlip** (`⌘Q`). If monitoring is interrupted, choose **Restart Monitoring**.
-- **Right-click** (or **Control-click**): Switch the default click action, open **Manage App Rules…**, toggle Mission Control right-click close, or open **About DockFlip**.
+- **Right-click** (or **Control-click**): Switch the default click action, open **Manage App Rules…**, toggle Mission Control right-click window/desktop close, or open **About DockFlip**.
 - **Option-click**: Choose **Copy Diagnostic Summary** or **Manage App Rules…**.
 
 The default global shortcut for Settings is **`⌃⌥⌘.`**. If you hide the menu bar icon and disable the shortcut, reopen DockFlip from Applications or Spotlight to open Settings.
@@ -145,11 +145,12 @@ Minimize modes keep **Current Desktop Only** enabled by default so actions on Sp
 | No windows here, visible windows on another Space | Lets macOS switch to that Space |
 | No windows here, other Spaces only have minimized windows | Lets macOS switch Spaces; if bulk restore is enabled, attempts to restore minimized windows from the most recently used Space |
 
-### Right-click to close previews
+### Right-click to close windows and desktops
 
-**Right-Click to Close Windows** is enabled by default. Toggle it under **Settings → Behavior → Mission Control & App Exposé**, or from the menu bar right-click menu.
+**Right-Click to Close Windows** and **Right-Click to Close Desktops** are both enabled by default and can be toggled independently under **Settings → Behavior → Mission Control & App Exposé** or from the menu bar right-click menu.
 
-In Mission Control or App Exposé, right-click any window thumbnail to send its native close request immediately on mouse-down (dragging away before release does not cancel it). DockFlip checks Space ownership to avoid closing windows moved to another desktop. Right-clicking Dock icons still opens the system menu.
+- **Close windows**: In Mission Control or App Exposé, right-click any window thumbnail to send its native close request immediately on mouse-down (dragging away before release does not cancel it). DockFlip verifies Space ownership and WindowServer visual z-order for overlapping previews.
+- **Close desktops**: In Mission Control’s expanded top Spaces bar, right-click any removable desktop thumbnail to trigger macOS’s native `AXRemoveDesktop` action—identical to clicking the top-left hover `×` button. Windows on that desktop move automatically to the remaining desktop, while the last remaining desktop, full-screen app spaces, and the `+` button are left untouched. Right-clicking Dock icons still opens the system menu.
 
 ### Native gestures and safeguards
 

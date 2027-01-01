@@ -10,7 +10,7 @@
 
 ### Why does DockFlip need Accessibility permission, and does it collect data?
 
-macOS requires Accessibility permission so DockFlip can identify clicked Dock icons, hide, minimize, cycle, or restore windows, and close windows when you right-click previews in Mission Control or App Exposé.
+macOS requires Accessibility permission so DockFlip can identify clicked Dock icons, hide, minimize, cycle, or restore windows, and close windows or desktops when you right-click thumbnails in Mission Control or App Exposé.
 
 DockFlip runs locally on your Mac:
 - No network requests, analytics, or automatic crash uploads.
@@ -91,9 +91,9 @@ Suppose Preview has 10 PDF windows open on the current desktop and you manually 
 > [!NOTE]
 > Smart Minimize records live in memory for the current session only and are cleared when the target app quits, the rule is removed, or Accessibility is revoked. DockFlip’s own Settings window does not support Smart Minimize.
 
-### How does right-click to close windows in Mission Control and App Exposé work?
+### How does right-click to close windows and desktops in Mission Control work?
 
-In Mission Control or App Exposé, right-clicking any window thumbnail triggers its native `AXCloseButton` on mouse-down while keeping the overview open. DockFlip verifies window Space ownership and skips closing when overlapping previews are ambiguous. Regular desktop right-clicks pass through via SkyLight hit-testing in roughly `23 µs` without Accessibility queries. Toggle this anytime under **Settings → Behavior** or the menu bar right-click menu.
+In Mission Control or App Exposé, right-clicking any window thumbnail triggers its native `AXCloseButton` on mouse-down while keeping the overview open (verifying active Space ownership and visual z-order for overlapping previews). In Mission Control’s expanded top Spaces bar, right-clicking a removable desktop thumbnail triggers macOS’s native `AXRemoveDesktop`—matching the hover `×` button so windows move to the remaining desktop without closing apps, while skipping the last remaining desktop, full-screen app spaces, and the `+` button. Regular desktop right-clicks pass through via SkyLight hit-testing in roughly `23 µs` without Accessibility queries. Both toggles can be switched independently under **Settings → Behavior** or the menu bar right-click menu.
 
 ### Why didn’t a native full-screen window minimize?
 
@@ -113,7 +113,7 @@ Enable **System Settings → Desktop & Dock → Minimize windows into applicatio
 
 ### How does DockFlip compare to Click2Minimize, Supercharge, DockDoor, or uBar?
 
-- **DockFlip** is free, MIT open source, runs offline, keeps the native macOS Dock, and combines Hide App, Minimize All/Front, Cycle Windows, per-app Smart Minimize and `Use macOS` overrides, and Mission Control right-click close.
+- **DockFlip** is free, MIT open source, runs offline, keeps the native macOS Dock, and combines Hide App, Minimize All/Front, Cycle Windows, per-app Smart Minimize and `Use macOS` overrides, and Mission Control right-click window & desktop closing.
 - **Click2Minimize** and **Supercharge** are paid closed-source utilities; **uBar** is a paid Dock replacement; **DockDoor** focuses on hover thumbnail previews and can be used alongside DockFlip.
 - See the full comparison table at [gotit-zhx.github.io/dock-flip/compare/](https://gotit-zhx.github.io/dock-flip/compare/).
 
