@@ -8,12 +8,12 @@
 
 ## 1. 当前 GEO & SEO 状态快照
 
-- **同步版本**：`v1.3.7`（最后核查：2026-12-30）
+- **同步版本**：`v1.3.8`（最后核查：2027-01-01）
 - **官方双语站（GitHub Pages · HTTPS · 12 页 HTML + 12 份 `.md` AI 镜像）**：
   - 英文主站：https://gotit-zhx.github.io/dock-flip/ · [Compare](https://gotit-zhx.github.io/dock-flip/compare/) · [FAQ](https://gotit-zhx.github.io/dock-flip/faq/) · [Changelog](https://gotit-zhx.github.io/dock-flip/changelog/)
   - 英文专题指南：[Windows Taskbar Minimize on Mac](https://gotit-zhx.github.io/dock-flip/guides/windows-taskbar-minimize-on-mac/) · [Mission Control Right-Click Close](https://gotit-zhx.github.io/dock-flip/guides/mission-control-right-click-close/)
   - 简体中文：https://gotit-zhx.github.io/dock-flip/zh/ · [竞品对比](https://gotit-zhx.github.io/dock-flip/zh/compare/) · [常见问题](https://gotit-zhx.github.io/dock-flip/zh/faq/) · [更新日志](https://gotit-zhx.github.io/dock-flip/zh/changelog/)
-  - 中文专题指南：[像 Windows 一样点击程序坞最小化](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/) · [调度中心右键关闭窗口](https://gotit-zhx.github.io/dock-flip/zh/guides/mission-control-right-click-close/)
+  - 中文专题指南：[像 Windows 一样点击程序坞最小化](https://gotit-zhx.github.io/dock-flip/zh/guides/windows-taskbar-minimize-on-mac/) · [调度中心右键关闭窗口与桌面](https://gotit-zhx.github.io/dock-flip/zh/guides/mission-control-right-click-close/)
 - **机器可读协议（官网 + 仓库双端同步）**：
   - [`llms.txt`](../llms.txt) / [`llms-full.txt`](../llms-full.txt) + 全站 12 份零 HTML 噪声 `.md` 镜像（`<link rel="alternate" type="text/markdown">`）
   - [`feed.xml`](https://gotit-zhx.github.io/dock-flip/feed.xml)（Atom 1.0 发版订阅源）· [`manifest.webmanifest`](https://gotit-zhx.github.io/dock-flip/manifest.webmanifest)
