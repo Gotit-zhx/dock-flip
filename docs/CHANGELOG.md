@@ -1,5 +1,15 @@
 # Changelog
 
+## v1.3.8
+
+- 新增调度中心顶部空间栏「右键关闭桌面」：在调度中心展开顶部空间栏后，右键点按普通桌面缩略图即可像点击悬停 `×` 按钮一样立即移除该桌面（`AXRemoveDesktop`），原有窗口由 macOS 自动移至剩余桌面；自动跳过仅剩的最后一个桌面、全屏应用空间及 `+` 添加按钮，并校正 macOS 26/27 `WindowManager` 空间栏坐标偏移以防误关。
+- 在「设置 → 点击行为 → 调度中心与应用程序窗口」与菜单栏右键菜单中新增独立开关「右键关闭桌面」（默认开启），与「右键关闭窗口」互不干扰；同时修复 macOS 15 下「通用」设置页分组表单延迟加载与跨页签高度回调竞态问题。
+
+- Adds **Right-Click to Close Desktops** in Mission Control: right-click any removable desktop thumbnail in the expanded top Spaces bar to close that desktop immediately via macOS’s native `AXRemoveDesktop` action—matching the hover `×` button while letting macOS move its windows to the remaining desktop. Automatically skips the last remaining desktop, full-screen app spaces, and the `+` button, and normalizes macOS 26/27 `WindowManager` center-origin AX offsets to prevent misclicks.
+- Adds an independent **Right-Click to Close Desktops** toggle (enabled by default) under **Settings → Behavior → Mission Control & App Exposé** and in the menu bar right-click menu, alongside macOS 15 Settings grouped-form auto-sizing fixes.
+
+支持 macOS 13 及以上版本的 Apple Silicon 和 Intel Mac。升级前请退出旧版。Homebrew 用户可运行 `brew upgrade --cask dockflip`。安装包使用项目自签名证书，未经 Apple 公证。
+
 ## v1.3.7
 
 修复调度中心（Mission Control）同一应用有多个窗口叠放时，右键点按前景窗口可能误关闭后景窗口的问题。DockFlip 现在会穿透系统覆盖层核对 WindowServer 视觉前后顺序，在多窗预览重叠时准确关闭最前方的窗口，无重叠时保持零额外遍历快路径。
