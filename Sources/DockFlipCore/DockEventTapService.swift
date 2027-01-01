@@ -99,6 +99,8 @@ public final class DockEventTapService: @unchecked Sendable {
         var swallowedExposeRightDown: SwallowedExposeRightDown?
         var inFlightExposeCloseWindowIDs: Set<CGWindowID> = []
         var lastExposeCloseTimeByWindowID: [CGWindowID: TimeInterval] = [:]
+        var inFlightExposeSpaceKeys: Set<String> = []
+        var lastExposeSpaceCloseTimeByKey: [String: TimeInterval] = [:]
         var exposeWarmUpGeneration: UInt64 = 0
 
         var flipGeneration: UInt64 = 0
@@ -176,6 +178,7 @@ public final class DockEventTapService: @unchecked Sendable {
         var onHealthChanged: (@Sendable (Bool) -> Void)?
         var onAppFlipped: (@Sendable (pid_t, FlipAction) -> Void)?
         var onExposeWindowClosed: (@Sendable (pid_t, CGWindowID) -> Void)?
+        var onExposeSpaceClosed: (@Sendable (String) -> Void)?
     }
 
     internal final class MouseTaps {
@@ -304,6 +307,12 @@ public final class DockEventTapService: @unchecked Sendable {
     public var onExposeWindowClosed: (@Sendable (pid_t, CGWindowID) -> Void)? {
         get { callbacksLock.withLock(\.onExposeWindowClosed) }
         set { callbacksLock.withLock { $0.onExposeWindowClosed = newValue } }
+    }
+
+    /// Invoked after a Mission Control right-click close action removes a desktop space.
+    public var onExposeSpaceClosed: (@Sendable (String) -> Void)? {
+        get { callbacksLock.withLock(\.onExposeSpaceClosed) }
+        set { callbacksLock.withLock { $0.onExposeSpaceClosed = newValue } }
     }
 
     /// Whether the event tap is currently installed and actively intercepting events.
@@ -444,6 +453,7 @@ public final class DockEventTapService: @unchecked Sendable {
             state.swallowedExposeRightDown = nil
             state.exposeWarmUpGeneration &+= 1
             state.lastExposeCloseTimeByWindowID.removeAll(keepingCapacity: true)
+            state.lastExposeSpaceCloseTimeByKey.removeAll(keepingCapacity: true)
             state.inFlightFlipPIDs.removeAll()
             state.suppressSelfReopenUntil = 0
             state.selfFlipCompleted = false
@@ -468,6 +478,17 @@ public final class DockEventTapService: @unchecked Sendable {
     internal func isExposeCloseActive() -> Bool {
         let config = settings.configSnapshot()
         return config.isEnabled && config.rightClickCloseInExpose && !isPaused()
+    }
+
+    internal func isExposeSpaceCloseActive() -> Bool {
+        let config = settings.configSnapshot()
+        return config.isEnabled && config.rightClickCloseSpaceInExpose && !isPaused()
+    }
+
+    internal func exposeCloseCapabilities() -> (windows: Bool, spaces: Bool) {
+        let config = settings.configSnapshot()
+        guard config.isEnabled && !isPaused() else { return (false, false) }
+        return (config.rightClickCloseInExpose, config.rightClickCloseSpaceInExpose)
     }
 
     internal func eventTime(_ event: CGEvent) -> TimeInterval {

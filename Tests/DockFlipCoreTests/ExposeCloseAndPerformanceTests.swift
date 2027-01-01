@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Darwin
 import Foundation
@@ -77,6 +78,38 @@ private final class RecordingExposeCloser: ExposeWindowClosing, @unchecked Senda
     }
 }
 
+private final class SpaceActionStubAXPort: AXSystemPort, @unchecked Sendable {
+    var result: AXError = .success
+    private let recorded = OSAllocatedUnfairLock(initialState: [(action: String, timeout: Float)]())
+    private let lastTimeout = OSAllocatedUnfairLock(initialState: Float(0))
+
+    var actions: [(action: String, timeout: Float)] { recorded.withLock { $0 } }
+
+    func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?) {
+        (.cannotComplete, nil)
+    }
+    func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?) {
+        (.attributeUnsupported, nil)
+    }
+    func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?) {
+        (.attributeUnsupported, nil)
+    }
+    func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError {
+        .attributeUnsupported
+    }
+    func performAction(_ element: AXUIElement, action: CFString) -> AXError {
+        let name = action as String
+        let timeout = lastTimeout.withLock { $0 }
+        recorded.withLock { $0.append((name, timeout)) }
+        return result
+    }
+    func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError {
+        lastTimeout.withLock { $0 = seconds }
+        return .success
+    }
+    func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? { nil }
+}
+
 @Suite("Exposé Close, Flipper Boundaries & Hot-Path Performance")
 struct ExposeCloseAndPerformanceTests {
     @Test("ExposeCloseGesture cooldown rules and ExposeWindowClosing contract")
@@ -102,6 +135,21 @@ struct ExposeCloseAndPerformanceTests {
         #expect(!flipper.closeWindow(pid: 0, windowID: 0, shouldContinue: { true }))
         #expect(!flipper.closeWindow(pid: 99999, windowID: 0, shouldContinue: { true }))
         #expect(!flipper.closeWindow(pid: 0, windowID: 1234, shouldContinue: { true }))
+        #expect(!flipper.closeSpace(ExposeSpaceTarget(spaceKey: "0,0:Desktop 2"), shouldContinue: { true }))
+        #expect(!flipper.closeSpace(ExposeSpaceTarget(spaceKey: "0,0:Desktop 2"), shouldContinue: { false }))
+
+        let axStub = SpaceActionStubAXPort()
+        let closerWithStub = ExposeWindowCloser(axPort: axStub)
+        let spaceHandle = AXUIElementCreateApplication(getpid())
+        let spaceTarget = ExposeSpaceTarget(spaceKey: "0,0:Desktop 2", element: spaceHandle)
+        #expect(!closerWithStub.closeSpace(spaceTarget, shouldContinue: { false }))
+        #expect(axStub.actions.isEmpty)
+        #expect(closerWithStub.closeSpace(spaceTarget, shouldContinue: { true }))
+        #expect(axStub.actions.count == 1)
+        #expect(axStub.actions[0].action == ExposeWindowCloser.removeDesktopAction)
+        #expect(axStub.actions[0].timeout == 0.25)
+        axStub.result = .actionUnsupported
+        #expect(!closerWithStub.closeSpace(spaceTarget, shouldContinue: { true }))
 
         let warmUpChecks = OSAllocatedUnfairLock(initialState: 0)
         flipper.warmUpCloseTargets(

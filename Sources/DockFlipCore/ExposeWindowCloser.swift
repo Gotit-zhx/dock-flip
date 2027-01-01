@@ -6,6 +6,7 @@ import os
 
 /// Handles Mission Control & App Exposé right-click window close and background `AXCloseButton` warm-up.
 package final class ExposeWindowCloser: ExposeWindowClosing, @unchecked Sendable {
+    package static let removeDesktopAction = "AXRemoveDesktop"
     private static let closeButtonCacheTTL: TimeInterval = 8.0
 
     private struct CachedButton: @unchecked Sendable {
@@ -119,6 +120,16 @@ package final class ExposeWindowCloser: ExposeWindowClosing, @unchecked Sendable
 
         minimizedRegistry.removeRestored(pid: pid, windowIDs: [windowID])
         return true
+    }
+
+    @discardableResult
+    package func closeSpace(
+        _ target: ExposeSpaceTarget,
+        shouldContinue: () -> Bool
+    ) -> Bool {
+        guard shouldContinue(), let element = target.element else { return false }
+        AXElementBridge.setTimeout(element, seconds: 0.25, port: axPort)
+        return axPort.performAction(element, action: Self.removeDesktopAction as CFString) == .success
     }
 
     // MARK: - Helpers

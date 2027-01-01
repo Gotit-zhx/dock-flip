@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             onToggleEnabled: { [weak self] in self?.settings.isEnabled.toggle() },
             onSelectBehavior: { [weak self] behavior in self?.settings.defaultBehavior = behavior },
             onToggleExposeClose: { [weak self] in self?.settings.rightClickCloseInExpose.toggle() },
+            onToggleExposeSpaceClose: { [weak self] in self?.settings.rightClickCloseSpaceInExpose.toggle() },
             onOpenSettings: { [weak self] tab in self?.showSettingsWindow(selecting: tab) },
             onQuit: { [weak self] in self?.ports.terminate() }
         )

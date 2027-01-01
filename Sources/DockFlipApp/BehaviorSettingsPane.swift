@@ -126,6 +126,13 @@ struct BehaviorSettingsPane: View {
                 accessibilityID: "settings.behavior.exposeRightClickClose",
                 isOn: $settings.rightClickCloseInExpose
             )
+            SettingsToggleRow(
+                symbol: "xmark.rectangle",
+                title: L10n.string("behavior.expose_right_click_close_space.title"),
+                hint: L10n.string("behavior.expose_right_click_close_space.subtitle"),
+                accessibilityID: "settings.behavior.exposeRightClickCloseSpace",
+                isOn: $settings.rightClickCloseSpaceInExpose
+            )
         }
     }
 

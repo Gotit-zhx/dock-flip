@@ -338,10 +338,47 @@ public struct ExposeWindowTarget: Equatable, Sendable {
     }
 }
 
-/// 查询当前坐标是否命中调度中心或应用程序窗口中的某个窗口预览（可注入 Mock 进行单元测试）
+/// 调度中心（Mission Control）空间栏中命中的可关闭普通桌面缩略图
+public struct ExposeSpaceTarget: @unchecked Sendable {
+    /// Display-scoped deduplication key for same-slot cooldown (e.g. `"0,0:Desktop 2"`).
+    public let spaceKey: String
+    /// Optional visual screen-space thumbnail frame in Quartz coordinates.
+    public let frame: CGRect?
+    /// Accessibility element representing the removable desktop tile (`AXRemoveDesktop`).
+    package let element: AXUIElement?
+
+    /// Creates a Mission Control desktop space preview descriptor.
+    public init(spaceKey: String, frame: CGRect? = nil) {
+        self.spaceKey = spaceKey
+        self.frame = frame
+        self.element = nil
+    }
+
+    package init(spaceKey: String, element: AXUIElement?, frame: CGRect? = nil) {
+        self.spaceKey = spaceKey
+        self.frame = frame
+        self.element = element
+    }
+}
+
+/// 调度中心 / 应用程序窗口中右键命中的可关闭目标（应用窗口预览或桌面缩略图）
+public enum ExposeCloseTarget: @unchecked Sendable {
+    /// Previewed application window in Mission Control or App Exposé.
+    case window(ExposeWindowTarget)
+    /// Removable normal Desktop tile in the Mission Control Spaces bar.
+    case space(ExposeSpaceTarget)
+}
+
+/// 查询当前坐标是否命中调度中心或应用程序窗口中的某个窗口预览或桌面缩略图（可注入 Mock 进行单元测试）
 public protocol ExposeWindowInspecting: AnyObject, Sendable {
     /// Returns the previewed window under `point` in Mission Control or App Exposé, if any.
     func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget?
+    /// Returns the closable window preview and/or removable desktop space under `point`, if any.
+    func inspectExposeTarget(
+        at point: CGPoint,
+        includeWindows: Bool,
+        includeSpaces: Bool
+    ) -> ExposeCloseTarget?
     /// Enumerates all currently visible Mission Control / App Exposé preview targets.
     func enumerateVisibleExposeTargets() -> [ExposeWindowTarget]
     /// Pre-resolves WindowManager and Dock host handles off the hot path.
@@ -349,13 +386,23 @@ public protocol ExposeWindowInspecting: AnyObject, Sendable {
 }
 
 public extension ExposeWindowInspecting {
+    /// Default single-target inspection falling back to `inspectExposeWindow(at:)`.
+    func inspectExposeTarget(
+        at point: CGPoint,
+        includeWindows: Bool,
+        includeSpaces: Bool
+    ) -> ExposeCloseTarget? {
+        guard includeWindows, let window = inspectExposeWindow(at: point) else { return nil }
+        return .window(window)
+    }
+
     /// Default empty enumeration for lightweight mocks.
     func enumerateVisibleExposeTargets() -> [ExposeWindowTarget] { [] }
     /// Default no-op host cache warm-up.
     func warmUpHostCache() {}
 }
 
-/// 支持按 CGWindowID 预热并直接关闭指定窗口的执行器协议
+/// 支持按 CGWindowID 预热并直接关闭指定窗口或移除调度中心桌面的执行器协议
 public protocol ExposeWindowClosing: AnyObject, Sendable {
     /// Pre-resolves AX close buttons for visible Exposé window previews.
     func warmUpCloseTargets(
@@ -370,6 +417,13 @@ public protocol ExposeWindowClosing: AnyObject, Sendable {
         windowID: CGWindowID,
         shouldContinue: () -> Bool
     ) -> Bool
+
+    /// Removes the specified Mission Control desktop space via Accessibility (`AXRemoveDesktop`).
+    @discardableResult
+    func closeSpace(
+        _ target: ExposeSpaceTarget,
+        shouldContinue: () -> Bool
+    ) -> Bool
 }
 
 public extension ExposeWindowClosing {
@@ -378,6 +432,15 @@ public extension ExposeWindowClosing {
         _ targets: [ExposeWindowTarget],
         shouldContinue: @Sendable () -> Bool
     ) {}
+
+    /// Default no-op Mission Control desktop removal for lightweight mocks.
+    @discardableResult
+    func closeSpace(
+        _ target: ExposeSpaceTarget,
+        shouldContinue: () -> Bool
+    ) -> Bool {
+        false
+    }
 }
 
 /// 调度中心 / 应用程序窗口右键关闭防重入规则（纯逻辑，零 IPC）

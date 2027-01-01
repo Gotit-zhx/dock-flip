@@ -223,6 +223,8 @@ public struct DockFlipConfig: Equatable, Sendable {
     public var currentSpaceOnly: Bool
     /// Whether right-clicking a window thumbnail in Mission Control / App Exposé closes that window.
     public var rightClickCloseInExpose: Bool
+    /// Whether right-clicking a desktop thumbnail in the Mission Control Spaces bar removes that desktop.
+    public var rightClickCloseSpaceInExpose: Bool
     /// Whether the resolved rule uses Smart Minimize managed ownership tracking.
     public private(set) var managedOnly = false
     private var behaviors: [String: ApplicationBehavior] = [:]
@@ -301,6 +303,7 @@ public struct DockFlipConfig: Equatable, Sendable {
         restoreAllMinimizedOnClick: Bool = true,
         currentSpaceOnly: Bool = true,
         rightClickCloseInExpose: Bool = true,
+        rightClickCloseSpaceInExpose: Bool = true,
         applicationRules: [ApplicationRule] = []
     ) {
         self.isEnabled = isEnabled
@@ -310,6 +313,7 @@ public struct DockFlipConfig: Equatable, Sendable {
         self.restoreAllMinimizedOnClick = restoreAllMinimizedOnClick
         self.currentSpaceOnly = currentSpaceOnly
         self.rightClickCloseInExpose = rightClickCloseInExpose
+        self.rightClickCloseSpaceInExpose = rightClickCloseSpaceInExpose
         for rule in applicationRules { behaviors[ApplicationRule.lookupPath(rule.path)] = rule.behavior }
         hasMinimizeOverrides = behaviors.values.contains { $0 != .system && $0 != .hide }
     }
@@ -338,6 +342,7 @@ public final class DockFlipSettings: ObservableObject {
         static let restoreAllMinimizedOnClick = "dockflip.restoreAllMinimizedOnClick"
         static let currentSpaceOnly = "dockflip.currentSpaceOnly"
         static let rightClickCloseInExpose = "dockflip.rightClickCloseInExpose"
+        static let rightClickCloseSpaceInExpose = "dockflip.rightClickCloseSpaceInExpose"
         static let hideStatusBarIcon = "dockflip.hideStatusBarIcon"
         static let showInDock = "dockflip.showInDock"
         static let appLanguage = "dockflip.appLanguage"
@@ -474,6 +479,14 @@ public final class DockFlipSettings: ObservableObject {
         }
     }
 
+    /// Whether right-clicking a desktop thumbnail in the Mission Control Spaces bar removes it.
+    @Published public var rightClickCloseSpaceInExpose: Bool {
+        didSet {
+            defaults.set(rightClickCloseSpaceInExpose, forKey: Keys.rightClickCloseSpaceInExpose)
+            syncSnapshot()
+        }
+    }
+
     /// Whether the menu bar status icon is hidden.
     @Published public var hideStatusBarIcon: Bool {
         didSet {
@@ -570,6 +583,9 @@ public final class DockFlipSettings: ObservableObject {
         let initialRightClickCloseInExpose =
             userDefaults.object(forKey: Keys.rightClickCloseInExpose) as? Bool
             ?? defaultsConfig.rightClickCloseInExpose
+        let initialRightClickCloseSpaceInExpose =
+            userDefaults.object(forKey: Keys.rightClickCloseSpaceInExpose) as? Bool
+            ?? defaultsConfig.rightClickCloseSpaceInExpose
         let initialHideStatusBarIcon = userDefaults.object(forKey: Keys.hideStatusBarIcon) as? Bool ?? false
         let initialShowInDock = userDefaults.object(forKey: Keys.showInDock) as? Bool ?? false
         let initialAppLanguage = L10n.normalizedAppLanguageSetting(userDefaults.string(forKey: Keys.appLanguage))
@@ -589,6 +605,7 @@ public final class DockFlipSettings: ObservableObject {
             restoreAllMinimizedOnClick: initialRestoreAllMinimized,
             currentSpaceOnly: initialCurrentSpaceOnly,
             rightClickCloseInExpose: initialRightClickCloseInExpose,
+            rightClickCloseSpaceInExpose: initialRightClickCloseSpaceInExpose,
             applicationRules: initialRules
         )
 
@@ -601,6 +618,7 @@ public final class DockFlipSettings: ObservableObject {
         self.restoreAllMinimizedOnClick = initialConfig.restoreAllMinimizedOnClick
         self.currentSpaceOnly = initialConfig.currentSpaceOnly
         self.rightClickCloseInExpose = initialConfig.rightClickCloseInExpose
+        self.rightClickCloseSpaceInExpose = initialConfig.rightClickCloseSpaceInExpose
         self.hideStatusBarIcon = initialHideStatusBarIcon
         self.showInDock = initialShowInDock
         self.appLanguage = initialAppLanguage
@@ -653,6 +671,7 @@ public final class DockFlipSettings: ObservableObject {
             restoreAllMinimizedOnClick = defaultsConfig.restoreAllMinimizedOnClick
             currentSpaceOnly = defaultsConfig.currentSpaceOnly
             rightClickCloseInExpose = defaultsConfig.rightClickCloseInExpose
+            rightClickCloseSpaceInExpose = defaultsConfig.rightClickCloseSpaceInExpose
         }
         hideStatusBarIcon = false
         showInDock = false
@@ -689,6 +708,7 @@ public final class DockFlipSettings: ObservableObject {
             restoreAllMinimizedOnClick: restoreAllMinimizedOnClick,
             currentSpaceOnly: currentSpaceOnly,
             rightClickCloseInExpose: rightClickCloseInExpose,
+            rightClickCloseSpaceInExpose: rightClickCloseSpaceInExpose,
             applicationRules: applicationRules
         )
         let previous = snapshotLock.withLock { state in

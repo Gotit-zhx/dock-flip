@@ -259,4 +259,13 @@ public final class SystemAppFlipper: BounceRecoverableAppFlipping, MinimizedWind
     ) -> Bool {
         closer.closeWindow(pid: pid, windowID: windowID, shouldContinue: shouldContinue)
     }
+
+    /// Removes the specified Mission Control desktop space via Accessibility (`AXRemoveDesktop`).
+    @discardableResult
+    public func closeSpace(
+        _ target: ExposeSpaceTarget,
+        shouldContinue: () -> Bool
+    ) -> Bool {
+        closer.closeSpace(target, shouldContinue: shouldContinue)
+    }
 }

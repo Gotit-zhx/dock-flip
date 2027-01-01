@@ -30,6 +30,7 @@ package final class StatusMenuController: NSObject, NSMenuDelegate {
         let onToggleEnabled: @MainActor () -> Void
         let onSelectBehavior: @MainActor (ApplicationBehavior) -> Void
         let onToggleExposeClose: @MainActor () -> Void
+        let onToggleExposeSpaceClose: @MainActor () -> Void
         let onOpenSettings: @MainActor (SettingsTab?) -> Void
         let onQuit: @MainActor () -> Void
     }
@@ -250,6 +251,12 @@ package final class StatusMenuController: NSObject, NSMenuDelegate {
                     #selector(menuToggleExposeRightClickClose)
                 )
                 exposeItem.state = settings.rightClickCloseInExpose ? .on : .off
+                let exposeSpaceItem = command(
+                    L10n.string("menu.expose_right_click_close_space"),
+                    "xmark.rectangle",
+                    #selector(menuToggleExposeRightClickCloseSpace)
+                )
+                exposeSpaceItem.state = settings.rightClickCloseSpaceInExpose ? .on : .off
             }
         }
         menu.addItem(.separator())
@@ -269,7 +276,7 @@ package final class StatusMenuController: NSObject, NSMenuDelegate {
         let lines = [
             "DockFlip \(version) · macOS \(ProcessInfo.processInfo.operatingSystemVersionString)",
             "AccessibilityTrusted: \(runtimeStatus.isAccessibilityTrusted), EventTapRunning: \(runtimeStatus.isEventTapRunning)",
-            "Enabled: \(config.isEnabled), Action: \(config.flipAction.rawValue), Scope: \(config.minimizeScope.rawValue), CurrentSpaceOnly: \(config.currentSpaceOnly), ExposeRightClickClose: \(config.rightClickCloseInExpose)",
+            "Enabled: \(config.isEnabled), Action: \(config.flipAction.rawValue), Scope: \(config.minimizeScope.rawValue), CurrentSpaceOnly: \(config.currentSpaceOnly), ExposeRightClickClose: \(config.rightClickCloseInExpose), ExposeRightClickCloseSpace: \(config.rightClickCloseSpaceInExpose)",
             "RulesCount: \(settings.applicationRules.count)",
             "DockOrientation: \(orientation.rawValue), DockZones: \(zones.count), Screens: \(ports.screenCount())"
         ]
@@ -289,6 +296,11 @@ package final class StatusMenuController: NSObject, NSMenuDelegate {
     @objc private func menuToggleExposeRightClickClose() {
         guard runtimeStatus.isAccessibilityTrusted else { return }
         actions.onToggleExposeClose()
+    }
+
+    @objc private func menuToggleExposeRightClickCloseSpace() {
+        guard runtimeStatus.isAccessibilityTrusted else { return }
+        actions.onToggleExposeSpaceClose()
     }
 
     @objc private func menuSelectBehavior(_ item: NSMenuItem) {

@@ -117,7 +117,10 @@
 "behavior.expose_section.title" = "Mission Control & App Exposé";
 "behavior.expose_right_click_close.title" = "Right-Click to Close Windows";
 "behavior.expose_right_click_close.subtitle" = "Right-click any window preview in Mission Control or App Exposé to close it directly.";
-"menu.expose_right_click_close" = "Right-Click Close in Mission Control";
+"behavior.expose_right_click_close_space.title" = "Right-Click to Close Desktops";
+"behavior.expose_right_click_close_space.subtitle" = "Right-click a desktop thumbnail in the Mission Control Spaces bar to close that desktop.";
+"menu.expose_right_click_close" = "Right-Click Close Windows in Mission Control";
+"menu.expose_right_click_close_space" = "Right-Click Close Desktops in Mission Control";
 
 /* General Page */
 "general.language.title" = "Language";

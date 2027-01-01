@@ -45,7 +45,8 @@ extension DockEventTapService {
         let modified = !event.flags.intersection(Self.relevantModifiersMask).isEmpty
         stateLock.withLock { $0.swallowedExposeRightDown = nil }
 
-        guard !modified, isExposeCloseActive(), let closer = exposeCloser else {
+        let capabilities = exposeCloseCapabilities()
+        guard !modified, capabilities.windows || capabilities.spaces, let closer = exposeCloser else {
             return Unmanaged.passUnretained(event)
         }
 
@@ -53,16 +54,18 @@ extension DockEventTapService {
         let received = MonotonicClock.uptimeSeconds()
         let now = DockEventClock.seconds(event.timestamp, now: received)
 
-        var target: ExposeWindowTarget?
+        var target: ExposeCloseTarget?
         autoreleasepool {
-            target = exposeInspector.inspectExposeWindow(at: location)
+            target = exposeInspector.inspectExposeTarget(
+                at: location,
+                includeWindows: capabilities.windows,
+                includeSpaces: capabilities.spaces
+            )
         }
-        guard let hit = target, hit.windowID != 0, hit.ownerPID > 0 else {
+        guard let target else {
             return Unmanaged.passUnretained(event)
         }
 
-        let wid = hit.windowID
-        let pid = hit.ownerPID
         let eventNumber = event.getIntegerValueField(.mouseEventNumber)
 
         enum RightDownClaim {
@@ -70,30 +73,73 @@ extension DockEventTapService {
             case swallowed(dispatchClose: Bool)
         }
 
-        let claim: RightDownClaim = stateLock.withLock { state in
-            guard !isPaused() else { return .paused }
-            state.swallowedExposeRightDown = SwallowedExposeRightDown(
-                pressTimeBound: min(now, received),
-                eventNumber: eventNumber,
-                tapLocation: origin
-            )
-            if !state.inFlightExposeCloseWindowIDs.contains(wid),
-                ExposeCloseGesture.shouldAllowClose(now: now, lastCloseTime: state.lastExposeCloseTimeByWindowID[wid])
-            {
-                state.inFlightExposeCloseWindowIDs.insert(wid)
-                return .swallowed(dispatchClose: true)
+        switch target {
+        case .window(let hit):
+            guard hit.windowID != 0, hit.ownerPID > 0 else {
+                return Unmanaged.passUnretained(event)
             }
-            return .swallowed(dispatchClose: false)
-        }
+            let wid = hit.windowID
+            let pid = hit.ownerPID
 
-        switch claim {
-        case .paused:
-            return Unmanaged.passUnretained(event)
-        case .swallowed(let dispatchClose):
-            if dispatchClose {
-                dispatchExposeWindowClose(closer: closer, pid: pid, windowID: wid, retryIndex: 0)
+            let claim: RightDownClaim = stateLock.withLock { state in
+                guard !isPaused() else { return .paused }
+                state.swallowedExposeRightDown = SwallowedExposeRightDown(
+                    pressTimeBound: min(now, received),
+                    eventNumber: eventNumber,
+                    tapLocation: origin
+                )
+                if !state.inFlightExposeCloseWindowIDs.contains(wid),
+                    ExposeCloseGesture.shouldAllowClose(
+                        now: now, lastCloseTime: state.lastExposeCloseTimeByWindowID[wid])
+                {
+                    state.inFlightExposeCloseWindowIDs.insert(wid)
+                    return .swallowed(dispatchClose: true)
+                }
+                return .swallowed(dispatchClose: false)
             }
-            return nil
+
+            switch claim {
+            case .paused:
+                return Unmanaged.passUnretained(event)
+            case .swallowed(let dispatchClose):
+                if dispatchClose {
+                    dispatchExposeWindowClose(closer: closer, pid: pid, windowID: wid, retryIndex: 0)
+                }
+                return nil
+            }
+
+        case .space(let space):
+            guard !space.spaceKey.isEmpty else {
+                return Unmanaged.passUnretained(event)
+            }
+            let key = space.spaceKey
+
+            let claim: RightDownClaim = stateLock.withLock { state in
+                guard !isPaused() else { return .paused }
+                state.swallowedExposeRightDown = SwallowedExposeRightDown(
+                    pressTimeBound: min(now, received),
+                    eventNumber: eventNumber,
+                    tapLocation: origin
+                )
+                if !state.inFlightExposeSpaceKeys.contains(key),
+                    ExposeCloseGesture.shouldAllowClose(
+                        now: now, lastCloseTime: state.lastExposeSpaceCloseTimeByKey[key])
+                {
+                    state.inFlightExposeSpaceKeys.insert(key)
+                    return .swallowed(dispatchClose: true)
+                }
+                return .swallowed(dispatchClose: false)
+            }
+
+            switch claim {
+            case .paused:
+                return Unmanaged.passUnretained(event)
+            case .swallowed(let dispatchClose):
+                if dispatchClose {
+                    dispatchExposeSpaceClose(closer: closer, target: space)
+                }
+                return nil
+            }
         }
     }
 
@@ -170,6 +216,42 @@ extension DockEventTapService {
             exposeCloseQueue.async(execute: execute)
         } else {
             execute()
+        }
+    }
+
+    private func dispatchExposeSpaceClose(
+        closer: ExposeWindowClosing,
+        target: ExposeSpaceTarget
+    ) {
+        let spaceKey = target.spaceKey
+        exposeCloseQueue.async { [weak self] in
+            autoreleasepool {
+                guard let self else { return }
+                let releaseInFlight = {
+                    _ = self.stateLock.withLock { $0.inFlightExposeSpaceKeys.remove(spaceKey) }
+                }
+                let stillActive = { [weak self] () -> Bool in
+                    self?.isExposeSpaceCloseActive() ?? false
+                }
+                guard stillActive() else {
+                    releaseInFlight()
+                    return
+                }
+                if closer.closeSpace(target, shouldContinue: stillActive) {
+                    self.stateLock.withLock { state in
+                        state.inFlightExposeSpaceKeys.remove(spaceKey)
+                        if state.lastExposeSpaceCloseTimeByKey.count >= 32 {
+                            state.lastExposeSpaceCloseTimeByKey.removeAll(keepingCapacity: true)
+                        }
+                        state.lastExposeSpaceCloseTimeByKey[spaceKey] = MonotonicClock.uptimeSeconds()
+                    }
+                    if let callback = self.onExposeSpaceClosed {
+                        DispatchQueue.main.async { callback(spaceKey) }
+                    }
+                    return
+                }
+                releaseInFlight()
+            }
         }
     }
 }

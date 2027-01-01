@@ -11,11 +11,26 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
     private static let maxHitWalkSteps = 16
     /// Sub-pixel tolerance for reconciling WindowServer integer bounds with floating-point AX preview frames.
     private static let hitFrameEdgeTolerance: CGFloat = 1.5
+    /// Outer border tolerance reconciling WindowServer layer-15 space thumbnails with centered AX frames.
+    private static let spaceHitEdgeTolerance: CGFloat = 2.5
+    /// Minimum thumbnail dimension so collapsed text pills are never treated as expanded desktop thumbnails.
+    private static let minimumSpaceThumbnailDimension: CGFloat = 36.0
+    private static let spacesContainerIdentifier = "mc.spaces"
+    private static let spacesListIdentifier = "mc.spaces.list"
+    private static let spacesAddIdentifier = "mc.spaces.add"
 
     private static let hitAttributeNames = StaticAXAttributeList([
         kAXRoleAttribute,
         kAXIdentifierAttribute,
         "wid",
+        kAXPositionAttribute,
+        kAXSizeAttribute
+    ])
+
+    private static let spaceChildAttributeNames = StaticAXAttributeList([
+        kAXRoleAttribute,
+        kAXIdentifierAttribute,
+        kAXTitleAttribute,
         kAXPositionAttribute,
         kAXSizeAttribute
     ])
@@ -29,6 +44,13 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         let role: String?
         let identifier: String?
         let windowID: CGWindowID?
+        let frame: CGRect?
+    }
+
+    private struct SpaceChildSnapshot {
+        let role: String?
+        let identifier: String?
+        let title: String?
         let frame: CGRect?
     }
 
@@ -74,6 +96,20 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
 
     /// Hit-tests `point` against Mission Control and App Exposé window previews.
     public func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget? {
+        guard case .window(let target) = inspectExposeTarget(at: point, includeWindows: true, includeSpaces: false)
+        else {
+            return nil
+        }
+        return target
+    }
+
+    /// Hit-tests `point` against Mission Control / App Exposé window previews and/or Spaces bar desktops.
+    public func inspectExposeTarget(
+        at point: CGPoint,
+        includeWindows: Bool,
+        includeSpaces: Bool
+    ) -> ExposeCloseTarget? {
+        guard includeWindows || includeSpaces else { return nil }
         let wmPID = wmHostCache.currentPID()
         let dockPID = dockHostCache.currentPID()
 
@@ -103,6 +139,8 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
             primaryHost,
             at: point,
             overlayWindowID: overlayWindowID,
+            includeWindows: includeWindows,
+            includeSpaces: includeSpaces,
             before: lastStart,
             wmPID: wmPID,
             dockPID: dockPID
@@ -164,10 +202,12 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         _ host: HostKind,
         at point: CGPoint,
         overlayWindowID: CGWindowID?,
+        includeWindows: Bool,
+        includeSpaces: Bool,
         before lastStart: DispatchTime,
         wmPID: pid_t,
         dockPID: pid_t
-    ) -> ExposeWindowTarget? {
+    ) -> ExposeCloseTarget? {
         let hostCache = cache(for: host)
         guard
             case .hit(let element) = AXHitTest.element(
@@ -184,7 +224,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         var current = element
         var directHit: ElementSnapshot?
         var candidateThumbnailFrame: CGRect?
-        let maxDepth = host == .windowManager ? 2 : 4
+        let maxDepth = host == .windowManager ? 3 : 4
 
         for depth in 0...maxDepth {
             guard .now() < lastStart,
@@ -193,12 +233,32 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
                 return nil
             }
             let snap = fetchElementSnapshot(current)
-            if snap.role == "AXDockItem" || snap.identifier?.hasPrefix("mc.spaces") == true {
+            if snap.role == "AXDockItem" || snap.identifier == Self.spacesAddIdentifier {
                 return nil
+            }
+            if let id = snap.identifier, id.hasPrefix(Self.spacesContainerIdentifier) {
+                let containerFrame = snap.frame ?? fetchFrameFallback(current)
+                // WindowManager reports space button AXPosition as its center, shifting AX hitboxes
+                // down by half a thumbnail height. Ignore clicks outside the actual Spaces bar bounds
+                // and continue up to mc.display so window previews underneath still resolve cleanly.
+                if let containerFrame, !containerFrame.contains(point) {
+                    guard includeWindows else { return nil }
+                    directHit = nil
+                } else {
+                    guard includeSpaces else { return nil }
+                    return resolveSpaceTarget(
+                        from: current,
+                        identifier: id,
+                        containerFrame: containerFrame,
+                        at: point,
+                        before: lastStart
+                    ).map(ExposeCloseTarget.space)
+                }
             }
             if snap.windowID != nil { directHit = snap }
 
             if let id = snap.identifier, isExposeContainer(id, host: host) {
+                guard includeWindows else { return nil }
                 return resolveTargetInContainer(
                     current,
                     containerID: id,
@@ -210,7 +270,7 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
                     before: lastStart,
                     wmPID: wmPID,
                     dockPID: dockPID
-                )
+                ).map(ExposeCloseTarget.window)
             }
 
             if host == .dock, depth == 0,
@@ -231,6 +291,225 @@ public final class SystemExposeWindowInspector: ExposeWindowInspecting, @uncheck
         }
 
         return nil
+    }
+
+    // MARK: - Mission Control Spaces Bar Hit-Testing
+
+    /// Pure geometry resolver mapping raw `mc.spaces.list` child frames to the thumbnail under `point`.
+    /// Automatically detects and corrects macOS WindowManager's center-as-origin `AXPosition` offset
+    /// while remaining a no-op on top-left AX frames (macOS 13–15 Dock or future fixed releases).
+    package static func resolveSpaceThumbnailMatch(
+        at point: CGPoint,
+        rawFrames: [CGRect?],
+        in listFrame: CGRect
+    ) -> (index: Int, frame: CGRect)? {
+        guard listFrame.width > 0, listFrame.height > 0, listFrame.contains(point) else { return nil }
+
+        let validFrames: [(index: Int, raw: CGRect)] = rawFrames.enumerated().compactMap { index, frame in
+            guard let frame,
+                frame.width >= Self.minimumSpaceThumbnailDimension,
+                frame.height >= Self.minimumSpaceThumbnailDimension,
+                frame.height <= listFrame.height + 4.0
+            else {
+                return nil
+            }
+            return (index, frame)
+        }
+        guard !validFrames.isEmpty else { return nil }
+
+        func centered(_ rect: CGRect) -> CGRect {
+            CGRect(
+                x: rect.origin.x - rect.width * 0.5,
+                y: rect.origin.y - rect.height * 0.5,
+                width: rect.width,
+                height: rect.height
+            )
+        }
+
+        func verticalOverflow(_ rect: CGRect) -> CGFloat {
+            max(0, listFrame.minY - rect.minY) + max(0, rect.maxY - listFrame.maxY)
+        }
+
+        var maxRawVOverflow: CGFloat = 0
+        var maxCenteredVOverflow: CGFloat = 0
+        var rawMinX = CGFloat.infinity
+        var rawMaxX = -CGFloat.infinity
+        var centeredMinX = CGFloat.infinity
+        var centeredMaxX = -CGFloat.infinity
+
+        for entry in validFrames {
+            let raw = entry.raw
+            let cen = centered(raw)
+            maxRawVOverflow = max(maxRawVOverflow, verticalOverflow(raw))
+            maxCenteredVOverflow = max(maxCenteredVOverflow, verticalOverflow(cen))
+            rawMinX = min(rawMinX, raw.minX)
+            rawMaxX = max(rawMaxX, raw.maxX)
+            centeredMinX = min(centeredMinX, cen.minX)
+            centeredMaxX = max(centeredMaxX, cen.maxX)
+        }
+
+        let useCenterOrigin: Bool
+        if maxRawVOverflow > 6.0 && maxCenteredVOverflow <= 4.0 {
+            useCenterOrigin = true
+        } else if maxCenteredVOverflow > 6.0 && maxRawVOverflow <= 4.0 {
+            useCenterOrigin = false
+        } else {
+            let rawMidX = (rawMinX + rawMaxX) * 0.5
+            let centeredMidX = (centeredMinX + centeredMaxX) * 0.5
+            useCenterOrigin =
+                maxCenteredVOverflow <= maxRawVOverflow + 2.0
+                && abs(centeredMidX - listFrame.midX) + 6.0 < abs(rawMidX - listFrame.midX)
+        }
+
+        let visualFrames: [(index: Int, frame: CGRect)] = validFrames.compactMap { entry in
+            let visual = useCenterOrigin ? centered(entry.raw) : entry.raw
+            guard verticalOverflow(visual) <= 6.0 else { return nil }
+            return (entry.index, visual)
+        }
+
+        var exactMatch: (index: Int, frame: CGRect)?
+        for candidate in visualFrames where candidate.frame.contains(point) {
+            // Ambiguous overlap (e.g., mid-reorder drag): never guess which desktop to remove.
+            if exactMatch != nil { return nil }
+            exactMatch = candidate
+        }
+        if let exactMatch { return exactMatch }
+
+        var tolerantMatch: (index: Int, frame: CGRect)?
+        let tol = Self.spaceHitEdgeTolerance
+        for candidate in visualFrames where candidate.frame.insetBy(dx: -tol, dy: -tol).contains(point) {
+            if tolerantMatch != nil { return nil }
+            tolerantMatch = candidate
+        }
+        return tolerantMatch
+    }
+
+    private func resolveSpaceTarget(
+        from element: AXUIElement,
+        identifier: String,
+        containerFrame: CGRect?,
+        at point: CGPoint,
+        before lastStart: DispatchTime
+    ) -> ExposeSpaceTarget? {
+        guard .now() < lastStart else { return nil }
+
+        let spacesList: AXUIElement
+        let listFrame: CGRect
+        if identifier == Self.spacesListIdentifier {
+            guard let frame = containerFrame else { return nil }
+            spacesList = element
+            listFrame = frame
+        } else if identifier == Self.spacesContainerIdentifier {
+            guard let resolved = findSpacesList(in: element, before: lastStart) else { return nil }
+            spacesList = resolved.list
+            listFrame = resolved.frame
+        } else {
+            return nil
+        }
+
+        guard listFrame.contains(point), .now() < lastStart else { return nil }
+        let (kidsErr, kidsRef) = axPort.copyAttributeValue(spacesList, attribute: kAXChildrenAttribute as CFString)
+        guard kidsErr == .success, let kids = kidsRef as? [AXUIElement], !kids.isEmpty else {
+            return nil
+        }
+
+        var snapshots: [SpaceChildSnapshot?] = []
+        snapshots.reserveCapacity(kids.count)
+        var rawFrames: [CGRect?] = []
+        rawFrames.reserveCapacity(kids.count)
+
+        for kid in kids {
+            guard .now() < lastStart else { return nil }
+            AXElementBridge.setTimeout(kid, seconds: Self.axMessagingTimeout, port: axPort)
+            let snap = fetchSpaceChildSnapshot(kid)
+            snapshots.append(snap)
+            if snap?.role == kAXButtonRole, snap?.identifier != Self.spacesAddIdentifier {
+                rawFrames.append(snap?.frame)
+            } else {
+                rawFrames.append(nil)
+            }
+        }
+
+        guard let match = Self.resolveSpaceThumbnailMatch(at: point, rawFrames: rawFrames, in: listFrame),
+            .now() < lastStart
+        else {
+            return nil
+        }
+
+        let matchedElement = kids[match.index]
+        let (actionsErr, actions) = axPort.copyActionNames(matchedElement)
+        guard actionsErr == .success,
+            let actions,
+            actions.contains(ExposeWindowCloser.removeDesktopAction)
+        else {
+            return nil
+        }
+
+        let title = snapshots[match.index]?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = (title?.isEmpty == false) ? (title ?? "#\(match.index)") : "#\(match.index)"
+        let key = "\(Int(listFrame.origin.x.rounded())),\(Int(listFrame.origin.y.rounded())):\(label)"
+        return ExposeSpaceTarget(spaceKey: key, element: matchedElement, frame: match.frame)
+    }
+
+    private func findSpacesList(
+        in spacesContainer: AXUIElement,
+        before lastStart: DispatchTime
+    ) -> (list: AXUIElement, frame: CGRect)? {
+        let (err, kidsRef) = axPort.copyAttributeValue(spacesContainer, attribute: kAXChildrenAttribute as CFString)
+        guard err == .success, let kids = kidsRef as? [AXUIElement] else { return nil }
+        var fallbackList: (list: AXUIElement, frame: CGRect)?
+        for kid in kids {
+            guard .now() < lastStart else { return nil }
+            AXElementBridge.setTimeout(kid, seconds: Self.axMessagingTimeout, port: axPort)
+            let snap = fetchElementSnapshot(kid)
+            if snap.identifier == Self.spacesListIdentifier,
+                let frame = snap.frame ?? fetchFrameFallback(kid)
+            {
+                return (kid, frame)
+            }
+            if fallbackList == nil, snap.role == kAXListRole,
+                let frame = snap.frame ?? fetchFrameFallback(kid)
+            {
+                fallbackList = (kid, frame)
+            }
+        }
+        return fallbackList
+    }
+
+    private func fetchFrameFallback(_ element: AXUIElement) -> CGRect? {
+        let (posErr, posRef) = axPort.copyAttributeValue(element, attribute: kAXPositionAttribute as CFString)
+        let (sizeErr, sizeRef) = axPort.copyAttributeValue(element, attribute: kAXSizeAttribute as CFString)
+        guard posErr == .success, sizeErr == .success else { return nil }
+        return AXElementBridge.decodeFrame(posRef: posRef as AnyObject?, sizeRef: sizeRef as AnyObject?)
+    }
+
+    private func fetchSpaceChildSnapshot(_ element: AXUIElement) -> SpaceChildSnapshot? {
+        switch AXElementBridge.copyMultipleAttributes(
+            element,
+            attributes: Self.spaceChildAttributeNames.rawValue,
+            expectedCount: 5,
+            port: axPort
+        ) {
+        case .batch(let values):
+            let role = values[0] as? String
+            let identifier = values[1] as? String
+            let title = values[2] as? String
+            let frame = AXElementBridge.decodeFrame(posRef: values[3] as AnyObject, sizeRef: values[4] as AnyObject)
+            return SpaceChildSnapshot(role: role, identifier: identifier, title: title, frame: frame)
+        case .transientError:
+            return nil
+        case .fallbackRequired:
+            let (_, roleRef) = axPort.copyAttributeValue(element, attribute: kAXRoleAttribute as CFString)
+            let (_, idRef) = axPort.copyAttributeValue(element, attribute: kAXIdentifierAttribute as CFString)
+            let (_, titleRef) = axPort.copyAttributeValue(element, attribute: kAXTitleAttribute as CFString)
+            let frame = fetchFrameFallback(element)
+            return SpaceChildSnapshot(
+                role: roleRef as? String,
+                identifier: idRef as? String,
+                title: titleRef as? String,
+                frame: frame
+            )
+        }
     }
 
     private func isExposeContainer(_ id: String, host: HostKind) -> Bool {

@@ -550,6 +550,331 @@ struct SystemInspectorsAndWindowsTests {
         #expect(window() == 501)
     }
 
+    // MARK: - SystemExposeWindowInspector Spaces Bar (S01–S10)
+
+    private final class ExposeSpacesHarness: AXSystemPort, WorkspacePort, SpaceWindowResolving, @unchecked Sendable {
+        let display = fakeAXHandle(8100)
+        let spacesGroup = fakeAXHandle(8101)
+        let spacesList = fakeAXHandle(8102)
+        let spacesAdd = fakeAXHandle(8103)
+        let desktop1 = fakeAXHandle(8111)
+        let desktop2 = fakeAXHandle(8112)
+        let fullScreen = fakeAXHandle(8113)
+        let appWindow = fakeAXHandle(8120)
+
+        lazy var hit: AXUIElement = spacesList
+        var listFrame = CGRect(x: 0, y: 0, width: 1512, height: 164)
+        var centerOrigin = true
+        var includeFullScreen = false
+        var listChildrenOverride: [AXUIElement]?
+        var listIdentifier: String? = "mc.spaces.list"
+        var actionsByID: [UInt32: [String]] = [
+            8111: ["AXPress", "AXRemoveDesktop"],
+            8112: ["AXPress", "AXRemoveDesktop"],
+            8113: ["AXPress"]
+        ]
+
+        func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError { .success }
+        func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?) {
+            (.success, hit)
+        }
+
+        private func rawFrame(for element: AXUIElement) -> CGRect? {
+            if CFEqual(element, display) { return CGRect(x: 0, y: 0, width: 1512, height: 982) }
+            if CFEqual(element, spacesGroup) || CFEqual(element, spacesList) { return listFrame }
+            if CFEqual(element, spacesAdd) { return CGRect(x: 1581.3, y: 95.5, width: 138.6, height: 90) }
+            if CFEqual(element, appWindow) { return CGRect(x: 500, y: 170, width: 400, height: 260) }
+
+            let visual: CGRect
+            if CFEqual(element, desktop1) {
+                visual = CGRect(x: 586.2, y: 31.0, width: 168.6, height: 129.0)
+            } else if CFEqual(element, desktop2) {
+                visual = CGRect(x: 756.7, y: 31.0, width: 168.6, height: 129.0)
+            } else if CFEqual(element, fullScreen) {
+                visual = CGRect(x: 927.2, y: 31.0, width: 168.6, height: 129.0)
+            } else {
+                return nil
+            }
+            guard centerOrigin else { return visual }
+            return CGRect(x: visual.midX, y: visual.midY, width: visual.width, height: visual.height)
+        }
+
+        func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?) {
+            switch attribute as String {
+            case kAXParentAttribute:
+                if CFEqual(element, desktop1) || CFEqual(element, desktop2) || CFEqual(element, fullScreen) {
+                    return (.success, spacesList)
+                }
+                if CFEqual(element, spacesList) || CFEqual(element, spacesAdd) { return (.success, spacesGroup) }
+                if CFEqual(element, spacesGroup) || CFEqual(element, appWindow) { return (.success, display) }
+                return (.attributeUnsupported, nil)
+            case kAXChildrenAttribute:
+                if CFEqual(element, spacesList) {
+                    let kids =
+                        listChildrenOverride
+                        ?? (includeFullScreen ? [desktop1, desktop2, fullScreen] : [desktop1, desktop2])
+                    return (.success, kids as CFArray)
+                }
+                if CFEqual(element, spacesGroup) {
+                    return (.success, [spacesList, spacesAdd] as CFArray)
+                }
+                if CFEqual(element, display) {
+                    return (.success, [appWindow, spacesGroup] as CFArray)
+                }
+                return (.success, [display] as CFArray)
+            case kAXIdentifierAttribute:
+                if CFEqual(element, display) { return (.success, "mc.display" as CFString) }
+                if CFEqual(element, spacesGroup) { return (.success, "mc.spaces" as CFString) }
+                if CFEqual(element, spacesList), let listIdentifier { return (.success, listIdentifier as CFString) }
+                if CFEqual(element, spacesAdd) { return (.success, "mc.spaces.add" as CFString) }
+                if CFEqual(element, appWindow) { return (.success, "app.space.2" as CFString) }
+                return (.attributeUnsupported, nil)
+            default:
+                return (.attributeUnsupported, nil)
+            }
+        }
+
+        func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?) {
+            var values: [String: Any] = [:]
+            if CFEqual(element, display) {
+                values = [kAXRoleAttribute: kAXGroupRole, kAXIdentifierAttribute: "mc.display"]
+            } else if CFEqual(element, spacesGroup) {
+                values = [kAXRoleAttribute: kAXGroupRole, kAXIdentifierAttribute: "mc.spaces"]
+            } else if CFEqual(element, spacesList) {
+                values = [kAXRoleAttribute: kAXListRole]
+                if let listIdentifier { values[kAXIdentifierAttribute] = listIdentifier }
+            } else if CFEqual(element, spacesAdd) {
+                values = [kAXRoleAttribute: kAXButtonRole, kAXIdentifierAttribute: "mc.spaces.add"]
+            } else if CFEqual(element, desktop1) {
+                values = [kAXRoleAttribute: kAXButtonRole, kAXTitleAttribute: "Desktop 1"]
+            } else if CFEqual(element, desktop2) {
+                values = [kAXRoleAttribute: kAXButtonRole, kAXTitleAttribute: "Desktop 2"]
+            } else if CFEqual(element, fullScreen) {
+                values = [kAXRoleAttribute: kAXButtonRole, kAXTitleAttribute: "Safari"]
+            } else if CFEqual(element, appWindow) {
+                values = [
+                    kAXRoleAttribute: kAXButtonRole,
+                    kAXIdentifierAttribute: "app.space.2",
+                    "wid": 601
+                ]
+            }
+            if let frame = rawFrame(for: element) {
+                var origin = frame.origin
+                var size = frame.size
+                if let posVal = AXValueCreate(.cgPoint, &origin) { values[kAXPositionAttribute] = posVal }
+                if let sizeVal = AXValueCreate(.cgSize, &size) { values[kAXSizeAttribute] = sizeVal }
+            }
+            let keys = (attributes as? [String]) ?? []
+            return (.success, keys.map { values[$0] ?? NSNull() } as CFArray)
+        }
+
+        func copyActionNames(_ element: AXUIElement) -> (AXError, [String]?) {
+            (.success, actionsByID[fakeAXID(element)] ?? ["AXPress"])
+        }
+
+        func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError {
+            .attributeUnsupported
+        }
+        func performAction(_ element: AXUIElement, action: CFString) -> AXError { .actionUnsupported }
+        func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]? { nil }
+
+        func frontmostApplication() -> RunningAppDescriptor? { nil }
+        func runningApplications() -> [RunningAppDescriptor] { [] }
+        func runningApplications(withBundleIdentifier bundleID: String) -> [RunningAppDescriptor] {
+            bundleID == DockFlipConstants.windowManagerBundleIdentifier
+                ? [RunningAppDescriptor(processIdentifier: getpid(), bundleURL: nil, bundleIdentifier: bundleID)]
+                : []
+        }
+        func runningApplication(pid: pid_t) -> RunningAppDescriptor? { nil }
+        func hideApplication(pid: pid_t) -> Bool { false }
+
+        func ownerPID(of window: AXUIElement) -> pid_t? { nil }
+        func activeSpaceIDs() -> Set<UInt64> { [2] }
+        func primaryActiveSpaceID() -> UInt64? { 2 }
+        func windowID(for axWindow: AXUIElement) -> CGWindowID? { nil }
+        func spaces(for windowID: CGWindowID) -> Set<UInt64> { windowID == 601 ? [2] : [] }
+        func onScreenWindowIDs(for pid: pid_t) -> Set<CGWindowID> { [] }
+        func allLayerZeroWindowIDs(
+            for pid: pid_t, fallback: Set<CGWindowID>, inspect: (CGWindowID, NSDictionary) -> Void
+        ) -> Set<CGWindowID> { fallback }
+        func scanWindowServerSpaces(for pid: pid_t, precomputedOnScreenIDs: Set<CGWindowID>?) -> WindowServerSpaceScan {
+            WindowServerSpaceScan(
+                activeSpaceIDs: [2], onScreenWindowIDs: [], allLayerZeroWindowIDs: [],
+                hasOffScreenWindowOnActiveSpace: false, hasWindowOnOtherSpace: false
+            )
+        }
+        func ownerPID(forWindowID windowID: CGWindowID) -> pid_t? { windowID == 601 ? 777 : nil }
+        func hitTestWindow(at point: CGPoint) -> WindowHitInfo? {
+            WindowHitInfo(windowID: 8000, ownerPID: getpid(), level: 19)
+        }
+        func hitTestWindow(at point: CGPoint, below belowWindowID: CGWindowID) -> WindowHitInfo? {
+            belowWindowID == 8000 && point.y >= 170
+                ? WindowHitInfo(windowID: 601, ownerPID: 777, level: 0)
+                : nil
+        }
+        func findWindowViaRemoteToken(pid: pid_t, windowID: CGWindowID, shouldContinue: () -> Bool) -> AXUIElement? {
+            nil
+        }
+        func focusWindowOnCurrentSpace(pid: pid_t, window: AXUIElement, windowID: CGWindowID?, raiseWindow: Bool)
+            -> Bool
+        { true }
+        func observeManagedWindows(
+            pid: pid_t, windows: [AXUIElement], shouldContinue: () -> Bool,
+            handler: @escaping @Sendable (AXUIElement) -> Void
+        ) -> AnyObject? { nil }
+    }
+
+    @Test("Spaces bar geometry normalization across center-origin, top-left, shrunken, and collapsed bars")
+    func exposeSpaceGeometryNormalization() {
+        let list = CGRect(x: 0, y: 0, width: 1512, height: 164)
+        func hit(_ x: CGFloat, _ y: CGFloat, _ raw: [CGRect?], in container: CGRect = list) -> Int? {
+            SystemExposeWindowInspector.resolveSpaceThumbnailMatch(
+                at: CGPoint(x: x, y: y), rawFrames: raw, in: container
+            )?.index
+        }
+
+        // Empirical macOS 26/27 WindowManager center-origin frames for 2 expanded desktops
+        let wmTwoRaw: [CGRect?] = [
+            CGRect(x: 670.5, y: 95.5, width: 168.57, height: 129.0),
+            CGRect(x: 841.0, y: 95.5, width: 168.57, height: 129.0)
+        ]
+        #expect(hit(620, 50, wmTwoRaw) == 0)
+        #expect(hit(770, 140, wmTwoRaw) == 1)
+        // Outer 2pt border reconciles WindowServer layer-15 window margin; gap between tiles stays nil
+        #expect(hit(584.5, 80, wmTwoRaw) == 0)
+        #expect(hit(755.5, 80, wmTwoRaw) == nil)
+        #expect(hit(200, 80, wmTwoRaw) == nil)
+        #expect(hit(700, 185, wmTwoRaw) == nil)
+
+        // Standard top-left AX frames (macOS 13–15 Dock / future fixed WindowManager) stay unshifted
+        let dockTwoRaw: [CGRect?] = [
+            CGRect(x: 586.2, y: 31.0, width: 168.6, height: 129.0),
+            CGRect(x: 756.7, y: 31.0, width: 168.6, height: 129.0)
+        ]
+        #expect(hit(620, 50, dockTwoRaw) == 0)
+        #expect(hit(770, 140, dockTwoRaw) == 1)
+
+        // Shrunken thumbnails (both raw & centered fit vertically): horizontal symmetry detects center-origin
+        let shrunkenCentered: [CGRect?] = (0..<12).map { idx in
+            let left = 240.0 + CGFloat(idx) * 86.0
+            return CGRect(x: left + 42.0, y: 82.0, width: 84.0, height: 56.0)
+        }
+        #expect(hit(250, 70, shrunkenCentered) == 0)
+
+        let shrunkenTopLeft: [CGRect?] = (0..<12).map { idx in
+            CGRect(x: 240.0 + CGFloat(idx) * 86.0, y: 54.0, width: 84.0, height: 56.0)
+        }
+        #expect(hit(250, 70, shrunkenTopLeft) == 0)
+
+        // Secondary display with non-zero negative/positive origin
+        let secondList = CGRect(x: 1512, y: -200, width: 1920, height: 164)
+        let secondRaw: [CGRect?] = [
+            CGRect(x: 1512 + 875.0, y: -200 + 95.5, width: 168.6, height: 129.0),
+            CGRect(x: 1512 + 1045.5, y: -200 + 95.5, width: 168.6, height: 129.0)
+        ]
+        #expect(hit(1512 + 830, -200 + 60, secondRaw, in: secondList) == 0)
+
+        // Collapsed Spaces bar (raw height > list height) and collapsed small text pills (< 36pt) are rejected
+        let collapsedList = CGRect(x: 0, y: 0, width: 1512, height: 72)
+        let collapsedRaw: [CGRect?] = [
+            CGRect(x: 725.5, y: -0.5, width: 168.6, height: 129.0),
+            CGRect(x: 785.5, y: -0.5, width: 168.6, height: 129.0)
+        ]
+        #expect(hit(740, 36, collapsedRaw, in: collapsedList) == nil)
+        let textPills: [CGRect?] = [
+            CGRect(x: 690, y: 24, width: 60, height: 24),
+            CGRect(x: 760, y: 24, width: 60, height: 24)
+        ]
+        #expect(hit(720, 36, textPills, in: collapsedList) == nil)
+
+        // Ambiguous overlapping frames during drag reorder return nil
+        let overlapping: [CGRect?] = [
+            CGRect(x: 600, y: 31, width: 168, height: 129),
+            CGRect(x: 680, y: 31, width: 168, height: 129)
+        ]
+        #expect(hit(720, 80, overlapping) == nil)
+    }
+
+    @Test("SystemExposeWindowInspector Mission Control desktop space hit-testing and boundary isolation (S01–S10)")
+    func exposeInspectorSpacesScenarios() {
+        let h = ExposeSpacesHarness()
+        let inspector = SystemExposeWindowInspector(spaceResolver: h, axPort: h, workspacePort: h)
+
+        // S01: Top half of Desktop 1 (AX hits mc.spaces.list) resolves Desktop 1
+        h.hit = h.spacesList
+        if case .space(let target) = inspector.inspectExposeTarget(
+            at: CGPoint(x: 620, y: 50), includeWindows: true, includeSpaces: true)
+        {
+            #expect(target.spaceKey == "0,0:Desktop 1")
+            #expect(target.element.map { CFEqual($0, h.desktop1) } == true)
+        } else {
+            Issue.record("Expected Desktop 1 space hit")
+        }
+
+        // S02: Bottom-left of Desktop 2 where buggy WM AX returns desktop1 still resolves Desktop 2
+        h.hit = h.desktop1
+        if case .space(let target) = inspector.inspectExposeTarget(
+            at: CGPoint(x: 770, y: 140), includeWindows: true, includeSpaces: true)
+        {
+            #expect(target.spaceKey == "0,0:Desktop 2")
+            #expect(target.element.map { CFEqual($0, h.desktop2) } == true)
+        } else {
+            Issue.record("Expected Desktop 2 space hit")
+        }
+
+        // S03: Single remaining desktop without AXRemoveDesktop returns nil
+        h.listChildrenOverride = [h.desktop1]
+        h.actionsByID[8111] = ["AXPress"]
+        #expect(
+            inspector.inspectExposeTarget(at: CGPoint(x: 620, y: 50), includeWindows: true, includeSpaces: true) == nil)
+        h.listChildrenOverride = nil
+        h.actionsByID[8111] = ["AXPress", "AXRemoveDesktop"]
+
+        // S04: Full-screen space without AXRemoveDesktop returns nil while normal desktops still resolve
+        h.includeFullScreen = true
+        h.hit = h.spacesList
+        #expect(
+            inspector.inspectExposeTarget(at: CGPoint(x: 980, y: 80), includeWindows: true, includeSpaces: true) == nil)
+        h.includeFullScreen = false
+
+        // S05: Add desktop (+) button returns nil
+        h.hit = h.spacesAdd
+        #expect(
+            inspector.inspectExposeTarget(at: CGPoint(x: 1500, y: 80), includeWindows: true, includeSpaces: true) == nil
+        )
+
+        // S06: Below Spaces bar (y=185) where buggy WM AX hits desktop1 falls through to mc.display window preview
+        h.hit = h.desktop1
+        if case .window(let win) = inspector.inspectExposeTarget(
+            at: CGPoint(x: 650, y: 185), includeWindows: true, includeSpaces: true)
+        {
+            #expect(win.windowID == 601)
+        } else {
+            Issue.record("Expected app window preview below Spaces bar")
+        }
+        // With includeWindows=false, below Spaces bar returns nil (never removes a desktop)
+        #expect(
+            inspector.inspectExposeTarget(at: CGPoint(x: 650, y: 185), includeWindows: false, includeSpaces: true)
+                == nil)
+
+        // S07: includeSpaces=false ignores Spaces bar clicks
+        h.hit = h.spacesList
+        #expect(
+            inspector.inspectExposeTarget(at: CGPoint(x: 620, y: 50), includeWindows: true, includeSpaces: false) == nil
+        )
+
+        // S08: Hitting mc.spaces container resolves child AXList even without list AXIdentifier
+        h.hit = h.spacesGroup
+        h.listIdentifier = nil
+        if case .space(let target) = inspector.inspectExposeTarget(
+            at: CGPoint(x: 800, y: 80), includeWindows: false, includeSpaces: true)
+        {
+            #expect(target.spaceKey == "0,0:Desktop 2")
+        } else {
+            Issue.record("Expected fallback AXList lookup inside mc.spaces")
+        }
+    }
+
     // MARK: - SystemAppFlipper Window Actions & Managed Batches (W-A through W-U)
 
     private final class WindowActionHarness: AXSystemPort, WorkspacePort, SpaceWindowResolving, @unchecked Sendable {

@@ -173,7 +173,8 @@ extension DockEventTapService {
                 _ = stopTapThreadLocked(&state)
             }
         }
-        if active, settings.configSnapshot().rightClickCloseInExpose {
+        let config = settings.configSnapshot()
+        if active, config.rightClickCloseInExpose || config.rightClickCloseSpaceInExpose {
             exposeCloseQueue.async { [weak self] in
                 autoreleasepool {
                     self?.exposeInspector.warmUpHostCache()

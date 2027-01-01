@@ -265,6 +265,16 @@ extension DockFlipAppSuite {
             } else {
                 Issue.record("Missing Exposé right-click close context menu item")
             }
+            if let spaceIndex = context.items.firstIndex(where: {
+                $0.title == L10n.string("menu.expose_right_click_close_space")
+            }) {
+                #expect(context.items[spaceIndex].state == .on)
+                context.performActionForItem(at: spaceIndex)
+                #expect(!settings.rightClickCloseSpaceInExpose)
+                #expect(delegate.populateStatusMenuForTesting(mode: .context).items[spaceIndex].state == .off)
+            } else {
+                Issue.record("Missing Exposé right-click space close context menu item")
+            }
 
             // Diagnostics mode has Copy Diagnostics and copies snapshot to pasteboard
             let diag = delegate.populateStatusMenuForTesting(mode: .diagnostics)
@@ -272,6 +282,7 @@ extension DockFlipAppSuite {
             if let copyIdx = diag.items.firstIndex(where: { $0.title == L10n.string("menu.copy_diagnostics") }) {
                 diag.performActionForItem(at: copyIdx)
                 #expect(ports.copiedText?.contains("DockFlip") == true)
+                #expect(ports.copiedText?.contains("ExposeRightClickCloseSpace: false") == true)
             }
 
             // Mode routing from NSEvent

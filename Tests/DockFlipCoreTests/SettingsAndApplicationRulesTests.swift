@@ -27,6 +27,7 @@ struct SettingsAndApplicationRulesTests {
         #expect(s1.restoreAllMinimizedOnClick == true)
         #expect(s1.currentSpaceOnly == true)
         #expect(s1.rightClickCloseInExpose == true)
+        #expect(s1.rightClickCloseSpaceInExpose == true)
         #expect(s1.settingsHotKey == .defaultSettingsHotKey)
 
         s1.flipAction = .minimize
@@ -35,6 +36,7 @@ struct SettingsAndApplicationRulesTests {
         s1.restoreAllMinimizedOnClick = false
         s1.currentSpaceOnly = false
         s1.rightClickCloseInExpose = false
+        s1.rightClickCloseSpaceInExpose = false
         s1.hideStatusBarIcon = true
         s1.showInDock = true
 
@@ -45,6 +47,7 @@ struct SettingsAndApplicationRulesTests {
         #expect(snapshot.restoreAllMinimizedOnClick == false)
         #expect(snapshot.currentSpaceOnly == false)
         #expect(snapshot.rightClickCloseInExpose == false)
+        #expect(snapshot.rightClickCloseSpaceInExpose == false)
 
         let s2 = DockFlipSettings(userDefaults: defaults, syncsGlobalLanguage: false)
         #expect(s2.flipAction == .minimize)
@@ -53,6 +56,7 @@ struct SettingsAndApplicationRulesTests {
         #expect(s2.restoreAllMinimizedOnClick == false)
         #expect(s2.currentSpaceOnly == false)
         #expect(s2.rightClickCloseInExpose == false)
+        #expect(s2.rightClickCloseSpaceInExpose == false)
         #expect(s2.hideStatusBarIcon == true)
         #expect(s2.showInDock == true)
 
@@ -63,6 +67,7 @@ struct SettingsAndApplicationRulesTests {
         #expect(s2.restoreAllMinimizedOnClick == true)
         #expect(s2.currentSpaceOnly == true)
         #expect(s2.rightClickCloseInExpose == true)
+        #expect(s2.rightClickCloseSpaceInExpose == true)
         #expect(s2.hideStatusBarIcon == false)
         #expect(s2.showInDock == false)
     }

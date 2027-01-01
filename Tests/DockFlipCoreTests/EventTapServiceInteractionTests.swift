@@ -231,12 +231,14 @@ private final class FakeEventFlipper: BounceRecoverableAppFlipping, MinimizedWin
     var otherSpaceMinimized = false
     var warmedUpIDs: [CGWindowID] = []
     var closedWindows: [(pid_t, CGWindowID)] = []
+    var closedSpaces: [String] = []
 
     var actions: [String] { lock.withLock { $0 } }
     func clear() {
         lock.withLock { $0.removeAll() }
         warmedUpIDs.removeAll()
         closedWindows.removeAll()
+        closedSpaces.removeAll()
     }
 
     func flip(
@@ -333,14 +335,35 @@ private final class FakeEventFlipper: BounceRecoverableAppFlipping, MinimizedWin
         lock.withLock { _ in closedWindows.append((pid, windowID)) }
         return true
     }
+
+    func closeSpace(_ target: ExposeSpaceTarget, shouldContinue: () -> Bool) -> Bool {
+        guard shouldContinue() else { return false }
+        lock.withLock { _ in closedSpaces.append(target.spaceKey) }
+        return true
+    }
 }
 
 private final class FakeExposeTargetInspector: ExposeWindowInspecting, @unchecked Sendable {
     var targets: [ExposeWindowTarget] = []
+    var spaceTargets: [ExposeSpaceTarget] = []
     var calls = 0
     func inspectExposeWindow(at point: CGPoint) -> ExposeWindowTarget? {
         calls += 1
         return targets.first { $0.frame?.contains(point) ?? false }
+    }
+    func inspectExposeTarget(
+        at point: CGPoint,
+        includeWindows: Bool,
+        includeSpaces: Bool
+    ) -> ExposeCloseTarget? {
+        calls += 1
+        if includeSpaces, let space = spaceTargets.first(where: { $0.frame?.contains(point) ?? false }) {
+            return .space(space)
+        }
+        if includeWindows, let window = targets.first(where: { $0.frame?.contains(point) ?? false }) {
+            return .window(window)
+        }
+        return nil
     }
     func enumerateVisibleExposeTargets() -> [ExposeWindowTarget] { targets }
 }
@@ -641,19 +664,130 @@ struct EventTapServiceInteractionTests {
                     .rightMouseDown, x: 200, y: 180, flags: .maskCommand, timestamp: t + 300_000_000, number: 15)))
         #expect(exposeInspector.calls == beforeCalls)
 
-        // E03: disabled setting skips inspection
+        // E03: disabled setting skips inspection (when both window and space close are off)
         settings.rightClickCloseInExpose = false
+        settings.rightClickCloseSpaceInExpose = false
         #expect(
             service.dispatchPrimaryEventForTesting(
                 type: .rightMouseDown,
                 event: makeMouseEvent(.rightMouseDown, x: 200, y: 180, timestamp: t + 400_000_000, number: 16)))
         #expect(exposeInspector.calls == beforeCalls)
         settings.rightClickCloseInExpose = true
+        settings.rightClickCloseSpaceInExpose = true
 
         // E07: Space change warms up targets
         service.recordActiveSpaceChanged()
         #expect(eventually { !flipper.warmedUpIDs.isEmpty })
         #expect(flipper.warmedUpIDs == [501, 502])
+    }
+
+    @Test("Mission Control right-click desktop close, deduplication, modifiers, and independent toggle isolation")
+    @MainActor
+    func exposeRightClickSpaceCloseScenarios() async {
+        let (settings, defaults, suite) = makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let exposeInspector = FakeExposeTargetInspector()
+        exposeInspector.targets = [
+            ExposeWindowTarget(windowID: 501, ownerPID: 777, frame: CGRect(x: 100, y: 250, width: 300, height: 200))
+        ]
+        exposeInspector.spaceTargets = [
+            ExposeSpaceTarget(spaceKey: "0,0:Desktop 1", frame: CGRect(x: 580, y: 30, width: 170, height: 130)),
+            ExposeSpaceTarget(spaceKey: "0,0:Desktop 2", frame: CGRect(x: 755, y: 30, width: 170, height: 130))
+        ]
+        let flipper = FakeEventFlipper()
+        let service = DockEventTapService(
+            settings: settings,
+            inspector: FakeEventInspector(),
+            flipper: flipper,
+            bounceFlipper: flipper,
+            restorer: flipper,
+            exposeCloser: flipper,
+            exposeInspector: exposeInspector,
+            eventTapPort: MockEventTapPort(),
+            workspacePort: StubWorkspacePort()
+        )
+        defer { service.stop() }
+
+        let closedCallbacks = OSAllocatedUnfairLock(initialState: [String]())
+        service.onExposeSpaceClosed = { key in
+            closedCallbacks.withLock { $0.append(key) }
+        }
+
+        let t = MonotonicClock.uptimeNanoseconds()
+        // 1. Right-click Desktop 2 closes immediately and swallows matching up
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 820, y: 80, timestamp: t, number: 31)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseUp,
+                event: makeMouseEvent(.rightMouseUp, x: 820, y: 80, timestamp: t + 20_000_000, number: 31)))
+        service.drainQueuesForTesting()
+        #expect(flipper.closedSpaces == ["0,0:Desktop 2"])
+        for _ in 0..<20 where closedCallbacks.withLock({ $0 }) != ["0,0:Desktop 2"] {
+            try? await Task.sleep(nanoseconds: 5_000_000)
+        }
+        #expect(closedCallbacks.withLock { $0 } == ["0,0:Desktop 2"])
+
+        // 2. Rapid duplicate right-click on same space within 250ms is deduped; different space closes immediately
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 820, y: 80, timestamp: t + 60_000_000, number: 32)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseUp,
+                event: makeMouseEvent(.rightMouseUp, x: 820, y: 80, timestamp: t + 80_000_000, number: 32)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 640, y: 80, timestamp: t + 100_000_000, number: 33)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseUp,
+                event: makeMouseEvent(.rightMouseUp, x: 640, y: 80, timestamp: t + 120_000_000, number: 33)))
+        service.drainQueuesForTesting()
+        #expect(flipper.closedSpaces == ["0,0:Desktop 2", "0,0:Desktop 1"])
+
+        // 3. Window close disabled + space close enabled: space still closes, window passes through
+        flipper.clear()
+        settings.rightClickCloseInExpose = false
+        settings.rightClickCloseSpaceInExpose = true
+        #expect(
+            service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 200, y: 320, timestamp: t + 500_000_000, number: 34)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 820, y: 80, timestamp: t + 520_000_000, number: 35)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseUp,
+                event: makeMouseEvent(.rightMouseUp, x: 820, y: 80, timestamp: t + 540_000_000, number: 35)))
+        service.drainQueuesForTesting()
+        #expect(flipper.closedWindows.isEmpty && flipper.closedSpaces == ["0,0:Desktop 2"])
+
+        // 4. Space close disabled + window close enabled: space passes through, window closes
+        flipper.clear()
+        settings.rightClickCloseInExpose = true
+        settings.rightClickCloseSpaceInExpose = false
+        #expect(
+            service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 820, y: 80, timestamp: t + 900_000_000, number: 36)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseDown,
+                event: makeMouseEvent(.rightMouseDown, x: 200, y: 320, timestamp: t + 920_000_000, number: 37)))
+        #expect(
+            !service.dispatchPrimaryEventForTesting(
+                type: .rightMouseUp,
+                event: makeMouseEvent(.rightMouseUp, x: 200, y: 320, timestamp: t + 940_000_000, number: 37)))
+        service.drainQueuesForTesting()
+        #expect(flipper.closedSpaces.isEmpty && flipper.closedWindows.map(\.1) == [501])
     }
 
     @Test("Tap worker thread lifecycle, concurrent starts, single-layer fallback, and interruption recovery")

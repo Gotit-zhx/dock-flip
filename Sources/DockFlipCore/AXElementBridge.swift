@@ -111,11 +111,18 @@ package protocol AXSystemPort: AnyObject, Sendable {
     func copyElementAtPosition(_ application: AXUIElement, x: Float, y: Float) -> (AXError, AXUIElement?)
     func copyAttributeValue(_ element: AXUIElement, attribute: CFString) -> (AXError, CFTypeRef?)
     func copyMultipleAttributeValues(_ element: AXUIElement, attributes: CFArray) -> (AXError, CFArray?)
+    func copyActionNames(_ element: AXUIElement) -> (AXError, [String]?)
     func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError
     func performAction(_ element: AXUIElement, action: CFString) -> AXError
     @discardableResult
     func setMessagingTimeout(_ element: AXUIElement, seconds: Float) -> AXError
     func copyWindowList(options: CGWindowListOption, relativeToWindow: CGWindowID) -> [NSDictionary]?
+}
+
+package extension AXSystemPort {
+    func copyActionNames(_ element: AXUIElement) -> (AXError, [String]?) {
+        (.actionUnsupported, nil)
+    }
 }
 
 package final class SystemAXPort: AXSystemPort {
@@ -139,6 +146,12 @@ package final class SystemAXPort: AXSystemPort {
         var values: CFArray?
         let err = AXUIElementCopyMultipleAttributeValues(element, attributes, [], &values)
         return (err, values)
+    }
+
+    package func copyActionNames(_ element: AXUIElement) -> (AXError, [String]?) {
+        var names: CFArray?
+        let err = AXUIElementCopyActionNames(element, &names)
+        return (err, names as? [String])
     }
 
     package func setAttributeValue(_ element: AXUIElement, attribute: CFString, value: CFTypeRef) -> AXError {
